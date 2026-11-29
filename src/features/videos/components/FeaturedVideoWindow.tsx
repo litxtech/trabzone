@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -70,6 +70,7 @@ function FeaturedVideoCard({
   theme: ReturnType<typeof useTheme>['theme'];
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [fsReady, setFsReady] = useState(false);
   const [muted, setMuted] = useState(true);
   const uri = videoFileUrl(video);
 
@@ -97,6 +98,7 @@ function FeaturedVideoCard({
 
   const closeFullscreen = () => {
     haptics.tap();
+    setFsReady(false);
     setExpanded(false);
     // Tam ekrandan dönünce önizleme yeniden sessize alınır.
     setMuted(true);
@@ -197,9 +199,10 @@ function FeaturedVideoCard({
       <Modal
         visible={expanded}
         animationType="fade"
+        onShow={() => setFsReady(true)}
         onRequestClose={closeFullscreen}
       >
-        {expanded && uri ? (
+        {fsReady && expanded && uri ? (
           <FeaturedFullscreenPlayer
             player={player}
             title={video.title}
@@ -229,6 +232,15 @@ function FeaturedFullscreenPlayer({
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [landscape, setLandscape] = useState(false);
+
+  // Modal açıldıktan sonra mount edilir; yüzeye bağlanırken
+  // oynatma kesintisiz devam etsin diye tekrar play() atılır.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability -- expo-video imperative player API
+    if (!player.playing) {
+      player.play();
+    }
+  }, [player]);
 
   const stage = landscape
     ? {
