@@ -11,8 +11,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { VideoPlayer } from 'expo-video';
-
 import { AppImage, AppText } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -86,13 +84,10 @@ function FeaturedVideoCard({
 
   const openFullscreen = () => {
     haptics.tap();
-    // Önizleme sessiz başlar; tam ekrana geçerken ses açılır.
-    setMuted(false);
+    // Önizleme sessiz + döngüsel; tam ekran kendi sesli player'ıyla açılır.
+    // Önizleme player'ı duraklatılır ki iki akış aynı anda oynamasın.
     // eslint-disable-next-line react-hooks/immutability -- expo-video imperative player API
-    player.muted = false;
-    if (!player.playing) {
-      player.play();
-    }
+    player.pause();
     setExpanded(true);
   };
 
@@ -100,10 +95,9 @@ function FeaturedVideoCard({
     haptics.tap();
     setFsReady(false);
     setExpanded(false);
-    // Tam ekrandan dönünce önizleme yeniden sessize alınır.
-    setMuted(true);
+    // Önizleme sessiz döngüye geri döner.
     // eslint-disable-next-line react-hooks/immutability -- expo-video imperative player API
-    player.muted = true;
+    player.play();
   };
 
   const toggleMute = () => {
@@ -136,9 +130,7 @@ function FeaturedVideoCard({
           {!ready && cover ? (
             <AppImage source={{ uri: cover }} style={StyleSheet.absoluteFill} contentFit="cover" />
           ) : null}
-          {/* Tam ekran açıkken inline görünüm yerini siyah zemine bırakır;
-              aynı player modal içindeki VideoView'a geçer (tek görünüm). */}
-          {!expanded && uri ? (
+          {uri ? (
             <VideoView
               player={player}
               style={StyleSheet.absoluteFill}
@@ -198,13 +190,14 @@ function FeaturedVideoCard({
 
       <Modal
         visible={expanded}
-        animationType="fade"
+        animationType="none"
+        statusBarTranslucent
         onShow={() => setFsReady(true)}
         onRequestClose={closeFullscreen}
       >
         {fsReady && expanded && uri ? (
           <FeaturedFullscreenPlayer
-            player={player}
+            uri={uri}
             title={video.title}
             onClose={closeFullscreen}
           />
@@ -221,11 +214,11 @@ function FeaturedVideoCard({
  * kontroller birlikte doğru durur.
  */
 function FeaturedFullscreenPlayer({
-  player,
+  uri,
   title,
   onClose,
 }: {
-  player: VideoPlayer;
+  uri: string;
   title: string;
   onClose: () => void;
 }) {
@@ -233,13 +226,19 @@ function FeaturedFullscreenPlayer({
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [landscape, setLandscape] = useState(false);
 
-  // Modal açıldıktan sonra mount edilir; yüzeye bağlanırken
-  // oynatma kesintisiz devam etsin diye tekrar play() atılır.
+  // Tam ekranın kendi player'ı: aynı URL'den ayrı örnek — önizleme
+  // player'ıyla VideoView paylaşımı siyah ekran üretiyordu. Dosya
+  // önbellekte olduğu için açılış anında olur.
+  const player = useVideoPlayer(uri, (instance) => {
+    instance.muted = false;
+    instance.play();
+  });
+
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/immutability -- expo-video imperative player API
-    if (!player.playing) {
-      player.play();
-    }
+    return () => {
+      // eslint-disable-next-line react-hooks/immutability -- expo-video imperative player API
+      player.release();
+    };
   }, [player]);
 
   const stage = landscape
