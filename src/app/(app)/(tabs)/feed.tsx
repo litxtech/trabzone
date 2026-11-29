@@ -1,23 +1,31 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
 import { useRouter } from '@/utils/router';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { FeedHeader } from '@/components/navigation/FeedHeader';
-import { AppText, Screen, Skeleton } from '@/components/ui';
+import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
+import { AppText, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { PostCard } from '@/features/feed/components/PostCard';
+import { ActivityCard } from '@/features/activity/components/ActivityCard';
+import { JoinRequestsSheet } from '@/features/activity/components/ActivitySection';
+import type { ActivityEntry } from '@/features/activity/types';
+import { LiveNewsRail } from '@/features/live-news/components/LiveNewsRail';
 import { StoriesRail } from '@/features/feed/components/StoriesRail';
 import { StoryViewer } from '@/features/feed/components/StoryViewer';
-import { LiveNewsRail } from '@/features/live-news/components/LiveNewsRail';
 import { useTabScrollTop } from '@/features/navigation/tab-scroll';
 import { MatchCenterFeedCard } from '@/features/sports/components/MatchCenterFeedCard';
+import { fetchReels, reelQueryKeys } from '@/features/reels/services/reels-service';
+import { unwrap } from '@/utils/result';
 import { useFeed } from '@/features/feed/hooks/use-feed';
 import type { FeedPost } from '@/features/feed/services/feed-service';
 import type { StoryGroup } from '@/features/feed/services/stories-service';
 import { trackContentViews, useViewSettings } from '@/features/views/use-content-views';
+import { perf } from '@/perf';
 import {
   AdPlacementSlot,
   interleaveRows,
@@ -31,12 +39,28 @@ const AD_PLACEMENT: AdPlacementKey = 'feed_home';
 export default function FeedScreen() {
   const { theme } = useTheme();
   const router = useRouter();
+  const flags = useFeatureFlags().data;
+  // Yönetici panelindeki feed.* bayrakları akış üst bölümlerini canlı açar/kapatır.
+  const feedOn = (key: string) => flags?.[`feed.${key}`] !== false;
   const listRef = useRef<FlashListRef<AdRow<FeedPost>>>(null);
 
   const [story, setStory] = useState<{ group: StoryGroup; index: number } | null>(null);
+  const [requestsEntry, setRequestsEntry] = useState<ActivityEntry | null>(null);
 
   const feed = useFeed('all', null);
   const viewSettings = useViewSettings();
+  const queryClient = useQueryClient();
+
+  // Reels sekmesi açıldığında ilk sayfa + ilk oynatıcının video yüklemesi
+  // beklemesin diye akış ekranı mount olurken beslemeyi önceden çeker.
+  useEffect(() => {
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: reelQueryKeys.feed,
+      queryFn: ({ pageParam }) =>
+        unwrap(fetchReels({ cursor: pageParam as string | null })),
+      initialPageParam: null as string | null,
+    });
+  }, [queryClient]);
 
   // Alt menüde "Akış" sekmesine yeniden basıldığında liste başa sarılır;
   // akışın en altına inen kullanıcı tek dokunuşla yukarı döner.
@@ -96,14 +120,22 @@ export default function FeedScreen() {
     setStory({ group, index });
   }, []);
   const openStoryComposer = useCallback(() => {
-    router.push('/compose/story' as never);
+    router.push('/compose/story-camera' as never);
   }, [router]);
 
   const renderRow = useCallback(
     ({ item }: { item: AdRow<FeedPost> }) =>
       item.type === 'item' ? (
         <View style={styles.cardWrap}>
-          <PostCard post={item.item} />
+          {item.item.activity ? (
+            <ActivityCard
+              entry={{ post: item.item, activity: item.item.activity }}
+              onOpenRequests={setRequestsEntry}
+              fullWidth
+            />
+          ) : (
+            <PostCard post={item.item} />
+          )}
           <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
         </View>
       ) : (
@@ -122,13 +154,15 @@ export default function FeedScreen() {
 
   const header = (
     <View>
-      <View style={styles.storiesWrap}>
-        <StoriesRail onCreate={openStoryComposer} onOpen={openStory} />
-      </View>
+      {feedOn('stories') ? (
+        <View style={styles.storiesWrap}>
+          <StoriesRail onCreate={openStoryComposer} onOpen={openStory} />
+        </View>
+      ) : null}
 
-      <MatchCenterFeedCard />
+      {feedOn('live_news') ? <LiveNewsRail /> : null}
 
-      <LiveNewsRail />
+      {feedOn('match_center') ? <MatchCenterFeedCard /> : null}
     </View>
   );
 
@@ -212,7 +246,8 @@ export default function FeedScreen() {
           showsVerticalScrollIndicator={false}
           // Hizli kaydirirken hucrelerin bos kalmamasi icin gorunum disinda
           // biraz daha fazla icerik hazir tutulur (FlashList varsayilani 250px).
-          drawDistance={450}
+          // Android'de daha dusuk tutulur: `src/perf` tek karar noktasidir.
+          drawDistance={perf.listDrawDistance}
           viewabilityConfig={viewabilityConfig}
           onViewableItemsChanged={onViewableItemsChanged}
           onEndReachedThreshold={0.6}
@@ -222,7 +257,7 @@ export default function FeedScreen() {
             }
           }}
           refreshControl={
-            <RefreshControl
+            <QuickRefreshControl
               refreshing={feed.isRefetching && !feed.isFetchingNextPage}
               onRefresh={refresh}
               tintColor={theme.colors.primary}
@@ -241,6 +276,7 @@ export default function FeedScreen() {
         />
       )}
 
+      <JoinRequestsSheet entry={requestsEntry} onClose={() => setRequestsEntry(null)} />
       <StoryViewer
         key={story ? `${story.group.author_id}-${story.index}` : 'closed'}
         group={story?.group ?? null}
