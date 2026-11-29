@@ -199,6 +199,7 @@ function FeaturedVideoCard({
           <FeaturedFullscreenPlayer
             uri={uri}
             title={video.title}
+            portrait={(video.height ?? 1) > (video.width ?? 0)}
             onClose={closeFullscreen}
           />
         ) : null}
@@ -216,10 +217,12 @@ function FeaturedVideoCard({
 function FeaturedFullscreenPlayer({
   uri,
   title,
+  portrait,
   onClose,
 }: {
   uri: string;
   title: string;
+  portrait: boolean;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -256,7 +259,10 @@ function FeaturedFullscreenPlayer({
           <VideoView
             player={player}
             style={StyleSheet.absoluteFill}
-            contentFit="contain"
+            // Dikey videolar contain'de bazı cihazlarda boş/siyah
+            // kalıyor; cover ile tam ekran dolar (kenarlar kırpılır,
+            // TikTok tarzı). Yataylar contain ile tam görünür.
+            contentFit={portrait ? 'cover' : 'contain'}
             nativeControls
             allowsPictureInPicture={false}
           />
