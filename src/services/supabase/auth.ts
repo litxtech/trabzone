@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import { env } from '@/config/env';
 import { isApplePrivateRelayEmail, usernameFromEmail } from '@/features/auth/account-email';
+import { openInAppOAuth } from '@/features/in-app-browser/oauth-store';
 import { appError, mapAuthError, type AppError } from '@/services/errors';
 import { fail, ok, type Result } from '@/utils/result';
 
@@ -137,20 +138,48 @@ const OAUTH_SESSION_MESSAGE =
   'Sosyal giriş tamamlanamadı. Bağlantını kontrol edip tekrar dene.';
 const SOCIAL_CLIENT_STALE_MESSAGE =
   'Sosyal giriş için uygulamanın güncel sürümü gerekli. E-posta ile devam edebilirsin.';
+const OAUTH_CODE_EXPIRED_MESSAGE =
+  'Giriş bağlantısının süresi doldu ya da daha önce kullanıldı. Tekrar deneyebilirsin.';
 const GOOGLE_NOT_CONFIGURED_MESSAGE =
   'Google ile giriş henüz yapılandırılmadı. E-posta ile devam edebilirsin.';
 const APPLE_NOT_CONFIGURED_MESSAGE =
   'Apple ile giriş henüz Apple Developer tarafında hazır değil. Services ID ve dönüş adresi tanımlandığında otomatik etkinleşir. E-posta ile devam edebilirsin.';
 
 /**
- * Supabase PKCE akışının uygulamaya döneceği adres.
+ * Native PKCE akışının uygulamaya döneceği adres.
  *
  * `app.config.ts` içindeki `scheme` ile birebir aynı olmalı ve Supabase'in
  * yönlendirme izin listesinde (`trabzone://auth/callback`) bulunmalıdır.
  * `Linking.createURL` geliştirme derlemelerinde sunucu adresini araya
  * ekleyebildiği için sabit şema kullanılır.
  */
-const AUTH_REDIRECT_URL = 'trabzone://auth/callback';
+const NATIVE_AUTH_REDIRECT_URL = 'trabzone://auth/callback';
+
+/**
+ * Web'de sağlayıcıdan dönülecek yol.
+ *
+ * Tarayıcıda PKCE doğrulayıcısı `localStorage`da saklanır; farklı bir
+ * kaynağa (ör. `trabzoneapp.com` → `www.trabzoneapp.com`) dönmek
+ * doğrulayıcıyı kaybettirir ve kod değişimi başarısız olur. Bu yüzden dönüş
+ * adresi her zaman girişin **başladığı** kaynakla aynı origin'de üretilir.
+ *
+ * Supabase > Authentication > URL Configuration > Redirect URLs listesinde
+ * `https://www.trabzoneapp.com/auth/callback` ve
+ * `https://trabzoneapp.com/auth/callback` bulunmalıdır.
+ */
+const WEB_AUTH_CALLBACK_PATH = '/auth/callback';
+
+function webAuthRedirectUrl(): string | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return null;
+  }
+  return `${window.location.origin}${WEB_AUTH_CALLBACK_PATH}`;
+}
+
+/** Bu platformda PKCE akışının döneceği adres (web'de mutlak URL). */
+function authRedirectUrl(): string {
+  return webAuthRedirectUrl() ?? NATIVE_AUTH_REDIRECT_URL;
+}
 
 type AppleAuthenticationModule = typeof import('expo-apple-authentication');
 type CryptoModule = typeof import('expo-crypto');
@@ -203,20 +232,64 @@ function readUrlParam(url: string, key: string): string | null {
 }
 
 /**
- * Tarayıcı tabanlı (PKCE) OAuth oturumu açar ve dönen adresi verir.
+ * Yetkilendirme sayfasının açıldığı yüzey.
  *
- * iOS'ta `ASWebAuthenticationSession`, Android'de Custom Tabs kullanılır;
- * uygulama içi gömülü tarayıcı olmadığı için Google/Apple politikalarına
- * uygundur.
+ * - `in-app`: uygulamanın içindeki WebView kartı (`InAppOAuthHost`). Kullanıcı
+ *   uygulamadan çıkmaz. Apple (Android) ve Google yedek akışı bu yolu kullanır.
+ * - `browser`: sistemin güvenli oturum penceresi (iOS'ta
+ *   `ASWebAuthenticationSession`, Android'de Custom Tabs). Yalnızca Apple'ın
+ *   iOS'ta native modülü olmadığında kullanılır; bu pencere işletim sisteminin
+ *   kendi oturum sayfasıdır ve uygulamadan çıkılmaz.
  */
-async function openOAuthBrowser(url: string): Promise<Result<string>> {
+type OAuthSurface = 'in-app' | 'browser';
+
+type OpenOAuthOptions = {
+  /**
+   * Uygulama içi kart açılamadığında sistem tarayıcısına düşülsün mü?
+   *
+   * Sosyal girişte **false**: kullanıcı uygulamadan çıkmaz. WebView modülü
+   * eski bir derlemede yoksa giriş, anlaşılır bir mesajla uygulama içinde
+   * kalır.
+   */
+  allowBrowserFallback?: boolean;
+  /** Uygulama içi kartın başlığı (ör. "Google ile giriş"). */
+  title?: string;
+};
+
+/**
+ * Tarayıcı tabanlı (PKCE) OAuth oturumunu açar ve dönen adresi verir.
+ *
+ * `in-app` seçildiğinde adres uygulama içi WebView kartında açılır; kart
+ * `trabzone://auth/callback` adresine ulaştığı anda kapanır ve yetki kodu
+ * çağırana döner.
+ */
+async function openOAuthSession(
+  url: string,
+  surface: OAuthSurface,
+  { allowBrowserFallback = true, title = 'Giriş yap' }: OpenOAuthOptions = {},
+): Promise<Result<string>> {
+  if (surface === 'in-app') {
+    const inApp = await openInAppOAuth(url, NATIVE_AUTH_REDIRECT_URL, title);
+    if (inApp.type === 'success') {
+      return ok(inApp.url);
+    }
+    if (inApp.type === 'cancel') {
+      return fail(appError('oauth_cancelled'));
+    }
+    // `unavailable`: WebView modülü derlemede yok. Giriş akışında tarayıcıya
+    // çıkılmaz; kullanıcıya derlemeyi güncellemesi söylenir.
+    if (!allowBrowserFallback) {
+      return fail(appError('oauth_unavailable', SOCIAL_CLIENT_STALE_MESSAGE));
+    }
+  }
+
   const WebBrowser = await loadNativeModule<WebBrowserModule>(() => import('expo-web-browser'));
   if (!WebBrowser) {
     return fail(appError('oauth_unavailable', SOCIAL_CLIENT_STALE_MESSAGE));
   }
 
   try {
-    const result = await WebBrowser.openAuthSessionAsync(url, AUTH_REDIRECT_URL);
+    const result = await WebBrowser.openAuthSessionAsync(url, NATIVE_AUTH_REDIRECT_URL);
     if (result.type !== 'success') {
       return fail(appError('oauth_cancelled'));
     }
@@ -278,6 +351,18 @@ async function completeOAuthCallback(
     if (__DEV__) {
       console.warn('[auth] kod degisimi basarisiz:', error.message, error.status);
     }
+    // Tek kullanımlık kod ya da eksik PKCE doğrulayıcısı: kullanıcıya
+    // "bilinmeyen hata" yerine ne olduğunu söyleyen bir mesaj verilir.
+    const exchangeCode = error.code ?? '';
+    if (
+      exchangeCode === 'flow_state_not_found' ||
+      exchangeCode === 'bad_code_verifier' ||
+      exchangeCode === 'pkce_code_verifier_not_found' ||
+      exchangeCode === 'bad_oauth_callback' ||
+      exchangeCode === 'otp_expired'
+    ) {
+      return fail(appError('oauth_unavailable', OAUTH_CODE_EXPIRED_MESSAGE));
+    }
     return providerFailure(error);
   }
   if (!data.session) {
@@ -287,14 +372,18 @@ async function completeOAuthCallback(
 }
 
 /**
- * Tarayıcı tabanlı sosyal giriş.
+ * PKCE yetki kodu akışıyla sosyal giriş.
  *
- * Android'de Apple SDK'sı yoktur; Google için platform istemci kimliği
- * tanımlanmadığında da tek çalışan yol budur. Kimlik anahtarı yerine PKCE
- * yetki kodu kullanıldığı için nonce doğrulaması gerekmez.
+ * Kimlik anahtarı yerine yetki kodu kullanıldığı için nonce doğrulaması
+ * gerekmez. `surface` ile aynı akış ya uygulama içi WebView kartında ya da
+ * sistemin güvenli oturum penceresinde yürütülür.
  */
-async function signInWithOAuthBrowser(provider: SocialProvider): Promise<Result<Session>> {
-  const redirectTo = AUTH_REDIRECT_URL;
+async function signInWithOAuthCodeFlow(
+  provider: SocialProvider,
+  surface: OAuthSurface = 'browser',
+  options: OpenOAuthOptions = {},
+): Promise<Result<Session>> {
+  const redirectTo = authRedirectUrl();
 
   // NOT: Buraya bir "sağlayıcı hazır mı" ön isteği konmaz. O istek
   // `/auth/v1/authorize` ucunu çağırıp Apple'ın giriş sayfasını da indirdiği
@@ -316,7 +405,19 @@ async function signInWithOAuthBrowser(provider: SocialProvider): Promise<Result<
     return fail(appError('oauth_unavailable', OAUTH_SESSION_MESSAGE));
   }
 
-  const opened = await openOAuthBrowser(data.url);
+  // Web'de sayfa sağlayıcıya tam sayfa yönlendirilir; `signInWithOAuth`
+  // tarayıcıda `window.location.assign` çağrısını kendisi yapar. Dönüşte
+  // `/auth/callback` rotası kodu oturuma çevirir.
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined') {
+      window.location.assign(data.url);
+    }
+    // Sayfa değiştiği için çağıran taraf hata göstermez: `oauth_cancelled`
+    // sonucu butonu meşgul bırakmadan akışı sessizce kapatır.
+    return fail(appError('oauth_cancelled'));
+  }
+
+  const opened = await openOAuthSession(data.url, surface, options);
   if (!opened.ok) {
     return opened;
   }
@@ -329,15 +430,19 @@ async function signInWithOAuthBrowser(provider: SocialProvider): Promise<Result<
 }
 
 /**
- * Mevcut hesaba tarayıcı (PKCE) akışıyla sosyal kimlik bağlar.
+ * Mevcut hesaba PKCE akışıyla sosyal kimlik bağlar.
  *
  * `linkIdentity` sağlayıcı adresini sunucudan alır; Apple/Google yapılandırması
- * eksikse hata tarayıcı açılmadan döner.
+ * eksikse hata hiçbir pencere açılmadan döner.
  */
-async function linkWithOAuthBrowser(provider: SocialProvider): Promise<Result<null>> {
+async function linkWithOAuthCodeFlow(
+  provider: SocialProvider,
+  surface: OAuthSurface = 'browser',
+  options: OpenOAuthOptions = {},
+): Promise<Result<null>> {
   const { data, error } = await supabase.auth.linkIdentity({
     provider,
-    options: { redirectTo: AUTH_REDIRECT_URL },
+    options: { redirectTo: authRedirectUrl() },
   });
   if (error) {
     return linkingFailure(error);
@@ -346,12 +451,24 @@ async function linkWithOAuthBrowser(provider: SocialProvider): Promise<Result<nu
     return fail(appError('oauth_unavailable', OAUTH_SESSION_MESSAGE));
   }
 
-  const opened = await openOAuthBrowser(data.url);
+  const opened = await openOAuthSession(data.url, surface, options);
   if (!opened.ok) {
     return fail<null>(opened.error);
   }
   const completed = await completeOAuthCallback(opened.data, data.flowId);
   return completed.ok ? ok(null) : fail<null>(completed.error);
+}
+
+/**
+ * Web'de sağlayıcıdan dönen adresteki yetki kodunu oturuma çevirir.
+ *
+ * Tarayıcıda akış tam sayfa yönlendirmeyle yürüdüğü için `/auth/callback`
+ * rotası yeniden yüklenmiş uygulamada bu fonksiyonu çağırır. PKCE
+ * doğrulayıcısı `localStorage`dan okunur; `flowId` yönlendirme adresinde
+ * taşınmadığı için akışın son doğrulayıcısı (legacy anahtar) kullanılır.
+ */
+export async function completeOAuthRedirect(url: string): Promise<Result<Session>> {
+  return completeOAuthCallback(url);
 }
 
 /**
@@ -370,6 +487,32 @@ function googleClientIds(): { webClientId: string; iosClientId?: string } | null
     webClientId: env.googleWebClientId,
     ...(env.googleIosClientId ? { iosClientId: env.googleIosClientId } : {}),
   };
+}
+
+/**
+ * Native Google hesap seçicisi bu platformda kullanılabilir mi?
+ *
+ * **İki platformda da varsayılan yoldur**: istemci kimliği tanımlıysa bayrak
+ * verilmese de denenir, böylece giriş tarayıcıya çıkmadan uygulama içinde
+ * tamamlanır. `EXPO_PUBLIC_GOOGLE_NATIVE_LOGIN=false` ile kapatılabilir.
+ *
+ * iOS'ta native akış ayrıca bir iOS istemci kimliği (`EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`)
+ * gerektirir; tanımlı değilse native modül açılamaz ve uygulama içi karta
+ * düşülür.
+ */
+function canUseNativeGoogle(): boolean {
+  if (!env.googleWebClientId || env.enableNativeGoogleLogin === false) {
+    return false;
+  }
+  if (Platform.OS === 'android') {
+    return true;
+  }
+  return Platform.OS === 'ios' && !!env.googleIosClientId;
+}
+
+/** Uygulama içi OAuth kartının başlığı. */
+function providerTitle(provider: SocialProvider): string {
+  return provider === 'google' ? 'Google ile giriş' : 'Apple ile giriş';
 }
 
 /** Google oturumundaki iptal/hata kodunu tek yerden okur. */
@@ -581,15 +724,25 @@ function persistAppleToken(code: string | null): void {
 }
 
 /**
+ * Apple'ın web yetkilendirmesi hangi yüzeyde açılır?
+ *
+ * Apple, Android için native bir SDK sunmaz. Android'de yetkilendirme sayfası
+ * uygulama içi WebView kartında açılır: kullanıcı tarayıcıya çıkmaz, uygulama
+ * değişmez. iOS'ta native modül yoksa Apple'ın kendi kuralı gereği sistemin
+ * güvenli oturum penceresi (ASWebAuthenticationSession) kullanılır.
+ */
+const appleWebSurface = (): OAuthSurface => (Platform.OS === 'android' ? 'in-app' : 'browser');
+
+/**
  * Apple ile giriş.
  *
  * iOS'ta sistemin native oturum sayfası kullanılır. Apple, Android için native
- * bir SDK sunmadığı için Android'de aynı yetkilendirme tarayıcıda PKCE akışıyla
- * yürütülür; sunucuda Apple web yapılandırması (Services ID + anahtar) hazır
- * olduğunda ek derleme gerekmeden etkinleşir.
+ * bir SDK sunmadığı için Android'de aynı yetkilendirme **uygulama içi WebView
+ * kartında** (PKCE) yürütülür; sunucuda Apple web yapılandırması (Services ID +
+ * anahtar) hazır olduğunda ek derleme gerekmeden etkinleşir.
  *
  * Native modül eski bir derlemede yer almıyorsa (`isAppleNativeAvailable`
- * false) iOS'ta da tarayıcı akışı kullanılır. Bu sayede kullanıcı, yeni derleme
+ * false) iOS'ta da web akışı kullanılır. Bu sayede kullanıcı, yeni derleme
  * yüklemek zorunda kalmadan Apple ile giriş yapabilir.
  */
 export async function signInWithApple(): Promise<Result<Session>> {
@@ -598,7 +751,12 @@ export async function signInWithApple(): Promise<Result<Session>> {
   }
 
   if (!(await isAppleNativeAvailable())) {
-    return signInWithOAuthBrowser('apple');
+    return signInWithOAuthCodeFlow('apple', appleWebSurface(), {
+      title: providerTitle('apple'),
+      // Giriş akışında sistem tarayıcısına çıkılmaz (iOS'ta zaten Apple'ın
+      // kendi güvenli oturum penceresi kullanılır).
+      allowBrowserFallback: false,
+    });
   }
 
   const credential = await requestAppleCredential();
@@ -650,6 +808,19 @@ async function signInWithNativeGoogle(): Promise<Result<Session>> {
   });
 
   if (error) {
+    // Native Google SDK nonce göndermez. Supabase Google sağlayıcısında
+    // "Skip nonce check" kapalıysa id token reddedilir; bu bir yapılandırma
+    // eksikliğidir, kullanıcı hatası değildir: uygulama içi karta düşülür.
+    if (/nonce/i.test(error.message)) {
+      if (__DEV__) {
+        console.warn(
+          '[auth] google native nonce hatasi (Supabase > Auth > Providers > Google > ' +
+            '"Skip nonce check" acilmali):',
+          error.message,
+        );
+      }
+      return fail(appError('oauth_unavailable', GOOGLE_NOT_CONFIGURED_MESSAGE));
+    }
     return providerFailure(error);
   }
   if (!data.session) {
@@ -661,26 +832,49 @@ async function signInWithNativeGoogle(): Promise<Result<Session>> {
 /**
  * Google ile giriş.
  *
- * Varsayılan yol tarayıcıdır (PKCE): Android'de imzalama parmak izine bağlı
- * bir OAuth istemcisi, iOS'ta da ayrı bir istemci kimliği gerektirmez. Native
- * hesap seçici yalnızca `EXPO_PUBLIC_GOOGLE_NATIVE_LOGIN=true` iken ve platform
- * istemci kimlikleri tanımlıyken denenir; yapılandırma hatasında tarayıcıya
- * düşülür.
+ * Native (iOS/Android) uygulamada akış **uygulamadan çıkmaz**:
+ *  1. tercih native Google hesap seçicisidir (tarayıcı hiç açılmaz),
+ *  2. yapılandırma eksikse (ör. Google Cloud'da Android OAuth istemcisi /
+ *     imza parmak izi tanımlı değilse) sistemin güvenli oturum penceresi
+ *     (Custom Tab / ASWebAuthenticationSession) denenir — Google, gömülü
+ *     WebView'da OAuth'u engellediği için uygulama içi kart kullanılmaz,
+ *  3. sistem tarayıcısına **hiçbir koşulda** düşülmez.
+ *
+ * Web'de akış zorunlu olarak tarayıcıdaki sağlayıcı sayfasından geçer;
+ * dönüşte `/auth/callback` rotası oturumu kurar.
  */
 export async function signInWithGoogle(): Promise<Result<Session>> {
   if (!env.enableSocialAuth) {
     return fail(appError('oauth_unavailable', SOCIAL_DISABLED_MESSAGE));
   }
 
-  if (env.enableNativeGoogleLogin && env.googleWebClientId) {
+  if (Platform.OS === 'web') {
+    return signInWithOAuthCodeFlow('google');
+  }
+
+  if (canUseNativeGoogle()) {
     const native = await signInWithNativeGoogle();
-    // İptal dışındaki yapılandırma hatalarında tarayıcı akışı kullanılır.
     if (native.ok || native.error.code !== 'oauth_unavailable') {
       return native;
     }
+    if (__DEV__) {
+      console.warn(
+        '[auth] google native acilamadi, uygulama ici karta dusuldu (Google Cloud Android ' +
+          'OAuth istemcisi + SHA-1 kontrol edilmeli):',
+        native.error.message,
+      );
+    }
   }
 
-  return signInWithOAuthBrowser('google');
+  // Google, gömülü WebView'da OAuth'u engeller (disallowed_useragent);
+  // yedek akış uygulama içi kart yerine sistemin güvenli oturum
+  // penceresini (Android'de Custom Tab, iOS'ta ASWebAuthenticationSession)
+  // kullanır — kullanıcı uygulamadan çıkmaz, sonuç yine
+  // `trabzone://auth/callback` ile döner.
+  return signInWithOAuthCodeFlow('google', 'browser', {
+    title: providerTitle('google'),
+    allowBrowserFallback: false,
+  });
 }
 
 /** Proje ayarinda hesap bağlama kapalıysa anlaşılır mesaj üretir. */
@@ -696,10 +890,10 @@ function linkingFailure(error: AuthError): Result<never> {
 /**
  * Mevcut hesaba sosyal kimlik bağlar.
  *
- * iOS'ta Apple native oturumla, Android'de ise her iki sağlayıcı tarayıcı
- * (PKCE) akışıyla bağlanır. Native Apple modülü derlemede yoksa girişte olduğu
- * gibi tarayıcı akışına düşülür. Başka bir hesabın kimliği dönerse Supabase
- * isteği reddeder.
+ * iOS'ta Apple native oturumla; Android'de Apple uygulama içi WebView kartıyla,
+ * Google ise native hesap seçiciyle (yapılandırma eksikse uygulama içi kartla)
+ * bağlanır. Native Apple modülü derlemede yoksa girişte olduğu gibi web
+ * akışına düşülür. Başka bir hesabın kimliği dönerse Supabase isteği reddeder.
  */
 export async function linkSocialIdentity(provider: SocialProvider): Promise<Result<null>> {
   if (!env.enableSocialAuth) {
@@ -708,7 +902,10 @@ export async function linkSocialIdentity(provider: SocialProvider): Promise<Resu
 
   if (provider === 'apple') {
     if (!(await isAppleNativeAvailable())) {
-      return linkWithOAuthBrowser('apple');
+      return linkWithOAuthCodeFlow('apple', appleWebSurface(), {
+        title: providerTitle('apple'),
+        allowBrowserFallback: false,
+      });
     }
     const credential = await requestAppleCredential();
     if (!credential.ok) {
@@ -726,7 +923,7 @@ export async function linkSocialIdentity(provider: SocialProvider): Promise<Resu
     return ok(null);
   }
 
-  if (env.enableNativeGoogleLogin && env.googleWebClientId) {
+  if (canUseNativeGoogle()) {
     const token = await requestGoogleIdToken();
     if (token.ok) {
       const { error } = await supabase.auth.linkIdentity({
@@ -742,7 +939,12 @@ export async function linkSocialIdentity(provider: SocialProvider): Promise<Resu
     }
   }
 
-  return linkWithOAuthBrowser('google');
+  // Native Google bağlama de WebView'a düşmez (Google OAuth'u WebView'da
+  // engeller); sistemin güvenli oturum penceresi kullanılır.
+  return linkWithOAuthCodeFlow('google', 'browser', {
+    title: providerTitle('google'),
+    allowBrowserFallback: false,
+  });
 }
 
 export async function getCurrentSession(): Promise<Session | null> {
