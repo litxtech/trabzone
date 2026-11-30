@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, View } from 'react-native';
@@ -19,6 +19,8 @@ import { MarketListingCard } from '@/features/marketplace/components/MarketListi
 import { useMarketSearchHub } from '@/features/marketplace/hooks/use-marketplace-catalog';
 import type { MarketListing } from '@/features/marketplace/services/marketplace-catalog-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
@@ -46,7 +48,7 @@ const SHORTCUTS: {
   {
     key: 'map',
     label: 'Etkileşim Haritası',
-    hint: 'Arkadaşlar · Mekân · Yolculuk',
+    hint: 'Bağlantılar · Mekân · Yolculuk',
     icon: 'map-outline',
     href: '/map',
   },
@@ -441,6 +443,9 @@ export default function SearchScreen() {
                                 size={14}
                                 color={theme.colors.primary}
                               />
+                            ) : null}
+                            {person.is_founder ? (
+                              <FounderBadge size={14} username={person.username} />
                             ) : null}
                           </View>
                           <AppText variant="caption" color="textTertiary" numberOfLines={1}>

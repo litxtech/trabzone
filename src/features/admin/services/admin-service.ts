@@ -12,6 +12,7 @@ import type {
   AdminSession,
   AdminUser,
   AdminUserDetail,
+  AdminUserSession,
   AdminOverview,
   Announcement,
   AnnouncementList,
@@ -29,6 +30,7 @@ import type {
   FeatureFlagsResponse,
   FinanceOverview,
   FinanceTransaction,
+  FounderOverview,
   MarketplaceOverview,
   MessageReport,
   MessageReportDetail,
@@ -89,6 +91,7 @@ export const adminKeys = {
   reportCatalog: ['admin', 'report-catalog'] as const,
   reportPreview: (params: unknown) => ['admin', 'report-preview', params] as const,
   supportTemplates: ['admin', 'support-templates'] as const,
+  founders: ['admin', 'founders'] as const,
   mfa: ['admin', 'mfa'] as const,
   alerts: ['admin', 'alerts'] as const,
 };
@@ -140,6 +143,13 @@ const TOKENS: Record<string, { code: Parameters<typeof appError>[0]; message: st
   last_super_admin: { code: 'forbidden', message: 'Son Super Admin kaldırılamaz.' },
   invalid_permissions: { code: 'invalid_input', message: 'Geçersiz yetki seçimi.' },
   report_not_found_or_forbidden: { code: 'forbidden', message: 'Rapor bulunamadı veya yetkin yok.' },
+  founder_not_found: { code: 'not_found', message: 'Kurucu üye kaydı bulunamadı.' },
+  target_already_founder: { code: 'invalid_input', message: 'Hedef kullanıcı zaten kurucu üye.' },
+  target_not_found: { code: 'not_found', message: 'Hedef kullanıcı bulunamadı.' },
+  quota_full_or_ineligible: {
+    code: 'invalid_input',
+    message: 'Kontenjan dolu veya kullanıcı atamaya uygun değil.',
+  },
 };
 
 export function mapAdminError(error: PostgrestError | Error | null | undefined): AppError {
@@ -201,6 +211,9 @@ export const fetchUsers = (filters: UserFilters) =>
 
 export const fetchUserDetail = (userId: string) =>
   rpc<AdminUserDetail>('admin_user_detail', { p_user_id: userId });
+
+export const fetchUserSessions = (userId: string) =>
+  rpc<AdminUserSession[]>('admin_user_sessions', { p_user_id: userId });
 
 export const userAction = (
   userId: string,
@@ -668,4 +681,37 @@ export const saveSupportTemplate = (input: {
     p_body: input.body,
     p_is_active: input.isActive,
     p_reason: input.reason ?? null,
+  });
+
+// ---------------------------------------------------------------------------
+// Founding members (Kurucu Üye)
+// ---------------------------------------------------------------------------
+
+export const fetchFoundersOverview = () =>
+  rpc<FounderOverview>('admin_founders_overview');
+
+export const founderSetBadge = (userId: string, active: boolean, reason: string) =>
+  rpc<{ ok: boolean }>('admin_founder_set_badge', {
+    p_user_id: userId,
+    p_active: active,
+    p_reason: reason,
+  });
+
+export const founderRevoke = (userId: string, reason: string) =>
+  rpc<{ ok: boolean; freed_number: number | null }>('admin_founder_revoke', {
+    p_user_id: userId,
+    p_reason: reason,
+  });
+
+export const founderTransfer = (fromUserId: string, toUserId: string, reason: string) =>
+  rpc<{ ok: boolean; founder_number: number }>('admin_founder_transfer', {
+    p_from_user_id: fromUserId,
+    p_to_user_id: toUserId,
+    p_reason: reason,
+  });
+
+export const founderAssign = (userId: string, reason: string) =>
+  rpc<{ ok: boolean; founder_number: number | null }>('admin_founder_assign', {
+    p_user_id: userId,
+    p_reason: reason,
   });

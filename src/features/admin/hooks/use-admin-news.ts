@@ -6,6 +6,7 @@ import type {
   NewsReviewAction,
   NewsSettingsProgress,
   NewsSource,
+  NewsSourceScope,
 } from '@/features/news/types';
 import { unwrap } from '@/utils/result';
 
@@ -37,12 +38,26 @@ export function useAdminNewsSettings() {
   });
 }
 
-export function useAdminNewsReview(state: NewsQueueState, limit = 25, offset = 0) {
+export function useAdminNewsReview(
+  state: NewsQueueState,
+  limit = 25,
+  offset = 0,
+  citySlug?: string | null,
+) {
   return useQuery({
-    queryKey: adminNewsKeys.review(state, limit, offset),
-    queryFn: async () => unwrap(await news.fetchNewsReviewList(state, limit, offset)),
+    queryKey: adminNewsKeys.review(state, limit, offset, citySlug),
+    queryFn: async () =>
+      unwrap(await news.fetchNewsReviewList(state, limit, offset, citySlug)),
     placeholderData: (previous) => previous,
     staleTime: 15_000,
+  });
+}
+
+export function useAdminNewsCityStates() {
+  return useQuery({
+    queryKey: adminNewsKeys.cityStates,
+    queryFn: async () => unwrap(await news.fetchNewsCityStates()),
+    staleTime: 30_000,
   });
 }
 
@@ -98,7 +113,8 @@ export function useAdminNewsSettingsSave() {
 export function useAdminNewsRunNow() {
   const invalidate = useInvalidateNews();
   return useMutation({
-    mutationFn: async () => unwrap(await news.runNewsNow()),
+    mutationFn: async (citySlug?: string | null) =>
+      unwrap(await news.runNewsNow(citySlug)),
     onSuccess: invalidate,
   });
 }
@@ -145,6 +161,18 @@ export function useAdminNewsSourceSave() {
       payload: Partial<NewsSource>;
       reason?: string | null;
     }) => unwrap(await news.saveNewsSource(input.id, input.payload, input.reason ?? null)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useAdminNewsSourceScope() {
+  const invalidate = useInvalidateNews();
+  return useMutation({
+    mutationFn: async (input: {
+      id: string;
+      scopeKind: NewsSourceScope;
+      citySlugs: string[];
+    }) => unwrap(await news.updateNewsSourceScope(input.id, input.scopeKind, input.citySlugs)),
     onSuccess: invalidate,
   });
 }
@@ -207,6 +235,14 @@ export function useAdminNewsAssist() {
       eventId: string;
       payload?: Record<string, unknown>;
     }) => unwrap(await news.invokeNewsAssist(input.action, input.eventId, input.payload ?? {})),
+    onSuccess: invalidate,
+  });
+}
+
+export function useAdminNewsPurgeAll() {
+  const invalidate = useInvalidateNews();
+  return useMutation({
+    mutationFn: async (reason: string) => unwrap(await news.purgeAllNewsPosts(reason)),
     onSuccess: invalidate,
   });
 }

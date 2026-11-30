@@ -2,22 +2,34 @@
  * Programatik SEO hub sayfalarını sunucu tarafında işler.
  *
  * `vercel.json` şu adresleri buraya yönlendirir:
- *   /trabzon
- *   /trabzon/{ilçe}
- *   /trabzon/{bölüm}
- *   /trabzon/{bölüm}/{kategori}
- *   /trabzon/{ilçe}/{bölüm}
- *   /trabzon/{ilçe}/{bölüm}/{kategori}
+ *   /{şehir}
+ *   /{şehir}/{ilçe}
+ *   /{şehir}/{bölüm}
+ *   /{şehir}/{bölüm}/{kategori}
+ *   /{şehir}/{ilçe}/{bölüm}
+ *   /{şehir}/{ilçe}/{bölüm}/{kategori}
+ *
+ * Şehir slug'ı `city` query parametresiyle gelir (rewrite destination'ında
+ * sabittir). Doğrudan fonksiyon çağrılarında yolun ilk parçası şehir slug'ı
+ * olarak da okunabilir.
  *
  * Sayfa yalnızca gerçekten yayında ilan/işletme varsa 200 döner. Boş
- * kombinasyonlar 404 + `noindex` olur; böylece Google'a ince sonuç sayfası
- * sunulmaz ve sitemap'e de girmez.
+ * kombinasyonlar ve `seo_enabled=false` şehirler 404 + `noindex` olur; böylece
+ * Google'a ince sonuç sayfası sunulmaz ve sitemap'e de girmez.
  */
 
 const { getTemplate, renderHub, rpc } = require('../server/seo');
 
 const SITE = 'https://www.trabzoneapp.com';
 const SEGMENT_RE = /^[a-z0-9-]{1,80}$/;
+
+/**
+ * Şehir hub'ı olan slug'lar. Rewrite kuralları `vercel.json` içinde şehir
+ * başına tanımlıdır; buradaki küme yalnızca doğrudan `/api/hub` çağrılarında
+ * yol ayrıştırması için kullanılır. RPC tarafı `cities` tablosundan doğrular.
+ */
+const CITY_SLUGS = new Set(['trabzon', 'rize', 'giresun', 'ordu', 'artvin', 'gumushane']);
+const DEFAULT_CITY = 'trabzon';
 
 function readParam(req, name) {
   const value = req.query ? req.query[name] : undefined;
@@ -44,7 +56,8 @@ function readSegments(req) {
   try {
     const url = new URL(req.url || '/', SITE);
     const parts = url.pathname.split('/').filter(Boolean);
-    if (parts[0] === 'trabzon') {
+    const head = parts[0] ? parts[0].toLowerCase() : '';
+    if (CITY_SLUGS.has(head)) {
       return parts.slice(1).map((part) => part.toLowerCase());
     }
   } catch {
@@ -53,8 +66,25 @@ function readSegments(req) {
   return [];
 }
 
-function requestedPath(segments) {
-  return segments.length > 0 ? `/trabzon/${segments.join('/')}` : '/trabzon';
+function readCity(req) {
+  const fromQuery = readParam(req, 'city');
+  if (typeof fromQuery === 'string' && CITY_SLUGS.has(fromQuery.trim().toLowerCase())) {
+    return fromQuery.trim().toLowerCase();
+  }
+  try {
+    const url = new URL(req.url || '/', SITE);
+    const head = url.pathname.split('/').filter(Boolean)[0];
+    if (head && CITY_SLUGS.has(head.toLowerCase())) {
+      return head.toLowerCase();
+    }
+  } catch {
+    // yoksay
+  }
+  return DEFAULT_CITY;
+}
+
+function requestedPath(city, segments) {
+  return segments.length > 0 ? `/${city}/${segments.join('/')}` : `/${city}`;
 }
 
 async function sendNotFound(req, res) {
@@ -78,6 +108,7 @@ module.exports = async function handler(req, res) {
     return;
   }
 
+  const city = readCity(req);
   const segments = readSegments(req);
 
   if (segments.length > 3 || segments.some((segment) => !SEGMENT_RE.test(segment))) {
@@ -86,7 +117,11 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const page = await rpc('seo_hub_page', { p_path: segments, p_limit: 24 });
+    const page = await rpc('seo_hub_page', {
+      p_path: segments,
+      p_limit: 24,
+      p_city_slug: city,
+    });
 
     if (!page || page.ok !== true || Number(page.total || 0) <= 0) {
       await sendNotFound(req, res);
@@ -94,7 +129,7 @@ module.exports = async function handler(req, res) {
     }
 
     // Uzun/alternatif kategori adreslerini tek kanonik adrese taşı.
-    const requested = requestedPath(segments);
+    const requested = requestedPath(city, segments);
     if (page.path && page.path !== requested) {
       res.statusCode = 301;
       res.setHeader('Location', `${SITE}${page.path}`);

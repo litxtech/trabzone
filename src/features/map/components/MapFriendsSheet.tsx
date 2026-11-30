@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Button } from '@/components/ui';
@@ -10,7 +10,7 @@ import type { MapFriend } from '../types';
 import { MapSheet } from './MapSheet';
 
 /**
- * Arkadaş listesi. Yalnızca konum paylaşan arkadaşlar haritada görünür;
+ * Arkadaş listesi. Yalnızca konum paylaşan bağlantılar haritada görünür;
  * burada paylaşmayanlar da "gizli" etiketiyle listelenir. Seçim modunda
  * süreli canlı konum paylaşımının izinli kişileri belirlenir.
  */
@@ -42,11 +42,11 @@ export function MapFriendsSheet({
     <MapSheet
       visible={visible}
       onClose={onClose}
-      title={selectable ? 'Kimler görebilir?' : 'Haritadaki arkadaşlar'}
+      title={selectable ? 'Kimler görebilir?' : 'Haritadaki bağlantılar'}
       subtitle={
         selectable
           ? 'Yalnızca seçtiğin kişiler süreli konumunu görebilir'
-          : 'Hayalet modundaki arkadaşlar haritada görünmez'
+          : 'Hayalet modundaki bağlantılar haritada görünmez'
       }
       footer={
         selectable ? (
@@ -61,13 +61,13 @@ export function MapFriendsSheet({
     >
       {loading ? (
         <AppText variant="caption" color="textTertiary" align="center">
-          Arkadaşlar yükleniyor…
+          Bağlantılar yükleniyor…
         </AppText>
       ) : friends.length === 0 ? (
         <View style={styles.empty}>
           <Ionicons name="people-outline" size={22} color={theme.colors.textTertiary} />
           <AppText variant="caption" color="textTertiary" align="center">
-            Henüz arkadaşın yok. Arkadaş ekledikçe konum paylaşımı izni ayrıca sorulur.
+            Henüz bağlantın yok. Bağlantı kurdukça konum paylaşımı izni ayrıca sorulur.
           </AppText>
         </View>
       ) : (
@@ -143,7 +143,7 @@ export function MapFriendsSheet({
       )}
 
       <AppText variant="caption" color="textTertiary">
-        Arkadaş olmak otomatik GPS paylaşımı anlamına gelmez. Konum yalnızca kişi açıkça paylaştığında ve süre dolmadan görünür.
+        Bağlantı kurmak otomatik GPS paylaşımı anlamına gelmez. Konum yalnızca kişi açıkça paylaştığında ve süre dolmadan görünür.
       </AppText>
     </MapSheet>
   );

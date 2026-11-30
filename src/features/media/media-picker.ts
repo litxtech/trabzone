@@ -75,6 +75,12 @@ export async function pickMedia(options: {
    * videolar paylaşımdan önce otomatik sıkıştırılır.
    */
   maxVideoDuration?: number;
+  /**
+   * Galeri videosunda iOS'un yerel kırpma/düzenleme ekranını açar
+   * (`allowsEditing`). Yalnızca `kind: 'video'` + `source: 'library'`
+   * kombinasyonunda etkilidir; Android'de karşılığı yoktur.
+   */
+  allowVideoTrim?: boolean;
 }): Promise<PickedAsset[] | null> {
   const allowed = await ensurePermission(options.source);
   if (!allowed) {
@@ -106,6 +112,8 @@ export async function pickMedia(options: {
           allowsMultipleSelection: options.multiple ?? false,
           selectionLimit: options.multiple ? Math.min(options.limit ?? 10, 10) : 1,
           videoMaxDuration: maxVideoDuration,
+          allowsEditing:
+            options.allowVideoTrim === true && options.kind === 'video',
           orderedSelection: true,
         });
 

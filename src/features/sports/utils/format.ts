@@ -141,6 +141,18 @@ export function scoreText(value: number | null): string {
   return value == null ? '–' : String(value);
 }
 
+/** Maç verisinin gerçek kaynağını gösterir; varsayılan olarak sağlayıcı uydurulmaz. */
+export function providerLabel(provider: string | null | undefined): string {
+  switch (provider) {
+    case 'tff_superlig':
+      return 'TFF Süper Lig';
+    case 'api-football':
+      return 'API-Football';
+    default:
+      return 'Bilinmiyor';
+  }
+}
+
 export function otherSide(side: Side): Side {
   return side === 'home' ? 'away' : 'home';
 }

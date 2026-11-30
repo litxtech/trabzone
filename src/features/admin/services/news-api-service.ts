@@ -8,6 +8,7 @@ import { mapAdminError } from './admin-service';
 import type {
   NewsCatalog,
   NewsCategoryMapping,
+  NewsClickStats,
   NewsConnection,
   NewsConnectionDetail,
   NewsConnectionSaveInput,
@@ -47,6 +48,8 @@ export const adminNewsApiKeys = {
   settings: ['admin', 'news-api', 'settings'] as const,
   items: (params: unknown) => ['admin', 'news-api', 'items', params] as const,
   item: (id: string | null) => ['admin', 'news-api', 'item', id ?? ''] as const,
+  clickStats: (connectionId: string | null, days: number) =>
+    ['admin', 'news-api', 'click-stats', connectionId ?? 'all', days] as const,
   deletions: (connectionId: string | null) =>
     ['admin', 'news-api', 'deletions', connectionId ?? 'all'] as const,
   deletionJob: (id: string | null) => ['admin', 'news-api', 'deletion-job', id ?? ''] as const,
@@ -105,6 +108,12 @@ export const fetchNewsItem = (itemId: string) =>
 
 export const fetchNewsHealth = (id: string, limit = 40) =>
   rpc<{ items: NewsHealthLog[] }>('admin_news_health_list', { p_id: id, p_limit: limit });
+
+export const fetchNewsClickStats = (connectionId: string | null, days = 30) =>
+  rpc<NewsClickStats>('admin_news_source_click_stats', {
+    p_connection_id: connectionId,
+    p_days: days,
+  });
 
 export const fetchNewsDeletionPreview = (id: string) =>
   rpc<NewsDeletionPreview>('admin_news_deletion_preview', { p_id: id });
@@ -235,10 +244,15 @@ export const setNewsAutoPublishAll = (enabled: boolean, includeAi = true) =>
 export const requestNewsRun = (id: string) =>
   rpc<{ requested: boolean }>('admin_news_run_request', { p_id: id });
 
-export const approveNewsItem = (itemId: string, note?: string | null) =>
+export const approveNewsItem = (
+  itemId: string,
+  note?: string | null,
+  includeMedia?: boolean | null,
+) =>
   rpc<Record<string, unknown>>('admin_news_item_approve', {
     p_item_id: itemId,
     p_note: note ?? null,
+    p_include_media: includeMedia ?? null,
   });
 
 export const rejectNewsItem = (itemId: string, reason: string) =>

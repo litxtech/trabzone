@@ -1,17 +1,16 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
 
-import { AppText, IconButton, Screen, Skeleton, TextField } from '@/components/ui';
+import { AppText, IconButton, Screen, Skeleton, TextField, QuickRefreshControl } from '@/components/ui';
 import { loginHref } from '@/features/auth/next-path';
 import { useDeviceLocation } from '@/features/map/hooks/use-map';
 import { PharmacyCard } from '@/features/pharmacy/components/PharmacyCard';
@@ -342,7 +341,7 @@ export default function PharmacyDirectoryScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
         refreshControl={
-          <RefreshControl
+          <QuickRefreshControl
             refreshing={list.isRefetching && !list.isLoading}
             onRefresh={() => {
               void list.refetch();

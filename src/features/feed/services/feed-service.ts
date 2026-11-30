@@ -1,3 +1,4 @@
+import type { Activity } from '@/features/activity/types';
 import { appError } from '@/services/errors';
 import { rpcError } from '@/services/rpc';
 import { supabase } from '@/services/supabase/client';
@@ -128,6 +129,8 @@ export type FeedPost = {
   author_last_name: string | null;
   author_avatar_path: string | null;
   author_is_verified: boolean;
+  author_is_supporter?: boolean;
+  author_is_founder?: boolean;
   /**
    * Yazar 18 yaş altı (kısıtlanmış hesap) mı?
    *
@@ -159,6 +162,8 @@ export type FeedPost = {
   live_news?: PostLiveNewsMeta | null;
   /** Yalnızca `live_news_list` yakınımda filtresinde döner. */
   distance_km?: number | null;
+  /** Gönderi bir "Ben Buradayım"/check-in ise aktivite yükü; değilse null. */
+  activity?: Activity | null;
   media: PostMedia[];
 };
 
@@ -182,6 +187,8 @@ export type PostComment = {
   author_last_name: string | null;
   author_avatar_path: string | null;
   author_is_verified: boolean;
+  author_is_supporter?: boolean;
+  author_is_founder?: boolean;
 };
 
 export type PostMediaInput = {
@@ -203,6 +210,7 @@ export const feedQueryKeys = {
   storyFeed: ['stories', 'feed'] as const,
   storyUser: (userId: string) => ['stories', 'user', userId] as const,
   storyViewers: (storyId: string) => ['stories', 'viewers', storyId] as const,
+  likers: (postId: string) => ['feed', 'likers', postId] as const,
 };
 
 // -----------------------------------------------------------------------------
@@ -320,6 +328,26 @@ export async function sharePost(postId: string): Promise<Result<null>> {
   return ok(null);
 }
 
+export type PostLiker = {
+  user_id: string;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  city: string | null;
+  is_verified: boolean;
+  is_founder?: boolean;
+  liked_at: string;
+};
+
+export async function fetchPostLikers(postId: string): Promise<Result<PostLiker[]>> {
+  const { data, error } = await supabase.rpc('post_likers', { p_post_id: postId });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(((data as { items?: PostLiker[] } | null)?.items ?? []) as PostLiker[]);
+}
+
 export async function fetchSavedPosts(limit = 18, offset = 0): Promise<Result<FeedPost[]>> {
   const { data, error } = await supabase.rpc('feed_list_saved', {
     p_limit: limit,
@@ -340,11 +368,13 @@ export async function fetchComments(
   postId: string,
   limit = 40,
   offset = 0,
+  sort: 'supporters' | 'newest' = 'supporters',
 ): Promise<Result<PostComment[]>> {
   const { data, error } = await supabase.rpc('feed_list_comments', {
     p_post_id: postId,
     p_limit: limit,
     p_offset: offset,
+    p_sort: sort,
   });
 
   if (error) {

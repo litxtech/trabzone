@@ -22,6 +22,7 @@ export type SupportCategoryCode =
   | 'payments'
   | 'notifications'
   | 'child_safety'
+  | 'ip_copyright'
   | 'other';
 
 export type TicketStatusCode =
@@ -50,6 +51,7 @@ export type ReportTargetType =
   | 'profile'
   | 'post'
   | 'reel'
+  | 'video'
   | 'comment'
   | 'message'
   | 'map_share'

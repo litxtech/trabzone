@@ -72,9 +72,22 @@ export function Screen({
   // reserved space is exactly the keyboard height (no double padding).
   const safeEdges = keyboardAware && isVisible ? edges.filter((edge) => edge !== 'bottom') : edges;
 
-  const keyboardStyle = useAnimatedStyle(() => ({
-    paddingBottom: reserveKeyboard ? height.value : 0,
-  }));
+  /**
+   * Android'de RN'in bildirdiği klavye yüksekliği sistem çubuğu payını düşer
+   * (`imeInsets.bottom - systemBars.bottom`). Alttaki güvenli alan da klavye
+   * açıkken kaldırıldığı için giriş alanı tam o kadar (gesture çubuğunda ~24dp,
+   * 3 tuşlu navigasyonda ~48dp) klavyenin altına kayıyordu; sohbet girişinin
+   * yarısı klavye arkasında kalıyordu. Eksik payı burada ekliyoruz.
+   */
+  const androidBarInset = Platform.OS === 'android' ? insets.bottom : 0;
+
+  const keyboardStyle = useAnimatedStyle(() => {
+    if (!reserveKeyboard) {
+      return { paddingBottom: 0 };
+    }
+    const heightValue = height.value;
+    return { paddingBottom: heightValue > 0 ? heightValue + androidBarInset : 0 };
+  });
 
   const content = scroll ? (
     <ScrollView

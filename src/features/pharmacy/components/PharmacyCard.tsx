@@ -1,7 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
+import { PlaceCoverImage } from '@/features/explore/components/PlaceCoverImage';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -98,7 +99,21 @@ export function PharmacyCard({
         >
           <View style={styles.head}>
             <View style={[styles.icon, hero && styles.iconHero, { backgroundColor: tintSoft }]}>
-              <Ionicons name={onDuty ? 'moon' : 'medkit'} size={hero ? 20 : 18} color={tint} />
+              <PlaceCoverImage
+                coverPath={item.cover_path}
+                name={item.name}
+                lat={item.lat}
+                lng={item.lng}
+                size="thumb"
+                attribution="badge"
+                style={StyleSheet.absoluteFill}
+                recycleKey={item.id}
+                fallback={
+                  <View style={[styles.iconFallback, { backgroundColor: tintSoft }]}>
+                    <Ionicons name={onDuty ? 'moon' : 'medkit'} size={hero ? 20 : 18} color={tint} />
+                  </View>
+                }
+              />
             </View>
             <View style={styles.flex}>
               <AppText variant={hero ? 'h3' : 'title'} numberOfLines={1}>
@@ -183,6 +198,16 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  iconFallback: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -1,9 +1,9 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Avatar, Card, Screen, ScreenHeader, Skeleton } from '@/components/ui';
+import { AppText, Avatar, Card, Screen, ScreenHeader, Skeleton, QuickRefreshControl } from '@/components/ui';
 import {
   useBlockedUsers,
   useUnblockUser,
@@ -59,7 +59,7 @@ export default function BlockedUsersScreen() {
       edges={['top', 'left', 'right']}
       scroll
       refreshControl={
-        <RefreshControl
+        <QuickRefreshControl
           refreshing={isFetching && !isLoading}
           onRefresh={() => void refetch()}
           tintColor={theme.colors.primary}

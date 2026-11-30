@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useFocusEffect, usePreventRemove } from 'expo-router';
 import { useRouter } from '@/utils/router';
@@ -596,7 +596,7 @@ export default function ComposeReelScreen() {
               <View style={styles.notice}>
                 <Ionicons name="shield-checkmark" size={16} color="#7DD3FC" />
                 <AppText variant="caption" color={MUTED} style={styles.warningText}>
-                  Çocuk Hesabı: Reels yalnızca arkadaşlarına görünür, keşfet akışına dağıtılmaz.
+                  Çocuk Hesabı: Reels yalnızca bağlantılarına görünür, keşfet akışına dağıtılmaz.
                   İşletme ve konum etiketi bu hesapta kapalıdır.
                 </AppText>
               </View>
@@ -631,7 +631,7 @@ export default function ComposeReelScreen() {
               <TextInput
                 value={caption}
                 onChangeText={(value) => setCaption(value.slice(0, MAX_CAPTION))}
-                placeholder="Videonu anlat, takipçilerini konuya dahil et..."
+                placeholder="Videonu anlat, bağlantılarını konuya dahil et..."
                 placeholderTextColor="#5E6B85"
                 multiline
                 editable={!busy}

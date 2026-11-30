@@ -1,6 +1,7 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -27,9 +28,16 @@ import {
   StatusPill,
 } from '@/features/ride/components/RideBits';
 import { RideOfferCard } from '@/features/ride/components/RideOfferCard';
+import { RideRequestCard } from '@/features/ride/components/RideRequestCard';
 import { RideHeader } from '@/features/ride/components/RideHeader';
-import { useMyTrips, useRideOffersRealtime, useRideProfile, useRideSearch } from '@/features/ride/hooks/use-ride';
-import type { RideScope } from '@/features/ride/types';
+import {
+  useMyTrips,
+  useRideDiscoverRequests,
+  useRideOffersRealtime,
+  useRideProfile,
+  useRideSearch,
+} from '@/features/ride/hooks/use-ride';
+import type { RideDiscoverRequest, RideScope, RideSearchItem } from '@/features/ride/types';
 import {
   SCOPE_LABEL,
   VERIFICATION_STATUS_LABEL,
@@ -38,6 +46,8 @@ import {
   formatTime,
 } from '@/features/ride/utils/format';
 import { isIdentityVerified } from '@/features/ride/utils/identity';
+import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
+import { haptics } from '@/utils/haptics';
 
 type When = 'any' | 'today' | 'tomorrow';
 
@@ -46,6 +56,18 @@ const WHEN_LABEL: Record<When, string> = {
   today: 'Bugün',
   tomorrow: 'Yarın',
 };
+
+type FeedFilter = 'all' | 'offers' | 'requests';
+
+const FEED_FILTERS: { key: FeedFilter; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
+  { key: 'all', label: 'Tümü', icon: 'compass-outline' },
+  { key: 'offers', label: 'Yolculuklar', icon: 'car-outline' },
+  { key: 'requests', label: 'Yolcu talepleri', icon: 'hand-left-outline' },
+];
+
+type FeedEntry =
+  | { kind: 'offer'; at: number; offer: RideSearchItem }
+  | { kind: 'request'; at: number; request: RideDiscoverRequest };
 
 const MENU_ITEMS: ActionSheetItem[] = [
   {
@@ -75,11 +97,77 @@ export default function RideLobbyScreen() {
   const [dest, setDest] = useState('');
   const [when, setWhen] = useState<When>('any');
   const [menuOpen, setMenuOpen] = useState(false);
-  const nearby = useRideSearch({ scope, mode: 'all', limit: 3 });
+  const [feedFilter, setFeedFilter] = useState<FeedFilter>('all');
+  const [now, setNow] = useState(() => Date.now());
+
+  // Keşfet akışı: sürücü ilanları + yolcu talepleri birlikte gelir.
+  // Kalkışı geçen kayıtlar sunucuda `expired` olur; istemci de beklemeden
+  // düşürsün diye her 30 sn'de yerel saat tazelenir.
+  const offersFeed = useRideSearch({ scope: 'all', mode: 'all', limit: 24 }, 45_000);
+  const requestsFeed = useRideDiscoverRequests({ scope: 'all', limit: 24 });
+  const { data: myProfile } = useMyProfile();
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const upcoming = trips.data?.[0] ?? null;
   // Profildeki alan senkronsuz kalabildiği için onaylı belge kaydı da hesaba katılır.
   const identityApproved = isIdentityVerified(profile.data);
+
+  const liveOffers = useMemo(() => {
+    const items = offersFeed.data?.items ?? [];
+    return items.filter(
+      (item) =>
+        (item.status === 'published' || item.status === 'full') &&
+        new Date(item.depart_at).getTime() > now - 5 * 60_000,
+    );
+  }, [offersFeed.data, now]);
+
+  const liveRequests = useMemo(() => {
+    const items = requestsFeed.data?.items ?? [];
+    return items.filter(
+      (item) =>
+        item.status === 'open' &&
+        new Date(item.latest_depart).getTime() > now - 5 * 60_000,
+    );
+  }, [requestsFeed.data, now]);
+
+  const feed = useMemo<FeedEntry[]>(() => {
+    const entries: FeedEntry[] = [];
+    if (feedFilter !== 'requests') {
+      for (const offer of liveOffers) {
+        entries.push({
+          kind: 'offer',
+          at: new Date(offer.depart_at).getTime(),
+          offer,
+        });
+      }
+    }
+    if (feedFilter !== 'offers') {
+      for (const request of liveRequests) {
+        entries.push({
+          kind: 'request',
+          at: new Date(request.earliest_depart).getTime(),
+          request,
+        });
+      }
+    }
+    return entries.sort((a, b) => a.at - b.at).slice(0, 16);
+  }, [feedFilter, liveOffers, liveRequests]);
+
+  const feedLoading = offersFeed.isLoading || requestsFeed.isLoading;
+  const feedError = offersFeed.isError && requestsFeed.isError;
+  const feedEmpty = !feedLoading && !feedError && feed.length === 0;
+  const greeting = myProfile?.first_name?.trim()
+    ? `Merhaba ${myProfile.first_name.trim()}`
+    : 'Merhaba';
+
+  const refreshFeed = () => {
+    void offersFeed.refetch();
+    void requestsFeed.refetch();
+  };
 
   const goSearch = (nextScope: RideScope = scope) =>
     router.navigate({
@@ -158,112 +246,31 @@ export default function RideLobbyScreen() {
         }
       />
 
-      <View
-        style={[
-          styles.searchCard,
-          { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-        ]}
+      <LinearGradient
+        colors={theme.gradients.aurora}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.hero}
       >
-        <View style={[styles.segment, { backgroundColor: theme.colors.surfaceMuted }]}>
-          {(['intracity', 'intercity'] as RideScope[]).map((item) => {
-            const active = scope === item;
-            return (
-              <Pressable
-                key={item}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setScope(item)}
-                style={[
-                  styles.segmentItem,
-                  {
-                    backgroundColor: active ? theme.colors.surface : 'transparent',
-                    borderColor: active ? theme.colors.border : 'transparent',
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={item === 'intracity' ? 'business-outline' : 'trail-sign-outline'}
-                  size={14}
-                  color={active ? theme.colors.primaryDeep : theme.colors.textTertiary}
-                />
-                <AppText
-                  variant="label"
-                  color={active ? 'primaryDeep' : 'textTertiary'}
-                  numberOfLines={1}
-                >
-                  {SCOPE_LABEL[item]}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <View style={styles.inputs}>
-          <View style={styles.inputRow}>
-            <View style={[styles.inputDot, { backgroundColor: theme.colors.success }]} />
-            <TextInput
-              value={origin}
-              onChangeText={setOrigin}
-              placeholder="Nereden?"
-              placeholderTextColor={theme.colors.textTertiary}
-              style={[styles.input, theme.typography.body, { color: theme.colors.text }]}
-              returnKeyType="next"
-              accessibilityLabel="Kalkış noktası"
-            />
+        <View style={styles.heroTop}>
+          <View style={styles.heroBadge}>
+            <Ionicons name="compass" size={13} color="#FFFFFF" />
+            <AppText variant="caption" style={styles.heroBadgeText}>
+              KEŞFET
+            </AppText>
           </View>
-          <View
-            style={[styles.inputConnector, { backgroundColor: theme.colors.borderStrong }]}
-          />
-          <View style={styles.inputRow}>
-            <View style={[styles.inputDot, { backgroundColor: theme.colors.primary }]} />
-            <TextInput
-              value={dest}
-              onChangeText={setDest}
-              placeholder="Nereye?"
-              placeholderTextColor={theme.colors.textTertiary}
-              style={[styles.input, theme.typography.body, { color: theme.colors.text }]}
-              returnKeyType="search"
-              onSubmitEditing={() => goSearch()}
-              accessibilityLabel="Varış noktası"
-            />
-          </View>
+          <AppText variant="caption" style={styles.heroHint}>
+            {liveOffers.length + liveRequests.length} aktif paylaşım
+          </AppText>
         </View>
-
-        <View style={styles.searchFoot}>
-          <View style={styles.chips}>
-            {(['today', 'tomorrow', 'any'] as When[]).map((item) => {
-              const active = when === item;
-              return (
-                <Pressable
-                  key={item}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setWhen(item)}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor: active ? theme.colors.primarySoft : 'transparent',
-                      borderColor: active ? theme.colors.primary : theme.colors.border,
-                    },
-                  ]}
-                >
-                  <AppText variant="caption" color={active ? 'primaryDeep' : 'textSecondary'}>
-                    {WHEN_LABEL[item]}
-                  </AppText>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Button
-            label="Ara"
-            size="sm"
-            fullWidth={false}
-            leftIcon={<Ionicons name="search" size={15} color="#FFFFFF" />}
-            onPress={() => goSearch()}
-            style={styles.searchButton}
-          />
-        </View>
-      </View>
+        <AppText variant="h2" style={styles.heroTitle}>
+          {greeting}
+        </AppText>
+        <AppText variant="caption" style={styles.heroSubtitle}>
+          Aktif yolculuk paylaşımları ve yolcu talepleri seni bekliyor. Kalkış zamanı
+          geçen paylaşımlar otomatik olarak kalkar.
+        </AppText>
+      </LinearGradient>
 
       <View style={styles.quickRow}>
         <RideQuickAction
@@ -281,6 +288,239 @@ export default function RideLobbyScreen() {
           onPress={() => router.navigate('/ride/request' as never)}
         />
       </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHead}>
+          <View style={styles.flex}>
+            <AppText variant="title">Keşfet</AppText>
+            <AppText variant="caption" color="textTertiary" numberOfLines={2}>
+              Aktif yolculuk paylaşımları ve yolcu talepleri. Kalkışı geçenler otomatik
+              kalkar.
+            </AppText>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Keşfeti yenile"
+            hitSlop={8}
+            onPress={() => {
+              haptics.selection();
+              refreshFeed();
+            }}
+            style={({ pressed }) => [
+              styles.refreshButton,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                opacity: pressed ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="refresh" size={16} color={theme.colors.primaryDeep} />
+          </Pressable>
+        </View>
+
+        <View style={styles.filters}>
+          {FEED_FILTERS.map((item) => {
+            const active = feedFilter === item.key;
+            return (
+              <Pressable
+                key={item.key}
+                accessibilityRole="button"
+                accessibilityLabel={item.label}
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  haptics.selection();
+                  setFeedFilter(item.key);
+                }}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: active ? theme.colors.primary : theme.colors.surface,
+                    borderColor: active ? theme.colors.primary : theme.colors.border,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={item.icon}
+                  size={13}
+                  color={active ? theme.colors.onPrimary : theme.colors.textSecondary}
+                />
+                <AppText variant="caption" color={active ? 'onPrimary' : 'textSecondary'}>
+                  {item.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {feedLoading ? (
+          <View style={styles.center}>
+            <ActivityIndicator color={theme.colors.primary} />
+          </View>
+        ) : feedError ? (
+          <RideEmptyState
+            icon="cloud-offline-outline"
+            title="Keşfet yüklenemedi"
+            message="Bağlantını kontrol edip tekrar dene."
+            action={
+              <Button
+                label="Tekrar dene"
+                variant="secondary"
+                size="sm"
+                fullWidth={false}
+                onPress={refreshFeed}
+              />
+            }
+          />
+        ) : feedEmpty ? (
+          <RideEmptyState
+            icon="compass-outline"
+            title="Keşfet şimdilik sakin"
+            message="Şu anda aktif yolculuk paylaşımı ya da yolcu talebi yok. İlk paylaşımı sen yapabilirsin."
+            action={
+              <Button
+                label="Yolculuk paylaş"
+                variant="secondary"
+                size="sm"
+                fullWidth={false}
+                onPress={() => router.navigate('/ride/create' as never)}
+              />
+            }
+          />
+        ) : (
+          <View style={styles.list}>
+            {feed.map((entry) =>
+              entry.kind === 'offer' ? (
+                <RideOfferCard key={`offer-${entry.offer.id}`} offer={entry.offer} />
+              ) : (
+                <RideRequestCard key={`request-${entry.request.id}`} request={entry.request} />
+              ),
+            )}
+          </View>
+        )}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Tüm yolculukları gör"
+          onPress={() => goSearch(scope)}
+          hitSlop={8}
+          style={styles.seeAll}
+        >
+          <AppText variant="label" color="primaryDeep">
+            Tüm yolculukları gör
+          </AppText>
+          <Ionicons name="arrow-forward" size={14} color={theme.colors.primaryDeep} />
+        </Pressable>
+      </View>
+
+      <RideSection bare title="Yolculuk ara" subtitle="Tarih ve güzergâha göre filtrele">
+        <View
+          style={[
+            styles.searchCard,
+            { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+          ]}
+        >
+          <View style={[styles.segment, { backgroundColor: theme.colors.surfaceMuted }]}>
+            {(['intracity', 'intercity'] as RideScope[]).map((item) => {
+              const active = scope === item;
+              return (
+                <Pressable
+                  key={item}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setScope(item)}
+                  style={[
+                    styles.segmentItem,
+                    {
+                      backgroundColor: active ? theme.colors.surface : 'transparent',
+                      borderColor: active ? theme.colors.border : 'transparent',
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={item === 'intracity' ? 'business-outline' : 'trail-sign-outline'}
+                    size={14}
+                    color={active ? theme.colors.primaryDeep : theme.colors.textTertiary}
+                  />
+                  <AppText
+                    variant="label"
+                    color={active ? 'primaryDeep' : 'textTertiary'}
+                    numberOfLines={1}
+                  >
+                    {SCOPE_LABEL[item]}
+                  </AppText>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.inputs}>
+            <View style={styles.inputRow}>
+              <View style={[styles.inputDot, { backgroundColor: theme.colors.success }]} />
+              <TextInput
+                value={origin}
+                onChangeText={setOrigin}
+                placeholder="Nereden?"
+                placeholderTextColor={theme.colors.textTertiary}
+                style={[styles.input, theme.typography.body, { color: theme.colors.text }]}
+                returnKeyType="next"
+                accessibilityLabel="Kalkış noktası"
+              />
+            </View>
+            <View
+              style={[styles.inputConnector, { backgroundColor: theme.colors.borderStrong }]}
+            />
+            <View style={styles.inputRow}>
+              <View style={[styles.inputDot, { backgroundColor: theme.colors.primary }]} />
+              <TextInput
+                value={dest}
+                onChangeText={setDest}
+                placeholder="Nereye?"
+                placeholderTextColor={theme.colors.textTertiary}
+                style={[styles.input, theme.typography.body, { color: theme.colors.text }]}
+                returnKeyType="search"
+                onSubmitEditing={() => goSearch()}
+                accessibilityLabel="Varış noktası"
+              />
+            </View>
+          </View>
+
+          <View style={styles.searchFoot}>
+            <View style={styles.chips}>
+              {(['today', 'tomorrow', 'any'] as When[]).map((item) => {
+                const active = when === item;
+                return (
+                  <Pressable
+                    key={item}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setWhen(item)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? theme.colors.primarySoft : 'transparent',
+                        borderColor: active ? theme.colors.primary : theme.colors.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="caption" color={active ? 'primaryDeep' : 'textSecondary'}>
+                      {WHEN_LABEL[item]}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Button
+              label="Ara"
+              size="sm"
+              fullWidth={false}
+              leftIcon={<Ionicons name="search" size={15} color="#FFFFFF" />}
+              onPress={() => goSearch()}
+              style={styles.searchButton}
+            />
+          </View>
+        </View>
+      </RideSection>
 
       {!identityApproved ? (
         <Pressable
@@ -371,66 +611,6 @@ export default function RideLobbyScreen() {
         </View>
       ) : null}
 
-      <RideSection
-        bare
-        title="Yakındaki yolculuklar"
-        subtitle={SCOPE_LABEL[scope]}
-        action={
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Tüm yolculukları gör"
-            onPress={() => goSearch(scope)}
-            hitSlop={8}
-          >
-            <AppText variant="caption" color="primaryDeep">
-              Tümünü gör
-            </AppText>
-          </Pressable>
-        }
-      >
-        {nearby.isLoading ? (
-          <View style={styles.center}>
-            <ActivityIndicator color={theme.colors.primary} />
-          </View>
-        ) : nearby.isError ? (
-          <RideEmptyState
-            icon="cloud-offline-outline"
-            title="Yolculuklar yüklenemedi"
-            message={nearby.error.message}
-            action={
-              <Button
-                label="Tekrar dene"
-                variant="secondary"
-                size="sm"
-                fullWidth={false}
-                onPress={() => void nearby.refetch()}
-              />
-            }
-          />
-        ) : (nearby.data?.items.length ?? 0) === 0 ? (
-          <RideEmptyState
-            icon="car-outline"
-            title="Yakında ilan yok"
-            message="Şu anda yayınlanmış şehir içi yolculuk bulunmuyor. Yolcu talebi oluşturup sürücülerin sana ulaşmasını sağlayabilirsin."
-            action={
-              <Button
-                label="Yolcu talebi oluştur"
-                variant="secondary"
-                size="sm"
-                fullWidth={false}
-                onPress={() => router.navigate('/ride/request' as never)}
-              />
-            }
-          />
-        ) : (
-          <View style={styles.list}>
-            {nearby.data?.items.map((offer) => (
-              <RideOfferCard key={offer.id} offer={offer} />
-            ))}
-          </View>
-        )}
-      </RideSection>
-
       <AppText variant="caption" color="textTertiary" align="center" style={styles.footnote}>
         Masraf paylaşımıdır; ticari taşımacılık değildir. Acil durumda 112’yi ara.
       </AppText>
@@ -450,6 +630,58 @@ const styles = StyleSheet.create({
   page: { width: '100%', maxWidth: 880, alignSelf: 'center', gap: 14 },
   flex: { flex: 1 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  hero: {
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    gap: 5,
+    overflow: 'hidden',
+  },
+  heroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 2,
+  },
+  heroBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+  },
+  heroBadgeText: { color: '#FFFFFF', letterSpacing: 1.1, fontSize: 10.5 },
+  heroHint: { color: 'rgba(255,255,255,0.82)' },
+  heroTitle: { color: '#FFFFFF' },
+  heroSubtitle: { color: 'rgba(255,255,255,0.84)', lineHeight: 17 },
+  filters: { flexDirection: 'row', gap: 7, flexWrap: 'wrap' },
+  filterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    minHeight: 31,
+  },
+  refreshButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  seeAll: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 6,
+  },
   searchCard: {
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,

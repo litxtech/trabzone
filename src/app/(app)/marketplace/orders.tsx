@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQuery } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { useRouter } from '@/utils/router';
@@ -7,7 +7,6 @@ import {
   Alert,
   Modal,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
@@ -24,6 +23,7 @@ import {
   ScreenHeader,
   Skeleton,
   TextField,
+  QuickRefreshControl,
 } from '@/components/ui';
 import {
   useBuyerOrders,
@@ -346,7 +346,7 @@ export default function OrdersScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl
+          <QuickRefreshControl
             refreshing={active.isRefetching}
             onRefresh={() => void active.refetch()}
             tintColor={theme.colors.primary}

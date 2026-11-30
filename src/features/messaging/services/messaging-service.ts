@@ -13,9 +13,13 @@ export type Conversation = {
   peer_id: string | null;
   peer_username: string | null;
   peer_verified: boolean;
+  peer_is_supporter?: boolean;
+  peer_is_founder?: boolean;
   last_message_at: string | null;
   last_message_preview: string | null;
   last_message_sender_id: string | null;
+  /** Son mesaj bendeyse teslim/okunma durumu; değilse null. */
+  last_message_status?: 'sent' | 'delivered' | 'read' | null;
   is_muted: boolean;
   is_pinned: boolean;
   unread_count: number;
@@ -28,6 +32,8 @@ export type ChatMember = {
   last_name: string | null;
   avatar_path: string | null;
   is_verified: boolean;
+  is_supporter?: boolean;
+  is_founder?: boolean;
   role: 'owner' | 'admin' | 'member';
   joined_at: string;
 };
@@ -86,6 +92,8 @@ export type ChatMessage = {
   sender_first_name: string | null;
   sender_last_name: string | null;
   sender_avatar_path: string | null;
+  sender_is_supporter?: boolean;
+  sender_is_founder?: boolean;
   kind: MessageKind;
   body: string | null;
   media_path: string | null;
@@ -114,7 +122,7 @@ export type CallSession = {  id: string;
   caller_id: string;
   callee_id: string;
   kind: 'audio' | 'video';
-  status: 'ringing' | 'accepted' | 'declined' | 'ended' | 'missed';
+  status: 'ringing' | 'accepted' | 'declined' | 'ended' | 'missed' | 'failed';
   room_name: string;
   started_at: string | null;
   ended_at: string | null;
@@ -125,6 +133,8 @@ export type CallSession = {  id: string;
   peer_first_name: string | null;
   peer_last_name: string | null;
   peer_avatar_path: string | null;
+  peer_is_supporter?: boolean;
+  peer_is_founder?: boolean;
 };
 
 export const chatQueryKeys = {
@@ -450,4 +460,19 @@ export async function endCall(callId: string): Promise<Result<null>> {
     return fail(rpcError(error));
   }
   return ok(null);
+}
+
+/**
+ * Görüşme sürerken iki taraf da bu çağrıyı periyodik olarak gönderir.
+ * Uygulaması kapanan tarafın damgası bayatlar; sunucu aramayı kapatır ve
+ * karşı tarafın kartı da kendiliğinden kapanır.
+ */
+export async function callHeartbeat(
+  callId: string,
+): Promise<Result<{ status: CallSession['status'] }>> {
+  const { data, error } = await supabase.rpc('call_heartbeat', { p_call_id: callId });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(data as { status: CallSession['status'] });
 }

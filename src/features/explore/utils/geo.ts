@@ -39,11 +39,21 @@ export function bboxForCamera(
   height: number,
 ): Bbox {
   const scale = TILE * 2 ** clamp(camera.zoom, MAP_MIN_ZOOM, MAP_MAX_ZOOM);
-  const center = projectMercator({ lat: camera.lat, lng: camera.lng });
-  // projectMercator her zaman max zoom dünyasında döner; ekran yarısını
-  // aynı birime çevirmek için mevcut zoom ölçeğine bölmek gerekir.
-  const halfWidth = Math.max(width, 1) / (2 * scale);
-  const halfHeight = Math.max(height, 1) / (2 * scale);
+  // Merkez hizmet alanının dışına kaydırılmış olabilir (kullanıcı haritayı
+  // uzağa taşıdı). Merkezi önce sınırların içine çekmezsek aşağıdaki kırpma
+  // batı > doğu gibi ters bir kutu üretir ve RPC boş döner.
+  const center = projectMercator({
+    lat: clamp(camera.lat, TRABZON_BOUNDS.south, TRABZON_BOUNDS.north),
+    lng: clamp(camera.lng, TRABZON_BOUNDS.west, TRABZON_BOUNDS.east),
+  });
+  // projectMercator her zaman max zoom dünyasında döner. Ekranın yarısını
+  // önce dünya oranına çevirip (piksel / mevcut zoom ölçeği) sonra aynı
+  // projeksiyon birimine ölçeklemek gerekir; bu çarpan olmadan bbox
+  // santimetre mertebesine düşüyor ve harita hiç işaret döndürmüyordu.
+  const projectionScale = TILE * 2 ** MAP_MAX_ZOOM;
+  const worldRatio = projectionScale / scale;
+  const halfWidth = (Math.max(width, 1) / 2) * worldRatio;
+  const halfHeight = (Math.max(height, 1) / 2) * worldRatio;
 
   const nw = unprojectMercator(center.x - halfWidth, center.y - halfHeight);
   const se = unprojectMercator(center.x + halfWidth, center.y + halfHeight);

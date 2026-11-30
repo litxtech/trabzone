@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -8,7 +8,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 
 import { useFixturePulse, usePolls, useVotePoll } from '../hooks/use-sports';
 import type { FixtureDetail, Poll } from '../types';
-import { eventLabel, isGoalKind, kickoffLabel, minuteLabel, phaseLabel, relativeAge } from '../utils/format';
+import { eventLabel, isGoalKind, kickoffLabel, minuteLabel, phaseLabel, providerLabel, relativeAge } from '../utils/format';
 import { SectionCard } from './ui';
 
 function pollPolicy(poll: Poll): string {
@@ -84,7 +84,7 @@ function PollCard({ poll, fixtureId }: { poll: Poll; fixtureId: number }) {
   );
 }
 
-function Pulse({ fixtureId, live }: { fixtureId: number; live: boolean }) {
+function Pulse({ fixtureId, live, provider }: { fixtureId: number; live: boolean; provider?: string | null }) {
   const { theme } = useTheme();
   const pulse = useFixturePulse(fixtureId, live);
   const buckets = pulse.data?.community?.buckets;
@@ -120,7 +120,7 @@ function Pulse({ fixtureId, live }: { fixtureId: number; live: boolean }) {
         </View>
       )}
       <AppText variant="caption" color="textTertiary">
-        Kaynak: {pulse.data.official?.source ?? 'API-Football'}
+        Kaynak: {pulse.data.official?.source ?? providerLabel(provider)}
       </AppText>
 
       <AppText variant="label" style={styles.subTitle}>
@@ -181,7 +181,7 @@ export function OverviewPanel({ detail }: { detail: FixtureDetail }) {
         <PollCard key={poll.id} poll={poll} fixtureId={fixture.id} />
       ))}
 
-      <Pulse fixtureId={fixture.id} live={fixture.status.is_live} />
+      <Pulse fixtureId={fixture.id} live={fixture.status.is_live} provider={fixture.provider} />
     </View>
   );
 }

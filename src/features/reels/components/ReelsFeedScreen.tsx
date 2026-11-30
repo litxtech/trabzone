@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useRouter } from 'expo-router';
 import { setStatusBarStyle } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -251,7 +251,7 @@ export function ReelsFeedScreen() {
             offset: height * index,
             index,
           })}
-          initialNumToRender={2}
+          initialNumToRender={3}
           maxToRenderPerBatch={3}
           windowSize={3}
           // Android'de kirpilan ogeler video yuzeyini yok ediyor; ses devam

@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,14 +13,16 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
-import { AppImage, AppText } from '@/components/ui';
+import { AppImage, AppText, Avatar } from '@/components/ui';
 import { useProfilePosts, useSavedPosts } from '@/features/feed/hooks/use-feed';
 import type { FeedPost } from '@/features/feed/services/feed-service';
+import { prefetchPostDetail } from '@/features/feed/utils/prefetch-post';
 import { ListingCard } from '@/features/marketplace/components/ListingCard';
 import { useSellerListings, useToggleFavorite } from '@/features/marketplace/hooks/use-marketplace';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { newsCategoryPalette } from '@/features/news/category-theme';
+import { prefetchNewsDetail } from '@/features/news/prefetch';
 import { useUserReels } from '@/features/reels/hooks/use-reels';
 import { useMyTrips } from '@/features/ride/hooks/use-ride';
 import type { RideReservation } from '@/features/ride/types';
@@ -27,25 +31,41 @@ import { reelUrl } from '@/features/reels/services/reels-service';
 import { formatCount } from '@/features/reels/utils/format';
 import { useMeasuredWidth } from '@/hooks/use-measured-width';
 import { AdPlacementSlot, interleaveRows, useAdPlacement } from '@/features/ads';
+import { useRemoveFriend } from '../hooks/use-friend-requests';
+import { useFriends } from '../hooks/use-profile-view';
+import { mediaPublicUrl } from '../services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
-type TabKey = 'posts' | 'media' | 'news' | 'reels' | 'saved' | 'listings' | 'trips';
+export type TabKey = 'posts' | 'media' | 'news' | 'reels' | 'friends' | 'saved' | 'listings' | 'trips';
 
 export type ProfileContentTabsProps = {
   username: string;
   userId: string;
   isOwner: boolean;
+  /** Dışarıdan sekme atlama isteği — nonce her istekte artar. */
+  focusTab?: { key: TabKey; nonce: number } | null;
 };
 
 /**
  * Profil içerik sekmeleri. Gönderiler ve medya `feed_profile_posts`, ilanlar
  * `market_seller_listings` RPC'sinden gelir; gizlilik kuralları sunucudadır.
  */
-export function ProfileContentTabs({ username, userId, isOwner }: ProfileContentTabsProps) {
+export function ProfileContentTabs({ username, userId, isOwner, focusTab }: ProfileContentTabsProps) {
   const { theme } = useTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { width: windowWidth } = useWindowDimensions();
+
+  /** Hücreye dokunulduğu anda detay istenir; ekran açılırken veri hazır olur. */
+  const openPost = (post: FeedPost) => {
+    haptics.tap();
+    prefetchPostDetail(queryClient, post.id);
+    if (post.news || post.source) {
+      prefetchNewsDetail(queryClient, post.id);
+    }
+    router.push(`/post/${post.id}` as never);
+  };
 
   /**
    * Vitrin hücreleri yüzde genişlikle üç sütuna bölünür. Yüzde genişlik ile
@@ -61,20 +81,31 @@ export function ProfileContentTabs({ username, userId, isOwner }: ProfileContent
   // Haber hesabında profil, doğrudan tüm yayınlanmış haberleri gösterir.
   const isNewsPublisher = username.trim().toLocaleLowerCase('tr-TR') === 'trabzonehaber';
   const [tab, setTab] = useState<TabKey>(isNewsPublisher ? 'news' : 'posts');
+  const [lastFocusNonce, setLastFocusNonce] = useState(0);
+  if (focusTab && focusTab.nonce !== lastFocusNonce) {
+    setLastFocusNonce(focusTab.nonce);
+    setTab(focusTab.key);
+  }
 
-  const posts = useProfilePosts(username, 'posts', 40);
-  const media = useProfilePosts(username, 'media', 40);
+  // "Haberler" sekmesinin görünüp görünmeyeceği haber sayısına bağlı
+  // olduğu için haber sorgusu her zaman açık kalır; diğer sekmeler
+  // yalnızca aktifken istek atar — profil açılışındaki istek
+  // patlaması (3×feed_profile_posts + kayıtlar) büyük ölçüde azalır.
   const news = useProfilePosts(username, 'news', 40);
-  const saved = useSavedPosts();
-  const listings = useSellerListings(userId || null);
   // Başka bir profile geçildiğinde haber sekmesi boş kalmasın.
   const activeTab: TabKey =
     tab === 'news' && !isNewsPublisher && !news.isLoading && (news.data?.length ?? 0) === 0
       ? 'posts'
       : tab;
+  const posts = useProfilePosts(username, 'posts', 40, activeTab === 'posts');
+  const media = useProfilePosts(username, 'media', 40, activeTab === 'media');
+  const saved = useSavedPosts(isOwner && activeTab === 'saved');
+  const listings = useSellerListings(userId || null, activeTab === 'listings');
   const reels = useUserReels(username, activeTab === 'reels');
+  const friends = useFriends(userId, activeTab === 'friends' && !isNewsPublisher);
+  const removeFriend = useRemoveFriend();
   const favorite = useToggleFavorite();
-  const trips = useMyTrips(null);
+  const trips = useMyTrips(null, isOwner && activeTab === 'trips');
   const profileAds = useAdPlacement('profile_posts', posts.data?.length ?? 0, {
     columns: 3,
     enabled: activeTab === 'posts',
@@ -91,6 +122,9 @@ export function ProfileContentTabs({ username, userId, isOwner }: ProfileContent
       : []),
     { key: 'media', label: 'Medya', icon: 'images-outline' },
     { key: 'reels', label: 'Reels', icon: 'play-circle-outline' },
+    ...(isNewsPublisher
+      ? []
+      : ([{ key: 'friends', label: 'Bağlantılar', icon: 'people-outline' }] as const)),
     ...(isOwner
       ? ([
           { key: 'saved', label: 'Kaydedilenler', icon: 'bookmark-outline' },
@@ -173,10 +207,7 @@ export function ProfileContentTabs({ username, userId, isOwner }: ProfileContent
               key={post.id}
               accessibilityRole="button"
               accessibilityLabel={`Gönderiyi aç: ${post.body ?? 'medya gönderisi'}`}
-              onPress={() => {
-                haptics.tap();
-                router.push(`/post/${post.id}` as never);
-              }}
+              onPress={() => openPost(post)}
               style={({ pressed }) => [
                 styles.cell,
                 {
@@ -190,7 +221,6 @@ export function ProfileContentTabs({ username, userId, isOwner }: ProfileContent
               {isVideo ? (
                 <VideoThumbnail
                   posterUri={poster}
-                  qualityLabel="1080p"
                   style={StyleSheet.absoluteFill}
                 />
               ) : poster ? (
@@ -277,10 +307,7 @@ export function ProfileContentTabs({ username, userId, isOwner }: ProfileContent
               key={post.id}
               accessibilityRole="button"
               accessibilityLabel={`Haberi aç: ${title}`}
-              onPress={() => {
-                haptics.tap();
-                router.push(`/post/${post.id}` as never);
-              }}
+              onPress={() => openPost(post)}
               style={({ pressed }) => [
                 styles.newsCell,
                 {
@@ -538,6 +565,148 @@ export function ProfileContentTabs({ username, userId, isOwner }: ProfileContent
           )
         : null}
 
+      {activeTab === 'friends' ? (
+        friends.isLoading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator color={theme.colors.primary} />
+          </View>
+        ) : friends.isError ? (
+          <View style={styles.state}>
+            <Ionicons name="cloud-offline-outline" size={24} color={theme.colors.textSecondary} />
+            <AppText variant="body" color="textSecondary" align="center">
+              Bağlantı listesi yüklenemedi.
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tekrar dene"
+              onPress={() => void friends.refetch()}
+            >
+              <AppText variant="label" color="primary">
+                Tekrar dene
+              </AppText>
+            </Pressable>
+          </View>
+        ) : (friends.data?.items.length ?? 0) === 0 ? (
+          <View style={styles.state}>
+            <Ionicons name="people-outline" size={26} color={theme.colors.textTertiary} />
+            <AppText variant="bodyStrong">
+              {isOwner ? 'Henüz bağlantın yok' : 'Henüz bağlantı yok'}
+            </AppText>
+            <AppText variant="caption" color="textSecondary" align="center">
+              {isOwner
+                ? 'Profillerden bağlantı isteği gönder; kabul edenler burada listelenir.'
+                : 'Bu hesabın henüz kabul edilmiş arkadaşlığı yok.'}
+            </AppText>
+          </View>
+        ) : (
+          <View style={styles.friendList}>
+            {(friends.data?.items ?? []).map((friend) => {
+              const displayName =
+                [friend.first_name, friend.last_name].filter(Boolean).join(' ').trim() ||
+                (friend.username ? `@${friend.username}` : 'Kullanıcı');
+              return (
+                <Pressable
+                  key={friend.user_id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${displayName} profilini aç`}
+                  onPress={() => {
+                    haptics.tap();
+                    if (friend.username) {
+                      router.push(`/profile/${friend.username}` as never);
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.friendRow,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.border,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Avatar
+                    uri={mediaPublicUrl('avatar', friend.avatar_path)}
+                    name={displayName}
+                    size={44}
+                    recycleKey={friend.user_id}
+                  />
+                  <View style={styles.friendText}>
+                    <View style={styles.friendNameRow}>
+                      <AppText variant="bodyStrong" numberOfLines={1} style={styles.flex}>
+                        {displayName}
+                      </AppText>
+                      {friend.is_verified ? (
+                        <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+                      ) : null}
+                    </View>
+                    <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                      {friend.username ? `@${friend.username}` : ''}
+                      {friend.city ? `${friend.username ? ' · ' : ''}${friend.city}` : ''}
+                    </AppText>
+                  </View>
+                  {isOwner && friend.relation_to_me === 'friend' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${displayName} bağlantıdan çıkar`}
+                      disabled={removeFriend.isPending}
+                      onPress={() =>
+                        Alert.alert(
+                          'Bağlantıyı kaldır',
+                          `${displayName} ile olan bağlantı kaldırılsın mı?`,
+                          [
+                            { text: 'Vazgeç', style: 'cancel' },
+                            {
+                              text: 'Kaldır',
+                              style: 'destructive',
+                              onPress: () => {
+                                haptics.tap();
+                                removeFriend.mutate(friend.user_id, {
+                                  onError: () => haptics.error(),
+                                });
+                              },
+                            },
+                          ],
+                        )
+                      }
+                      style={({ pressed }) => [
+                        styles.friendRemove,
+                        {
+                          borderColor: theme.colors.danger,
+                          opacity: pressed || removeFriend.isPending ? 0.6 : 1,
+                        },
+                      ]}
+                    >
+                      <AppText variant="caption" color="danger">
+                        Kaldır
+                      </AppText>
+                    </Pressable>
+                  ) : friend.relation_to_me === 'friend' && !isOwner ? (
+                    <View
+                      style={[
+                        styles.friendTag,
+                        { backgroundColor: theme.colors.successSoft },
+                      ]}
+                    >
+                      <AppText variant="caption" color="success">
+                        Bağlantı
+                      </AppText>
+                    </View>
+                  ) : friend.relation_to_me === 'out' ? (
+                    <AppText variant="caption" color="textTertiary">
+                      İstek gönderildi
+                    </AppText>
+                  ) : friend.relation_to_me === 'in' ? (
+                    <AppText variant="caption" color="primary">
+                      İstek var
+                    </AppText>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        )
+      ) : null}
+
       {activeTab === 'listings' ? (
         listings.isLoading ? (
           <View style={styles.loading}>
@@ -667,6 +836,31 @@ export function ProfileContentTabs({ username, userId, isOwner }: ProfileContent
 
 const styles = StyleSheet.create({
   wrapper: { marginTop: 20 },
+  friendList: { marginTop: 12, gap: 8 },
+  friendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
+    padding: 10,
+  },
+  friendText: { flex: 1, gap: 1 },
+  friendNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  friendRemove: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  friendTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
   tabsScroll: { marginHorizontal: -2 },
   tabs: { flexDirection: 'row', gap: 8, paddingRight: 6, paddingBottom: 2 },
   tab: {

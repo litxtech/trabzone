@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEvent } from 'expo';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
@@ -10,6 +10,8 @@ import { ActionSheet, AppImage, AppText, Avatar } from '@/components/ui';
 import { useToggleFollow } from '@/features/profile/hooks/use-follow';
 import { useBlockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { reelShareLink, liveNewsShareLink, shareSnippet } from '@/features/share/links';
 import { didShare, shareContent } from '@/features/share/share-action';
@@ -24,6 +26,7 @@ import {
   useToggleReelSave,
 } from '../hooks/use-reels';
 import { reelUrl, type Reel } from '../services/reels-service';
+import { ReelLikersSheet } from './ReelLikersSheet';
 import { formatCount } from '../utils/format';
 import { ViewCount } from '@/features/views/components/ViewCount';
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
@@ -48,6 +51,8 @@ function RailAction({
   active,
   tone = 'light',
   onPress,
+  onLongPress,
+  longPressLabel,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   activeIcon?: React.ComponentProps<typeof Ionicons>['name'];
@@ -55,15 +60,20 @@ function RailAction({
   active?: boolean;
   tone?: 'light' | 'like';
   onPress: () => void;
+  onLongPress?: () => void;
+  longPressLabel?: string;
 }) {
   const color = tone === 'like' && active ? '#FF4D67' : '#FFFFFF';
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={longPressLabel}
       accessibilityState={{ selected: Boolean(active) }}
       hitSlop={8}
       onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={280}
       style={({ pressed }) => [styles.railAction, { opacity: pressed ? 0.6 : 1 }]}
     >
       <Ionicons name={active && activeIcon ? activeIcon : icon} size={29} color={color} />
@@ -108,6 +118,7 @@ export const ReelItem = memo(function ReelItem({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
+  const [likersOpen, setLikersOpen] = useState(false);
   const [following, setFollowing] = useState(reel.following_author);
 
   // Tekil görüntüleme yalnızca video gerçekten oynarken ve yönetici eşiği
@@ -159,9 +170,10 @@ export const ReelItem = memo(function ReelItem({
       player.pause();
       return;
     }
-    if (status === 'readyToPlay') {
-      player.play();
-    }
+    // Durumdan bağımsız play() çağrısı: oynatıcı hazır olur olmaz başlar,
+    // readyToPlay olayını bekleme turu ortadan kalkar. status bağımlılığı
+    // hazır olunca ikinci bir play() daha atar (idempotent, garanti).
+    player.play();
   }, [active, player, status]);
 
   // Bilesen sokuldugunde (sekme degisimi, geri donus) ses kesin olarak durur;
@@ -373,6 +385,13 @@ export const ReelItem = memo(function ReelItem({
                 {reel.author_is_verified ? (
                   <Ionicons name="checkmark-circle" size={14} color="#7AA2FF" />
                 ) : null}
+                {reel.author_is_founder ? (
+                  <FounderBadge
+                    size={14}
+                    username={reel.author_username}
+                    displayName={reel.author_username}
+                  />
+                ) : null}
               </View>
               <AppText variant="caption" color="rgba(255,255,255,0.72)" numberOfLines={1}>
                 {fullName}
@@ -383,7 +402,7 @@ export const ReelItem = memo(function ReelItem({
           {!reel.is_mine ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={following ? 'Takipten çık' : 'Takip et'}
+              accessibilityLabel={following ? 'Bağlantıyı kaldır' : 'Bağlantı kur'}
               onPress={onToggleFollow}
               style={({ pressed }) => [
                 styles.follow,
@@ -399,7 +418,7 @@ export const ReelItem = memo(function ReelItem({
                 color={following ? '#FFFFFF' : '#0B1020'}
                 style={styles.followLabel}
               >
-                {following ? 'Takip ediliyor' : 'Takip et'}
+                {following ? 'Bağlantı kuruldu' : 'Bağlantı kur'}
               </AppText>
             </Pressable>
           ) : null}
@@ -449,6 +468,11 @@ export const ReelItem = memo(function ReelItem({
           active={reel.liked}
           tone="like"
           onPress={onLike}
+          onLongPress={() => {
+            haptics.tap();
+            setLikersOpen(true);
+          }}
+          longPressLabel="Beğenenleri gör"
         />
         <RailAction
           icon="chatbubble-outline"
@@ -561,6 +585,12 @@ export const ReelItem = memo(function ReelItem({
           title={reel.caption || 'Reels videosu'}
         />
       ) : null}
+
+      <ReelLikersSheet
+        reelId={reel.id}
+        visible={likersOpen}
+        onClose={() => setLikersOpen(false)}
+      />
     </View>
   );
 });

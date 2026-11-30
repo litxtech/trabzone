@@ -1,11 +1,11 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppText, IconButton } from '@/components/ui';
+import { AppText, IconButton, QuickRefreshControl } from '@/components/ui';
 import { loginHref } from '@/features/auth/next-path';
 import { matchShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
@@ -63,9 +63,15 @@ export default function MatchArenaScreen() {
 
   // Yazarken alan klavyenin altında kalmasın: sohbet ve yorum alanı ekranın
   // altına yapışık durur, klavye açılınca birlikte yukarı kayar.
+  // Android'de RN'in klavye yüksekliği sistem çubuğu payını düşer; eksik payı
+  // eklemezsek giriş alanının alt kısmı klavyenin arkasında kalır.
   const keyboard = useKeyboard();
   const insets = useSafeAreaInsets();
-  const keyboardStyle = useAnimatedStyle(() => ({ paddingBottom: keyboard.height.value }));
+  const androidBarInset = Platform.OS === 'android' ? insets.bottom : 0;
+  const keyboardStyle = useAnimatedStyle(() => {
+    const height = keyboard.height.value;
+    return { paddingBottom: height > 0 ? height + androidBarInset : 0 };
+  });
 
   useSportsLiveInvalidation(true);
   const detail = useFixtureDetail(fixtureId);
@@ -219,7 +225,7 @@ export default function MatchArenaScreen() {
                   style={styles.flex}
                   contentContainerStyle={styles.content}
                   keyboardShouldPersistTaps="handled"
-                  refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />}
+                  refreshControl={<QuickRefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />}
                 >
                   {body}
                 </ScrollView>
@@ -233,7 +239,7 @@ export default function MatchArenaScreen() {
                 style={styles.flex}
                 contentContainerStyle={styles.content}
                 keyboardShouldPersistTaps="handled"
-                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />}
+                refreshControl={<QuickRefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.primary} />}
               >
                 {body}
               </ScrollView>

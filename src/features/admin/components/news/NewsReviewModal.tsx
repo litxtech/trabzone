@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
@@ -318,7 +318,7 @@ export function NewsReviewModal({
               <View style={styles.flex}>
                 <AppText variant="h2">AI haber incelemesi</AppText>
                 <AppText variant="caption" color="textTertiary">
-                  {event ? `${event.category_slug} · ${event.district ?? 'Trabzon geneli'} · ${formatDateTimeTr(event.created_at)}` : 'Yükleniyor…'}
+                  {event ? `${event.city_name ?? event.city_slug ?? 'Trabzon'} · ${event.category_slug} · ${event.district ?? 'İl geneli'} · ${formatDateTimeTr(event.created_at)}` : 'Yükleniyor…'}
                 </AppText>
               </View>
               {event ? <Badge label={`Risk ${event.risk_level}`} tone={riskTone(event.risk_level)} /> : null}

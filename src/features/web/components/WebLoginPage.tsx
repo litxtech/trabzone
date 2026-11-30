@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, type Href, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
@@ -277,7 +277,7 @@ export function WebLoginPage() {
           Giriş yaparak mevcut kabul kayıtların korunur; kayıt sırasında onayladığın sözleşme ve
           politikalar geçerli kalır.
         </AppText>
-        <PolicyLinks align="center" />
+        <PolicyLinks variant="panel" />
       </View>
     </WebAuthLayout>
   );

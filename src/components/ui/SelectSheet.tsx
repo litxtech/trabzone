@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useMemo, useState } from 'react';
 import { FlatList, Keyboard, Modal, Pressable, StyleSheet, View } from 'react-native';
 import Animated from 'react-native-reanimated';

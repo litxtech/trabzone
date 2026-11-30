@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, type ReactNode } from 'react';
 import { Image, Platform, ScrollView, StyleSheet, View } from 'react-native';
 

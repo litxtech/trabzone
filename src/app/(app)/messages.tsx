@@ -1,14 +1,15 @@
-import { Ionicons } from '@expo/vector-icons';
-import { FlashList } from '@shopify/flash-list';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { useIsFocused } from 'expo-router';
 import { useRouter } from '@/utils/router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   Pressable,
-  RefreshControl,
   StyleSheet,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 
 import {
@@ -19,8 +20,11 @@ import {
   Screen,
   Skeleton,
   TextField,
+  QuickRefreshControl,
 } from '@/components/ui';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 import { NewChatSheet } from '@/features/messaging/components/NewChatSheet';
 import {
   useConversationListRealtime,
@@ -36,6 +40,14 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { formatShortDateTr, formatTimeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
 
+/**
+ * Listenin son kaydirma konumu. Sohbete girip geri donuldugunde ekran yeniden
+ * baglanabiliyor (ozellikle web'de); FlashList bu durumda offset'i sifirliyor
+ * ve kullanici listeyi bastan gormek zorunda kaliyordu. Konum modul
+ * seviyesinde tutulur, boylece bilesen yeniden olusturulsa da korunur.
+ */
+let savedScrollOffset = 0;
+
 export default function MessagesScreen() {
   const { theme } = useTheme();
   const router = useRouter();
@@ -46,6 +58,13 @@ export default function MessagesScreen() {
   // Gönderilmemiş taslaklar listede "Taslak: ..." olarak görünür.
   const drafts = useChatDrafts();
   useConversationListRealtime();
+
+  const listRef = useRef<FlashListRef<Conversation>>(null);
+  const isFocused = useIsFocused();
+  // Yenileme gostergesi yalnizca kullanici listeyi cektiginde gorunur.
+  // Arka plandaki tazelemeler (realtime olaylari, 30 sn'lik rozet sorgusu)
+  // listeyi "yukleniyormus" gibi gostermemeli.
+  const [refreshing, setRefreshing] = useState(false);
 
   const [query, setQuery] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -58,12 +77,17 @@ export default function MessagesScreen() {
   const leave = useLeaveConversation();
 
   const items = useMemo(() => {
-    const list = [...(conversations.data ?? [])].sort((a, b) => {
-      if (a.is_pinned !== b.is_pinned) {
-        return a.is_pinned ? -1 : 1;
-      }
-      return (b.last_message_at ?? '').localeCompare(a.last_message_at ?? '');
-    });
+    // Sunucu son aktiviteye gore sirali gonderir; mesajsiz yeni sohbetler icin
+    // olusturma zamanini kullanir. Burada `last_message_at` ile yeniden
+    // siralaninca degeri bos olan sohbetler listenin en altina dusuyordu.
+    // Siralamayi bozmadan yalnizca sabitlenenleri basa aliyoruz.
+    const all = conversations.data ?? [];
+    const pinned: Conversation[] = [];
+    const rest: Conversation[] = [];
+    for (const conversation of all) {
+      (conversation.is_pinned ? pinned : rest).push(conversation);
+    }
+    const list = [...pinned, ...rest];
     const needle = query.trim().toLocaleLowerCase('tr-TR');
     if (!needle) {
       return list;
@@ -79,6 +103,42 @@ export default function MessagesScreen() {
     () => (conversations.data ?? []).reduce((total, item) => total + item.unread_count, 0),
     [conversations.data],
   );
+
+  const refetchConversations = conversations.refetch;
+  const handleRefresh = useCallback(() => {
+    setRefreshing(true);
+    void refetchConversations().finally(() => setRefreshing(false));
+  }, [refetchConversations]);
+
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      // Ekran odakta degilken (sohbet acikken) gelen olculer, gecis
+      // animasyonunun kaydirdigi degeri tasir; onlari kaydetmiyoruz.
+      if (!isFocused) {
+        return;
+      }
+      savedScrollOffset = event.nativeEvent.contentOffset.y;
+    },
+    [isFocused],
+  );
+
+  // Sohbetten donuste liste kaldigi yerden devam eder. Data ilk karede hazir
+  // olmayabilecegi icin konum bir sonraki karede ve kisa bir gecikmeyle
+  // uygulanir; ayni offset'e iki kez gitmek zararsizdir.
+  useEffect(() => {
+    if (!isFocused || items.length === 0 || savedScrollOffset <= 0) {
+      return undefined;
+    }
+    const restore = () => {
+      listRef.current?.scrollToOffset({ offset: savedScrollOffset, animated: false });
+    };
+    const frame = requestAnimationFrame(restore);
+    const timer = setTimeout(restore, 80);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [isFocused, items.length]);
 
   const openConversation = useCallback(
     (id: string) => {
@@ -173,12 +233,12 @@ export default function MessagesScreen() {
               {item.is_pinned ? (
                 <Ionicons name="bookmark" size={12} color={theme.colors.primaryDeep} />
               ) : null}
-              <AppText variant="bodyStrong" numberOfLines={1} style={styles.flex}>
+              <AppText variant="bodyStrong" numberOfLines={1} style={styles.titleText}>
                 {item.title}
               </AppText>
-              <AppText variant="caption" color={unread ? 'primaryDeep' : 'textTertiary'}>
-                {formatConversationTime(item.last_message_at)}
-              </AppText>
+              {item.peer_is_founder ? (
+                <FounderBadge size={13} username={item.peer_username} />
+              ) : null}
             </View>
 
             <View style={styles.rowBottom}>
@@ -203,21 +263,49 @@ export default function MessagesScreen() {
                 </AppText>
               )}
 
-              {item.is_muted ? (
-                <Ionicons
-                  name="notifications-off-outline"
-                  size={14}
-                  color={theme.colors.textTertiary}
-                />
-              ) : null}
+              <View style={styles.rowMeta}>
+                <AppText
+                  variant="caption"
+                  color={unread ? 'primaryDeep' : 'textTertiary'}
+                  style={styles.rowTime}
+                >
+                  {formatConversationTime(item.last_message_at)}
+                </AppText>
+                {isMine && item.last_message_status ? (
+                  <Ionicons
+                    name={item.last_message_status === 'sent' ? 'checkmark' : 'checkmark-done'}
+                    size={13}
+                    color={
+                      item.last_message_status === 'read'
+                        ? theme.colors.primary
+                        : theme.colors.textTertiary
+                    }
+                    accessibilityLabel={
+                      item.last_message_status === 'read'
+                        ? 'Okundu'
+                        : item.last_message_status === 'delivered'
+                          ? 'İletildi'
+                          : 'Gönderildi'
+                    }
+                  />
+                ) : null}
 
-              {unread ? (
-                <View style={[styles.unread, { backgroundColor: theme.colors.primary }]}>
-                  <AppText variant="caption" color="onPrimary" style={styles.unreadText}>
-                    {item.unread_count > 99 ? '99+' : item.unread_count}
-                  </AppText>
-                </View>
-              ) : null}
+                {item.is_muted ? (
+                  <Ionicons
+                    name="notifications-off-outline"
+                    size={14}
+                    color={theme.colors.textTertiary}
+                  />
+                ) : null}
+
+                {unread ? (
+                  <View style={[styles.unread, { backgroundColor: theme.colors.primary }]}>
+                    <AppText variant="caption" color="onPrimary" style={styles.unreadText}>
+                      {item.unread_count > 99 ? '99+' : item.unread_count}
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
             </View>
           </View>
         </Pressable>
@@ -323,6 +411,12 @@ export default function MessagesScreen() {
         </View>
 
         <View style={styles.headerActions}>
+          <IconButton
+            name="time-outline"
+            accessibilityLabel="Arama geçmişi"
+            size={22}
+            onPress={() => router.push('/calls' as never)}
+          />
           {/* Yeni sohbet ekranindaki mod secici grup olusturmayi da kapsar;
               bu yuzden tek aksiyon yeterli. */}
           <IconButton
@@ -358,6 +452,7 @@ export default function MessagesScreen() {
       </View>
 
       <FlashList
+        ref={listRef}
         keyboardShouldPersistTaps="handled"
         data={items}
         renderItem={renderConversation}
@@ -365,10 +460,12 @@ export default function MessagesScreen() {
         ListEmptyComponent={listEmpty}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
+        onScroll={handleScroll}
+        scrollEventThrottle={60}
         refreshControl={
-          <RefreshControl
-            refreshing={conversations.isRefetching}
-            onRefresh={() => void conversations.refetch()}
+          <QuickRefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
             tintColor={theme.colors.primary}
             colors={[theme.colors.primary]}
           />
@@ -384,10 +481,6 @@ export default function MessagesScreen() {
           ) : null
         }
       />
-
-      {conversations.isFetching && !conversations.isLoading ? (
-        <ActivityIndicator color={theme.colors.primary} style={styles.busy} />
-      ) : null}
 
       <NewChatSheet
         visible={composerOpen}
@@ -512,6 +605,9 @@ const styles = StyleSheet.create({
   rowBody: { flex: 1, gap: 3 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowBottom: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },
+  rowTime: { flexShrink: 0 },
+  titleText: { flexShrink: 1 },
   flex: { flex: 1 },
   groupBadge: {
     position: 'absolute',
@@ -562,5 +658,4 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 18,
   },
-  busy: { position: 'absolute', top: 130, alignSelf: 'center' },
 });

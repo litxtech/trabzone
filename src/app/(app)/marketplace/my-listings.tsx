@@ -1,17 +1,16 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FlashList } from '@shopify/flash-list';
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
 
-import { ActionSheet, AppText, Button, IconButton, Screen, Skeleton } from '@/components/ui';
+import { ActionSheet, AppText, Button, IconButton, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { MarketListingCard } from '@/features/marketplace/components/MarketListingCard';
 import {
   useDeleteListingV2,
@@ -271,7 +270,7 @@ export default function MarketMyListingsScreen() {
             )
           }
           refreshControl={
-            <RefreshControl
+            <QuickRefreshControl
               refreshing={listings.isRefetching && !listings.isFetchingNextPage}
               onRefresh={() => void listings.refetch()}
               tintColor={theme.colors.primary}

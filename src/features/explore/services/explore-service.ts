@@ -442,6 +442,7 @@ export function addRealEstateMedia(input: {
   listingId: string;
   kind: 'image' | 'video';
   storagePath: string;
+  thumbPath?: string | null;
   cover?: boolean;
   caption?: string | null;
   sortOrder?: number;
@@ -450,6 +451,7 @@ export function addRealEstateMedia(input: {
     p_listing_id: input.listingId,
     p_kind: input.kind,
     p_storage_path: input.storagePath,
+    p_thumb_path: input.thumbPath ?? null,
     p_cover: input.cover ?? false,
     p_caption: input.caption?.trim() || null,
     p_sort_order: input.sortOrder ?? 0,

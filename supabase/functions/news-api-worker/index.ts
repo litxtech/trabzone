@@ -66,6 +66,26 @@ const RISK_B_TERMS = [
 ];
 
 // ---------------------------------------------------------------------------
+// Haber niteliği taşımayan içerik (ilan, duyuru, reklam)
+//
+// Bu tür kayıtlar haber akışında gündem haberi gibi durmamalı; "Kamu
+// Duyuruları" kategorisine sınıflandırılır. Yalnızca başlığın açıkça ilan/
+// duyuru biçiminde olduğu durumlar yakalanır; "Belediye ihale ilanı
+// yayınladı" gibi haberi konu alan metinler etkilenmez.
+// ---------------------------------------------------------------------------
+function isAnnouncementItem(item: Normalized): boolean {
+  const title = fold(item.title);
+  if (!title) return false;
+  if (/^(ilan|duyuru|kamuoyu duyurusu|basvuru|kayit|sahibinden|satilik|kiralik|tapu|dukkan|emlak)\b/.test(title)) {
+    return true;
+  }
+  if (/(satilik|kiralik)\s+(daire|ev|is yeri|arsa|arazi|dukkan|villa|ciftlik|magaza|ofis)/.test(title)) {
+    return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
 // Yardımcılar
 // ---------------------------------------------------------------------------
 function json(status: number, payload: unknown): Response {
@@ -272,7 +292,7 @@ async function loadWorkerSettings(): Promise<WorkerSettings> {
     media_download_enabled: row.media_download_enabled !== false,
     media_gallery_enabled: row.media_gallery_enabled !== false,
     video_capture_enabled: row.video_capture_enabled !== false,
-    max_gallery_images: Math.min(Math.max(asNumber(row.max_gallery_images, 10), 1), 10),
+    max_gallery_images: Math.min(Math.max(asNumber(row.max_gallery_images, 6), 1), 10),
     max_video_mb: Math.min(Math.max(asNumber(row.max_video_mb, 40), 1), 200),
     strict_ai_gate: row.strict_ai_gate === true,
     strict_risk_gate: row.strict_risk_gate === true,
@@ -293,7 +313,9 @@ async function storageUpload(path: string, bytes: Uint8Array, contentType: strin
         'x-upsert': 'true',
         'cache-control': 'public, max-age=31536000, immutable',
       },
-      body: bytes,
+      // Deno'nun güncel tiplerinde `Uint8Array<ArrayBufferLike>` doğrudan
+      // BodyInit sayılmıyor; çalışma zamanında ikili gövde olarak gönderilir.
+      body: bytes as unknown as BodyInit,
     });
     return response.ok;
   } catch {
@@ -638,10 +660,29 @@ function firstImageUrl(html: string): string | null {
 // ---------------------------------------------------------------------------
 type ExtractedMedia = { images: string[]; videos: string[] };
 
+/**
+ * Medya toplama kuralının sürümü. Kural değiştiğinde eski haberlerin galerisi
+ * worker tarafından yeniden çekilir (bkz. `media-refresh` aksiyonu).
+ */
+const MEDIA_RULE_VERSION = 2;
+
 // Yalnızca arayüz parçası olan görselleri ayıklar. "uploads" gibi gerçek
 // içerik yollarını yanlışlıkla elememek için kelime sınırları aranır.
 const IMAGE_JUNK_RE =
-  /(?:^|[\/_.-])(logo|logosu|icon|icons|avatar|sprite|placeholder|spacer|pixel|tracking|beacon|favicon|emoji|badge|button|banner|advert|reklam|doubleclick|googlesyndication|googletagmanager|google-analytics|scorecardresearch|share-icons?|social-icons?)(?:[\/_.-]|$)/i;
+  /(?:^|[\/_.-])(logo|logosu|icon|icons|avatar|sprite|placeholder|spacer|pixel|tracking|beacon|favicon|emoji|badge|button|banner|advert|advertisement|ads?|reklam(?:lar|i)?|sponsor(?:lu|lar)?|affiliate|thumb(?:nail)?s?|doubleclick|googlesyndication|googletagmanager|google-analytics|scorecardresearch|share-icons?|social-icons?)(?:[\/_.-]|$)/i;
+
+// Haberin kendisi dışında kalan bölgeler: ilgili/diğer haberler, kenar
+// çubuğu, yorumlar, reklam kutuları, bülten formu, alt bilgi. Bu bölgelerdeki
+// görseller haberle ilgisizdir ve galeriye alınmaz.
+const NOISE_REGION_RE =
+  /(?:^|[\s"'_-])(related|ilgili|benzer|diger[-_]?haber|diger[-_]?icerik|son[-_]?haber|son[-_]?dakika|populer|trend|manset|sidebar|widget|footer|navbar|breadcrumb|comments?|yorum(?:lar)?|reklam(?:lar|i)?|advert|sponsor|promo|newsletter|abone|social|share|paylas|etiket|tags?|tag[-_]?cloud|most[-_]?read|cok[-_]?okunan|editor[-_]?pick|onerilen|tavsiye|outbrain|taboola|recommend|cookie|cerez|menu|avatar|author|yazar|profile|profil|thumb(?:nail)?s?)(?:[\s"'_-]|$)/i;
+
+// Haber gövdesini saran kapsayıcılar (`article-text`, `haber-detay`, ...).
+const CONTENT_REGION_RE =
+  /(?:article|haber|news|post|entry|story|icerik|metin)[-_]?(?:body|content|detail|text|inner|govde|yazi|detay)/i;
+
+// URL'ye gömülü boyut ipucu: `crop/250x150`, `-640x375`.
+const URL_SIZE_RE = /(?:^|[\/_-])(\d{2,4})x(\d{2,4})(?:[\/_.-]|$)/i;
 
 const VIDEO_HOST_RE =
   /(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|twitch\.tv|streamable\.com|twitter\.com|x\.com|instagram\.com|tiktok\.com|facebook\.com\/[^/]+\/videos)/i;
@@ -660,10 +701,25 @@ function isJunkImage(url: string): boolean {
   if (!/^https?:\/\//i.test(value)) return true;
   if (/\.svg(\?|#|$)/i.test(value)) return true;
   if (IMAGE_JUNK_RE.test(value)) return true;
+  // Site/başlık logoları dosya adında "logo" geçtiği için ayrıca elenir.
+  if (/logo(?:su)?(?:[-_.]|$)/i.test(value)) return true;
+  if (imageUrlTooSmall(value)) return true;
   if (/(doubleclick|googletagmanager|google-analytics|scorecardresearch|facebook\.com\/tr)/i.test(value)) {
     return true;
   }
   return false;
+}
+
+/**
+ * Adresinde boyut ipucu taşıyan küçük görselleri eler. İlgili haber kartları
+ * ve reklamlar genellikle `crop/250x150` gibi küçük kopyalarla servis edilir.
+ */
+function imageUrlTooSmall(url: string): boolean {
+  const match = URL_SIZE_RE.exec(url);
+  if (!match) return false;
+  const width = asNumber(match[1], 0);
+  const height = asNumber(match[2], 0);
+  return width < 400 || height < 250;
 }
 
 /** Bir HTML etiketinin özniteliklerini güvenli biçimde okur. */
@@ -693,6 +749,232 @@ function srcsetBest(value: string): string | null {
     if (!best || score > best.score) best = { url, score };
   }
   return best?.url ?? null;
+}
+
+/** `start` konumundaki açılış etiketinin eşleşen kapanışına kadar dilimler. */
+function sliceElement(html: string, tag: string, start: number): string {
+  const openRe = new RegExp(`<${tag}(?=[\\s>])`, 'gi');
+  const closeRe = new RegExp(`</${tag}\\s*>`, 'gi');
+  let depth = 0;
+  let cursor = start;
+  while (cursor < html.length) {
+    openRe.lastIndex = cursor;
+    closeRe.lastIndex = cursor;
+    const nextOpen = openRe.exec(html);
+    const nextClose = closeRe.exec(html);
+    if (!nextClose) return html.slice(start);
+    if (nextOpen && nextOpen.index < nextClose.index) {
+      depth += 1;
+      cursor = nextOpen.index + 1;
+    } else {
+      depth -= 1;
+      if (depth === 0) return html.slice(start, nextClose.index + nextClose[0].length);
+      cursor = nextClose.index + 1;
+    }
+  }
+  return html.slice(start);
+}
+
+/**
+ * Sayfadaki haber gövdesini bulur. Öncelik sırası:
+ *  1. `property/itemprop="articleBody"` (şema işaretli gövde)
+ *  2. `article-text`, `haber-detay`, `news-content` gibi içerik kapsayıcıları
+ *  3. `<article>` / `<main>` etiketleri
+ *
+ * Bulunamazsa `null` döner; bu durumda sayfanın tamamı taranmaz, yalnızca
+ * haberin kendi JSON-LD/OG görselleri kullanılır.
+ */
+function findContentRegion(html: string): string | null {
+  for (const match of html.matchAll(
+    /<([a-z]+)\b[^>]*(?:itemprop|property)\s*=\s*["']articleBody["'][^>]*>/gi,
+  )) {
+    const tag = (match[1] ?? 'div').toLowerCase();
+    const region = sliceElement(html, tag, match.index ?? 0);
+    if (region.length > 400) return region;
+  }
+
+  // İçerik sınıfı taşıyan kapsayıcılar arasından haber metnini taşıyan en dar
+  // öğe seçilir: üst kapsayıcılar menü/alt bilgi gürültüsünü de içerir.
+  const inner: string[] = [];
+  for (const match of html.matchAll(/<([a-z]+)\b[^>]*>/gi)) {
+    const tag = (match[1] ?? '').toLowerCase();
+    if (!['div', 'section', 'article', 'main'].includes(tag)) continue;
+    const attrs = parseTagAttrs(match[0]);
+    const marker = `${attrs.class ?? ''} ${attrs.id ?? ''}`.trim();
+    if (!marker || NOISE_REGION_RE.test(marker) || !CONTENT_REGION_RE.test(marker)) continue;
+    const region = sliceElement(html, tag, match.index ?? 0);
+    if (region.length > 600 && /<img\b/i.test(region) && htmlToText(region).length >= 250) {
+      inner.push(region);
+    }
+  }
+  if (inner.length > 0) {
+    return inner.sort((a, b) => a.length - b.length)[0] ?? null;
+  }
+
+  const semantic: string[] = [];
+  for (const tag of ['article', 'main']) {
+    let best = '';
+    for (const match of html.matchAll(new RegExp(`<${tag}\\b[^>]*>`, 'gi'))) {
+      const region = sliceElement(html, tag, match.index ?? 0);
+      if (region.length > best.length) best = region;
+    }
+    if (best.length > 600) semantic.push(best);
+  }
+  return semantic.sort((a, b) => a.length - b.length)[0] ?? null;
+}
+
+/**
+ * Haber gövdesindeki ilgisiz bölgeleri temizler: ilgili haber listeleri,
+ * kenar çubukları, yorumlar, reklam kutuları ve alt bilgi.
+ */
+function stripNoiseBlocks(fragment: string): string {
+  let out = fragment
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style|noscript|template|svg|form)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<(aside|nav|footer)\b[\s\S]*?<\/\1>/gi, ' ');
+
+  const removable = ['div', 'section', 'aside', 'ul', 'ol', 'li', 'figure', 'table', 'span', 'dl'];
+  let guard = 0;
+  while (guard < 40) {
+    guard += 1;
+    let removed = false;
+    for (const match of out.matchAll(/<([a-z]+)\b[^>]*>/gi)) {
+      const tag = (match[1] ?? '').toLowerCase();
+      if (!removable.includes(tag)) continue;
+      const attrs = parseTagAttrs(match[0]);
+      const marker = `${attrs.class ?? ''} ${attrs.id ?? ''} ${attrs['data-testid'] ?? ''}`.trim();
+      if (!marker || !NOISE_REGION_RE.test(marker)) continue;
+      const start = match.index ?? 0;
+      const region = sliceElement(out, tag, start);
+      out = `${out.slice(0, start)} ${out.slice(start + region.length)}`;
+      removed = true;
+      break;
+    }
+    if (!removed) break;
+  }
+  return out;
+}
+
+/** Adresleri karşılaştırmak için sadeleştirir (protokol, `www`, sorgu farkı). */
+function normalizePageUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.host.replace(/^www\./i, '')}${parsed.pathname.replace(/\/+$/, '')}`.toLowerCase();
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
+/**
+ * Başka bir habere/sayfaya giden bağlantı kartlarını temizler. Haber
+ * gövdelerindeki "ilgili haber" kartları bu biçimde gelir ve içlerindeki
+ * görseller haberin kendi fotoğrafı değildir.
+ */
+function stripExternalLinkCards(fragment: string, baseUrl: string): string {
+  const base = normalizePageUrl(baseUrl);
+  return fragment.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, (block) => {
+    const openTag = block.match(/<a\b[^>]*>/i)?.[0] ?? '';
+    const href = parseTagAttrs(openTag).href ?? '';
+    if (!href) return block;
+    const target = toAbsoluteUrl(href, baseUrl);
+    if (!target || target.startsWith('#')) return block;
+    // Doğrudan görsel/video dosyasına giden bağlantı (lightbox) korunur.
+    if (/\.(?:jpe?g|png|webp|gif|avif|mp4|webm|mov)(\?|#|$)/i.test(target)) return block;
+    if (normalizePageUrl(target) === base) return block;
+    return ' ';
+  });
+}
+
+/** JSON-LD ve OG/Twitter etiketlerindeki görsel/video adreslerini toplar. */
+function collectStructuredMedia(raw: string, baseUrl: string, out: ExtractedMedia): void {
+  for (const match of raw.matchAll(
+    /<script[^>]+type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
+  )) {
+    try {
+      collectJsonLdMedia(JSON.parse((match[1] ?? '').trim()), out);
+    } catch {
+      // Bozuk JSON-LD yoksayılır.
+    }
+  }
+
+  const clean = decodeEntities(
+    raw
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<(script|style|noscript|template)[\s\S]*?<\/\1>/gi, ' '),
+  );
+
+  for (const tag of clean.match(/<meta\b[^>]*>/gi) ?? []) {
+    const attrs = parseTagAttrs(tag);
+    const key = (attrs.property || attrs.name || '').toLowerCase();
+    const content = attrs.content || '';
+    if (!content) continue;
+    if (
+      ['og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image', 'twitter:image:src', 'image'].includes(key)
+    ) {
+      addUniqueUrl(out.images, toAbsoluteUrl(content, baseUrl));
+    } else if (
+      ['og:video', 'og:video:url', 'og:video:secure_url', 'twitter:player', 'twitter:player:stream'].includes(key)
+    ) {
+      addUniqueUrl(out.videos, toAbsoluteUrl(content, baseUrl));
+    }
+  }
+}
+
+/** Bir HTML parçasındaki görsel ve video etiketlerini toplar. */
+function collectTagMedia(fragment: string, baseUrl: string, out: ExtractedMedia): void {
+  for (const tag of fragment.match(/<img\b[^>]*>/gi) ?? []) {
+    const attrs = parseTagAttrs(tag);
+    // Görsel alternatif metni "ilgili haber", "reklam" gibi bir bölüme
+    // aitse haberin kendi fotoğrafı değildir.
+    if (attrs.alt && NOISE_REGION_RE.test(attrs.alt)) continue;
+    if (attrs.class && NOISE_REGION_RE.test(attrs.class)) continue;
+    const width = asNumber(attrs.width, 0);
+    const height = asNumber(attrs.height, 0);
+    if ((width > 0 && width < 280) || (height > 0 && height < 160)) continue;
+    const srcset = attrs.srcset ? srcsetBest(attrs.srcset) : null;
+    const dataSrcset = attrs['data-srcset'] ? srcsetBest(attrs['data-srcset']) : null;
+    const candidate =
+      srcset ??
+      dataSrcset ??
+      attrs['data-src'] ??
+      attrs['data-original'] ??
+      attrs['data-lazy-src'] ??
+      attrs['data-url'] ??
+      attrs.src ??
+      null;
+    addUniqueUrl(out.images, toAbsoluteUrl(candidate, baseUrl));
+  }
+
+  for (const tag of fragment.match(/<source\b[^>]*>/gi) ?? []) {
+    const attrs = parseTagAttrs(tag);
+    const type = (attrs.type ?? '').toLowerCase();
+    if (type.startsWith('video/')) {
+      addUniqueUrl(out.videos, toAbsoluteUrl(attrs.src, baseUrl));
+    } else if (attrs.srcset) {
+      addUniqueUrl(out.images, toAbsoluteUrl(srcsetBest(attrs.srcset), baseUrl));
+    }
+  }
+
+  for (const tag of fragment.match(/<(?:video|audio)\b[^>]*>/gi) ?? []) {
+    const attrs = parseTagAttrs(tag);
+    addUniqueUrl(out.videos, toAbsoluteUrl(attrs.src, baseUrl));
+    addUniqueUrl(out.videos, toAbsoluteUrl(attrs['data-src'], baseUrl));
+    addUniqueUrl(out.images, toAbsoluteUrl(attrs.poster, baseUrl));
+  }
+
+  for (const tag of fragment.match(/<iframe\b[^>]*>/gi) ?? []) {
+    const attrs = parseTagAttrs(tag);
+    const src = toAbsoluteUrl(attrs.src ?? attrs['data-src'], baseUrl);
+    if (src && (VIDEO_HOST_RE.test(src) || /\.(mp4|m3u8)(\?|#|$)/i.test(src))) {
+      addUniqueUrl(out.videos, src);
+    }
+  }
+
+  for (const tag of fragment.match(/<a\b[^>]*href[^>]*>/gi) ?? []) {
+    const attrs = parseTagAttrs(tag);
+    const href = toAbsoluteUrl(attrs.href, baseUrl);
+    if (href && VIDEO_FILE_RE.test(href)) addUniqueUrl(out.videos, href);
+  }
 }
 
 /** JSON-LD içindeki image/video alanlarını toplar. */
@@ -735,95 +1017,28 @@ function collectJsonLdMedia(value: unknown, out: ExtractedMedia, depth = 0): voi
 }
 
 /**
- * Bir haber sayfasının/akış gövdesinin HTML'inden yayımlanmış tüm görsel ve
- * video adreslerini çıkarır. Sıra: JSON-LD, Open Graph/Twitter, galeri
- * görselleri, `<picture>/<source>`, `<video>` ve gömülü oynatıcılar.
+ * Bir haber sayfasının/akış gövdesinin HTML'inden görsel ve video adreslerini
+ * çıkarır.
+ *
+ * `page` kapsamında yalnızca haberin kendi gövdesi taranır: ilgili haberler,
+ * kenar çubuğu ve reklam kutularındaki görseller galeriye alınmaz. Gövde
+ * bulunamazsa sayfanın tamamı yerine yalnızca JSON-LD/OG görselleri kullanılır.
+ * `fragment` kapsamı akıştan gelen haber gövdesi için kullanılır.
  */
-function extractMediaFromHtml(html: string, baseUrl: string): ExtractedMedia {
+function extractMediaFromHtml(
+  html: string,
+  baseUrl: string,
+  scope: 'page' | 'fragment' = 'fragment',
+): ExtractedMedia {
   const out: ExtractedMedia = { images: [], videos: [] };
   const raw = html ?? '';
   if (!raw) return out;
 
-  for (const match of raw.matchAll(
-    /<script[^>]+type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
-  )) {
-    try {
-      collectJsonLdMedia(JSON.parse((match[1] ?? '').trim()), out);
-    } catch {
-      // Bozuk JSON-LD yoksayılır.
-    }
-  }
+  collectStructuredMedia(raw, baseUrl, out);
 
-  const clean = decodeEntities(
-    raw
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/<(script|style|noscript|template)[\s\S]*?<\/\1>/gi, ' '),
-  );
-
-  for (const tag of clean.match(/<meta\b[^>]*>/gi) ?? []) {
-    const attrs = parseTagAttrs(tag);
-    const key = (attrs.property || attrs.name || '').toLowerCase();
-    const content = attrs.content || '';
-    if (!content) continue;
-    if (
-      ['og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image', 'twitter:image:src', 'image'].includes(key)
-    ) {
-      addUniqueUrl(out.images, toAbsoluteUrl(content, baseUrl));
-    } else if (
-      ['og:video', 'og:video:url', 'og:video:secure_url', 'twitter:player', 'twitter:player:stream'].includes(key)
-    ) {
-      addUniqueUrl(out.videos, toAbsoluteUrl(content, baseUrl));
-    }
-  }
-
-  for (const tag of clean.match(/<img\b[^>]*>/gi) ?? []) {
-    const attrs = parseTagAttrs(tag);
-    const width = asNumber(attrs.width, 0);
-    const height = asNumber(attrs.height, 0);
-    if ((width > 0 && width < 280) || (height > 0 && height < 160)) continue;
-    const srcset = attrs.srcset ? srcsetBest(attrs.srcset) : null;
-    const dataSrcset = attrs['data-srcset'] ? srcsetBest(attrs['data-srcset']) : null;
-    const candidate =
-      srcset ??
-      dataSrcset ??
-      attrs['data-src'] ??
-      attrs['data-original'] ??
-      attrs['data-lazy-src'] ??
-      attrs['data-url'] ??
-      attrs.src ??
-      null;
-    addUniqueUrl(out.images, toAbsoluteUrl(candidate, baseUrl));
-  }
-
-  for (const tag of clean.match(/<source\b[^>]*>/gi) ?? []) {
-    const attrs = parseTagAttrs(tag);
-    const type = (attrs.type ?? '').toLowerCase();
-    if (type.startsWith('video/')) {
-      addUniqueUrl(out.videos, toAbsoluteUrl(attrs.src, baseUrl));
-    } else if (attrs.srcset) {
-      addUniqueUrl(out.images, toAbsoluteUrl(srcsetBest(attrs.srcset), baseUrl));
-    }
-  }
-
-  for (const tag of clean.match(/<(?:video|audio)\b[^>]*>/gi) ?? []) {
-    const attrs = parseTagAttrs(tag);
-    addUniqueUrl(out.videos, toAbsoluteUrl(attrs.src, baseUrl));
-    addUniqueUrl(out.videos, toAbsoluteUrl(attrs['data-src'], baseUrl));
-    addUniqueUrl(out.images, toAbsoluteUrl(attrs.poster, baseUrl));
-  }
-
-  for (const tag of clean.match(/<iframe\b[^>]*>/gi) ?? []) {
-    const attrs = parseTagAttrs(tag);
-    const src = toAbsoluteUrl(attrs.src ?? attrs['data-src'], baseUrl);
-    if (src && (VIDEO_HOST_RE.test(src) || /\.(mp4|m3u8)(\?|#|$)/i.test(src))) {
-      addUniqueUrl(out.videos, src);
-    }
-  }
-
-  for (const tag of clean.match(/<a\b[^>]*href[^>]*>/gi) ?? []) {
-    const attrs = parseTagAttrs(tag);
-    const href = toAbsoluteUrl(attrs.href, baseUrl);
-    if (href && VIDEO_FILE_RE.test(href)) addUniqueUrl(out.videos, href);
+  const region = scope === 'page' ? findContentRegion(raw) : raw;
+  if (region) {
+    collectTagMedia(stripExternalLinkCards(stripNoiseBlocks(region), baseUrl), baseUrl, out);
   }
 
   return {
@@ -1486,6 +1701,7 @@ async function classifyWithAi(item: Normalized, allowedCategories: string[]): Pr
     `district şu listeden olmalı: ${DISTRICTS.join(', ')} veya null.`,
     `category şu slug listesinden olmalı: ${allowedCategories.join(', ')}.`,
     'risk: A = rutin/düşük risk, B = ekonomik-hukuki dikkat, C = ölüm/yaralanma/soruşturma/seçim/istismar gibi yüksek risk.',
+    'İlan, duyuru, reklam veya haber niteliği taşımayan içeriklerde trabzon=true bırak ama category olarak "kamu-duyurulari" öner (liste uygunsa).',
     'summary: 1-2 cümle, haberin özünü değiştirmeden.',
   ].join('\n');
 
@@ -2006,6 +2222,7 @@ function extensionFor(contentType: string): string {
   if (contentType.includes('png')) return 'png';
   if (contentType.includes('webp')) return 'webp';
   if (contentType.includes('gif')) return 'gif';
+  if (contentType.includes('avif')) return 'avif';
   return 'jpg';
 }
 
@@ -2090,6 +2307,7 @@ async function captureItemMedia(
   itemId: string,
   item: Normalized,
   settings: WorkerSettings,
+  options?: { replace?: boolean },
 ): Promise<{ images: number; videos: number; saved: boolean }> {
   if (!settings.media_gallery_enabled || !settings.media_download_enabled) {
     return { images: 0, videos: 0, saved: false };
@@ -2106,6 +2324,7 @@ async function captureItemMedia(
     videoCandidates.push(url);
   };
 
+  // Kapak görseli haberin kendi görselidir; her zaman ilk sırada durur.
   addImage(item.image_url);
   addVideo(item.video_url);
 
@@ -2113,14 +2332,13 @@ async function captureItemMedia(
   for (const url of feedMedia.images) addImage(url);
   for (const url of feedMedia.videos) addVideo(url);
 
-  // Akışta yeterli görsel yoksa veya video aranıyorsa haber sayfası açılır.
-  if (imageCandidates.length < 2 || (settings.video_capture_enabled && videoCandidates.length === 0)) {
-    const html = await fetchArticleHtml(item.url);
-    if (html) {
-      const pageMedia = extractMediaFromHtml(html, item.url);
-      for (const url of pageMedia.images) addImage(url);
-      for (const url of pageMedia.videos) addVideo(url);
-    }
+  // Haber sayfası açılır ama sayfanın tamamı taranmaz: yalnızca haber gövdesi
+  // (`articleBody`/içerik kapsayıcısı) ve JSON-LD/OG görselleri alınır.
+  const html = await fetchArticleHtml(item.url);
+  if (html) {
+    const pageMedia = extractMediaFromHtml(html, item.url, 'page');
+    for (const url of pageMedia.images) addImage(url);
+    for (const url of pageMedia.videos) addVideo(url);
   }
 
   const media: Json[] = [];
@@ -2191,15 +2409,22 @@ async function captureItemMedia(
     }
   }
 
+  // Yenileme sırasında hiçbir görsel indirilemediyse eski galeri korunur;
+  // haber boş galeriye düşmez.
+  if (options?.replace === true && media.length === 0) {
+    return { images: 0, videos: 0, saved: false };
+  }
+
   const saved = await svc<Json>('news_worker_item_media_save', {
     p_id: itemId,
     p_payload: {
       image_urls: imageCandidates.slice(0, 24),
       video_urls: videoCandidates.slice(0, 8),
       media,
+      replace: options?.replace === true,
+      rule_version: MEDIA_RULE_VERSION,
     },
   });
-
   return { images: order, videos, saved: saved.data?.ok === true };
 }
 
@@ -2212,16 +2437,31 @@ async function ensureItemMedia(itemId: string, settings: WorkerSettings): Promis
   if (!settings.media_gallery_enabled || !settings.media_download_enabled) return;
   const rows = await selectRows<Json>(
     'news_source_items',
-    `id=eq.${itemId}&select=connection_id,canonical_url,title,summary,body,source_name,source_category,district,image_url,video_url,media,media_checked_at&limit=1`,
+    `id=eq.${itemId}&select=connection_id,canonical_url,title,summary,body,source_name,source_category,district,image_url,video_url,media,media_checked_at,media_rule_version&limit=1`,
   );
   const row = rows[0];
   if (!row) return;
-  if (Array.isArray(row.media) && row.media.length > 0) return;
-  if (row.media_checked_at) return;
+  // Eski kural sürümüyle toplanmış galeri (ilgisiz görseller içerebilir)
+  // yeni kurala göre yeniden çekilir.
+  const ruleVersion = asNumber(row.media_rule_version, 0);
+  if (ruleVersion >= MEDIA_RULE_VERSION) {
+    if (Array.isArray(row.media) && row.media.length > 0) return;
+    if (row.media_checked_at) return;
+  }
+  await captureStoredItemMedia(row, settings, ruleVersion < MEDIA_RULE_VERSION);
+}
+
+/** Veritabanındaki haber kaydından medyayı yeniden çeker. */
+async function captureStoredItemMedia(
+  row: Json,
+  settings: WorkerSettings,
+  replace: boolean,
+): Promise<{ images: number; videos: number; saved: boolean } | null> {
   const connectionId = asString(row.connection_id);
+  const itemId = asString(row.id);
   const url = asString(row.canonical_url);
-  if (!connectionId || !url) return;
-  await captureItemMedia(
+  if (!connectionId || !itemId || !url) return null;
+  return captureItemMedia(
     connectionId,
     itemId,
     {
@@ -2243,7 +2483,52 @@ async function ensureItemMedia(itemId: string, settings: WorkerSettings): Promis
       raw: {},
     },
     settings,
+    { replace },
   );
+}
+
+/**
+ * Eski kural sürümüyle toplanmış haber galerilerini yeni kuralla yeniler.
+ * İlgisiz görseller gönderiden kaldırılır; yalnızca haberin kendi görselleri
+ * ve videoları kalır.
+ */
+async function refreshLegacyMedia(limit: number): Promise<Json> {
+  const settings = await loadWorkerSettings();
+  if (!settings.media_gallery_enabled || !settings.media_download_enabled) {
+    return { refreshed: 0, failed: 0, skipped: true };
+  }
+  const candidates = await svc<Json[]>('news_worker_media_refresh_candidates', { p_limit: limit });
+  let refreshed = 0;
+  let failed = 0;
+  let images = 0;
+  let videos = 0;
+
+  for (const candidate of (candidates.data ?? []) as Json[]) {
+    const itemId = asString(candidate.item_id);
+    if (!itemId) continue;
+    try {
+      const rows = await selectRows<Json>(
+        'news_source_items',
+        `id=eq.${itemId}&select=id,connection_id,canonical_url,title,summary,body,source_name,source_category,district,image_url,video_url,media,media_checked_at,media_rule_version&limit=1`,
+      );
+      const row = rows[0];
+      if (!row) continue;
+      const result = await captureStoredItemMedia(row, settings, true);
+      if (result?.saved) {
+        refreshed += 1;
+        images += result.images;
+        videos += result.videos;
+      } else {
+        failed += 1;
+      }
+    } catch {
+      failed += 1;
+    } finally {
+      await svc('news_worker_media_refresh_mark', { p_id: itemId });
+    }
+  }
+
+  return { refreshed, failed, images, videos };
 }
 
 // ---------------------------------------------------------------------------
@@ -2418,13 +2703,33 @@ async function runConnection(config: ConnectionConfig, trigger: string): Promise
 
       const allowedCategories = filters.categories.length > 0
         ? filters.categories
-        : ['trabzon-gundem', 'son-dakika', 'spor', 'trabzonspor'];
+        : ['trabzon-gundem', 'son-dakika', 'spor', 'trabzonspor', 'kamu-duyurulari'];
 
       let categorySlug = decision.category_slug ?? allowedCategories[0];
       let district = decision.district;
+
+      // İlan/duyuru gibi haber niteliği taşımayan içerikler haber akışında
+      // gündem haberi gibi durmaz; uygun kategoriye sınıflandırılır.
+      if (
+        isAnnouncementItem(normalized) &&
+        categorySlug !== 'kamu-duyurulari' &&
+        allowedCategories.includes('kamu-duyurulari')
+      ) {
+        categorySlug = 'kamu-duyurulari';
+      }
       let aiKeep = true;
       let blockReason: string | null = null;
       let risk: 'A' | 'B' | 'C' = riskFromText(normalized);
+
+      // Tazelik: yayın tarihini taşımayan veya haberin yayım penceresini
+      // aşan kayıtlar otomatik yayınlanmaz; eski haberi güncel gelişme gibi
+      // göstermek yerine editör kuyruğunda bekletilir. Gelecek tarihli
+      // kayıtlar da şüpheli sayılır.
+      const publishedMs = normalized.published_at ? Date.parse(normalized.published_at) : Number.NaN;
+      const freshPublishable =
+        Number.isFinite(publishedMs) &&
+        publishedMs <= Date.now() + 24 * 3_600_000 &&
+        Date.now() - publishedMs <= Math.max(filters.date_window_hours || 72, 1) * 3_600_000;
 
       if (config.ai_classification && env('DEEPSEEK_API_KEY')) {
         const ai = await classifyWithAi(normalized, allowedCategories);
@@ -2487,7 +2792,7 @@ async function runConnection(config: ConnectionConfig, trigger: string): Promise
       if (!aiKeep && workerSettings.strict_ai_gate) {
         await svc('news_worker_item_classify', {
           p_id: itemId,
-          p_payload: { keep: false, reason: blockReason ?? 'ai_rejected', district, category_slug: categorySlug },
+          p_payload: { keep: false, reason: blockReason ?? 'ai_rejected', district, category_slug: categorySlug, risk },
         });
         stats.blocked += 1;
         continue;
@@ -2497,20 +2802,33 @@ async function runConnection(config: ConnectionConfig, trigger: string): Promise
       }
 
       // Risk C (ölüm/yaralanma/soruşturma vb.) sıkı modda engellenir; gevşek
-      // modda yayınlanabilir ama kayıt risk bilgisini taşır.
+      // modda haber kaydı risk bilgisini taşır ama otomatik yayınlanmaz.
       if (risk === 'C' && workerSettings.strict_risk_gate) {
         await svc('news_worker_item_classify', {
           p_id: itemId,
-          p_payload: { keep: false, reason: 'high_risk', district, category_slug: categorySlug },
+          p_payload: { keep: false, reason: 'high_risk', district, category_slug: categorySlug, risk },
         });
         stats.blocked += 1;
         continue;
       }
-      if (risk === 'C') notes.push('risk_c_allowed');
+      if (risk === 'C') notes.push('risk_c_held');
+
+      // Otomatik yayın dışı kalan nedenler kayda yazılır; yayın kuyruğu
+      // (drain) aynı nedenlerle haberi tekrar otomatik yayına sokmaz.
+      const autoHoldReasons: string[] = [];
+      if (!aiKeep && blockReason) autoHoldReasons.push(`ai_${blockReason}`);
+      if (risk === 'C') autoHoldReasons.push('high_risk');
+      if (!freshPublishable) autoHoldReasons.push('stale_or_undated');
 
       await svc('news_worker_item_classify', {
         p_id: itemId,
-        p_payload: { keep: true, district, category_slug: categorySlug },
+        p_payload: {
+          keep: true,
+          district,
+          category_slug: categorySlug,
+          risk,
+          auto_hold_reason: autoHoldReasons.length > 0 ? autoHoldReasons.join(',') : null,
+        },
       });
 
       // Kaynak akışı yalnızca özet taşıyorsa yayından önce özgün, çok
@@ -2559,24 +2877,34 @@ async function runConnection(config: ConnectionConfig, trigger: string): Promise
       // Otomatik yayın kapıları. Varsayılan gevşek modda yayın yalnızca
       // "prohibited" lisansla durdurulur; izin bayrakları ve risk sınıfı
       // yönetici tarafından sıkılaştırılabilir.
+      //
+      // Editoryal politika (her zaman geçerli, bayraklarla gevşetilemez):
+      //   * Telif hakkı belirsiz ('unverified') ve yasaklı ('prohibited')
+      //     kaynaklar asla otomatik yayınlanmaz; 'restricted' yalnızca
+      //     izin kapısı gevşekken otomatik yayınlanabilir.
+      //   * AI sınıflandırıcının reddettiği, risk C taşıyan veya yayın
+      //     tarihi doğrulanamayan/eski kayıtlar editör kuyruğunda bekler.
       const modePublishable =
         config.publish_mode !== 'discovery' ||
         workerSettings.allow_discovery_publish;
       const licensePublishable =
-        config.license_status !== 'prohibited' &&
-        (!workerSettings.auto_publish_requires_license || config.license_status === 'permitted');
+        config.license_status === 'permitted' ||
+        (config.license_status === 'restricted' && !workerSettings.auto_publish_requires_license);
       const permissionPublishable =
         !workerSettings.auto_publish_requires_permission ||
         (config.publish_mode === 'source_profile'
           ? permissions.can_republish_text === true
           : permissions.can_republish_summary === true || permissions.can_republish_text === true);
-      const riskPublishable = !workerSettings.strict_risk_gate || risk === 'A';
+      const riskPublishable =
+        risk !== 'C' && (!workerSettings.strict_risk_gate || risk === 'A');
       const autoPublish =
         config.auto_publish_enabled &&
         modePublishable &&
         licensePublishable &&
         permissionPublishable &&
-        riskPublishable;
+        riskPublishable &&
+        aiKeep &&
+        freshPublishable;
 
       if (autoPublish) {
         const publish = await svc<Json>('news_publish_item', { p_item_id: itemId, p_actor: null });
@@ -2940,14 +3268,27 @@ Deno.serve(async (req: Request) => {
     const drained = await drainPublishQueue(10);
     const deletion = await svc<Json>('news_worker_deletion_tick', { p_max_jobs: 2, p_batch: 25 });
     const media = await processMediaCleanup(20);
+    // Eski galeriler azar azar yeni kuralla yenilenir (ilgisiz görseller atılır).
+    const mediaRefresh = await refreshLegacyMedia(2);
     // Özet kalmış eski haberler her turda azar azar doyurucu metne çevrilir.
     const enriched = await enrichEditorialBacklog(3);
 
-    return json(200, { ok: true, outcomes, drained, deletion, media, enriched });
+    return json(200, { ok: true, outcomes, drained, deletion, media, mediaRefresh, enriched });
   }
 
   if (action === 'drain') {
     return json(200, { ok: true, drained: await drainPublishQueue(asNumber(body.limit, 10)) });
+  }
+
+  // Eski galerileri (ilgisiz görseller içeren) yeni kuralla yeniden toplar.
+  if (action === 'media-refresh') {
+    if (!adminAuthorized && !workerAuthorized) return json(403, { error: 'admin_required' });
+    const limit = Math.min(Math.max(asNumber(body.limit, 10), 1), 40);
+    try {
+      return json(200, { ok: true, ...(await refreshLegacyMedia(limit)) });
+    } catch (error) {
+      return json(500, { ok: false, error: preview(String(error), 400) });
+    }
   }
 
   if (action === 'media') {
@@ -2971,13 +3312,24 @@ async function drainPublishQueue(limit: number): Promise<Json> {
   const results: Json[] = [];
   const writer = await loadEditorialWriter();
   const settings = await loadWorkerSettings();
-  for (const row of (queue.data ?? []) as Json[]) {
+  const queueRows = (queue.data ?? []) as Json[];
+
+  // Yayından önce haberlerin kaynakta yayımlanan tüm görselleri ve videoları
+  // tamamlanır. Sayfa açma ve medya indirme sıralı yapılırsa tur süresi
+  // uzayacağı için sınırlı eşzamanlılıkla çalıştırılır.
+  await mapLimit(queueRows, 4, async (row) => {
+    const itemId = asString(row.item_id);
+    if (!itemId) return;
+    try {
+      await ensureItemMedia(itemId, settings);
+    } catch {
+      // Medya tamamlanamazsa yayın yine de denenir.
+    }
+  });
+
+  for (const row of queueRows) {
     const itemId = asString(row.item_id);
     if (!itemId) continue;
-
-    // Yayından önce haberin kaynakta yayımlanan tüm görselleri ve videoları
-    // tamamlanır; eski kuyruk kayıtları da tam galeriyle paylaşılır.
-    await ensureItemMedia(itemId, settings);
 
     // Kuyruğa eski akıştan düşmüş, gövdesi özetten ibaret haberler de
     // yayından önce doyurucu metne çevrilir.

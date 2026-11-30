@@ -298,6 +298,7 @@ async function uploadMessageMedia(input: {
     mime: item.mime ?? null,
     fileName: item.fileName ?? null,
     fileSize: item.size ?? null,
+    durationMs: item.durationMs ?? null,
     onProgress: (_stage, ratio) => input.onProgress(ratio),
   });
   if (!uploaded.ok) {
@@ -305,11 +306,13 @@ async function uploadMessageMedia(input: {
   }
   const media = uploaded.data;
   return {
-    media_type: item.media_type === 'file' ? 'file' : 'image',
+    media_type:
+      item.media_type === 'file' ? 'file' : item.media_type === 'audio' ? 'audio' : 'image',
     storage_path: media.path,
     mime: media.mime,
     name: item.fileName ?? null,
     size: media.size,
+    duration_ms: media.durationMs ?? item.durationMs ?? null,
     width: media.width ?? item.width ?? null,
     height: media.height ?? item.height ?? null,
   };
@@ -832,16 +835,32 @@ export function useConversationListRealtime() {
   const queryClient = useQueryClient();
 
   useEffect(() => {
+    /**
+     * Her mesaj/makbuz olayi listeyi ayri ayri yenilemesin: kisa bir turda
+     * birlestirilir. Aksi halde sohbet ekrani acikken bile arka planda surekli
+     * `chat_list` istegi donuyor, listeye geri donuldugunde ise bitmemis bir
+     * istek "yukleniyor" gibi gorunuyordu.
+     */
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const refreshList = () => {
+      if (timer) {
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        void queryClient.invalidateQueries({ queryKey: chatQueryKeys.list });
+      }, 350);
+    };
+
     const channel = postgresChannel('chat-list')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
-        void queryClient.invalidateQueries({ queryKey: chatQueryKeys.list });
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, () => {
-        void queryClient.invalidateQueries({ queryKey: chatQueryKeys.list });
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, refreshList)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, refreshList)
       .subscribe();
 
     return () => {
+      if (timer) {
+        clearTimeout(timer);
+      }
       void supabase.removeChannel(channel);
     };
   }, [queryClient]);
@@ -1069,7 +1088,11 @@ export function useCall(callId: string | null) {
     enabled: Boolean(callId),
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      return status === 'ringing' ? 2500 : false;
+      if (status === 'ringing') {
+        return 2500;
+      }
+      // Kabul edilmiş aramada sunucu bayat kalp atışını bu okumada kapatır.
+      return status === 'accepted' ? 6000 : false;
     },
   });
 }

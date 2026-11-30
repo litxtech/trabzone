@@ -69,7 +69,7 @@ export function FixturesTab({ canData, canModerate }: { canData: boolean; canMod
       {canData && scope === 'test' ? (
         <AdminSection
           title="TEST maçı simülatörü"
-          subtitle="Gerçek veri boru hattını API biçimindeki yükle çalıştırır. TEST maçları Feed’de yalnızca yetkili admine görünür; bildirimler yalnızca testi başlatan admine gider."
+          subtitle="Gerçek veri boru hattını API biçimindeki yükle çalıştırır. TEST maçları Feed kartında hiç görünmez; yalnızca Arena’da ve admin listelerinde izlenir, bildirimleri testi başlatan admine gider."
         >
           <View style={sharedStyles.rowLine}>
             <TextField value={opponent} onChangeText={setOpponent} label="Rakip adı" containerStyle={{ flex: 1, minWidth: 220 }} />
@@ -215,7 +215,7 @@ function FixtureDetail({
             ) : (
               <Button label="Maçı gizle" size="sm" variant="danger" fullWidth={false} onPress={() => act('hide', 'Maç tüm yüzeylerden gizlensin mi?', undefined, true)} />
             )}
-            {!fixture.is_test ? (
+            {!fixture.is_test && fixture.provider !== 'tff_superlig' ? (
               <Button
                 label="Sağlayıcıdan yeniden çek"
                 size="sm"
@@ -227,7 +227,7 @@ function FixtureDetail({
                     description: '1 istek kotadan düşer.',
                     run: async (reason) => {
                       const result = await resync.mutateAsync({ id, reason });
-                      if (result.key_missing) throw new Error('API_FOOTBALL_KEY tanımlı değil.');
+                      if (result.key_missing) throw new Error('Sağlayıcı API anahtarı tanımlı değil.');
                       if (!result.ok) throw new Error(result.error ?? 'Senkron başarısız.');
                     },
                     success: 'Maç yeniden senkronize edildi.',
@@ -236,6 +236,9 @@ function FixtureDetail({
               />
             ) : null}
           </View>
+        ) : null}
+        {fixture.provider === 'tff_superlig' ? (
+          <Muted>TFF maçları hafta senkronuyla güncellenir; tek maç için ayrı API isteği yapılmaz.</Muted>
         ) : null}
       </AdminSection>
 

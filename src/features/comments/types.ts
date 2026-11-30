@@ -34,6 +34,8 @@ export type CommentNode = {
   author_last_name: string | null;
   author_avatar_path: string | null;
   author_is_verified: boolean;
+  author_is_supporter?: boolean;
+  author_is_founder?: boolean;
   media: CommentMediaItem[];
   replies: CommentNode[];
 };
@@ -53,9 +55,11 @@ export type CommentPage = {
   has_more: boolean;
 };
 
+export type CommentSort = 'supporters' | 'newest';
+
 export const commentQueryKeys = {
-  list: (contentType: CommentContentType, contentId: string) =>
-    ['comments', contentType, contentId] as const,
+  list: (contentType: CommentContentType, contentId: string, sort: CommentSort = 'supporters') =>
+    ['comments', contentType, contentId, sort] as const,
   replies: (contentType: CommentContentType, parentId: string) =>
     ['comments', 'replies', contentType, parentId] as const,
 };

@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -149,8 +149,8 @@ export default function EditProfileScreen() {
     if (value.firstName.trim().length < 1 || value.firstName.trim().length > 60) {
       next.firstName = 'Ad 1-60 karakter arasında olmalı.';
     }
-    if (value.lastName.trim().length < 1 || value.lastName.trim().length > 60) {
-      next.lastName = 'Soyad 1-60 karakter arasında olmalı.';
+    if (value.lastName.trim().length > 60) {
+      next.lastName = 'Soyad en fazla 60 karakter olabilir.';
     }
     if (value.bio.length > BIO_LIMIT) {
       next.bio = `Biyografi en fazla ${BIO_LIMIT} karakter olabilir.`;

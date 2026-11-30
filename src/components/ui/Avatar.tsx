@@ -64,7 +64,14 @@ export function Avatar({ uri, name, size = 44, ring = false, borderColor, recycl
           <AppText
             variant="bodyStrong"
             color="primaryDeep"
-            style={{ fontSize: Math.max(11, size * 0.34) }}
+            numberOfLines={1}
+            style={{
+              fontSize: Math.max(11, size * 0.34),
+              // Varyantın sabit lineHeight'i (22) küçük avatarlarda glifi
+              // kırpıyordu; satır yüksekliği font boyutuna bağlanır.
+              lineHeight: Math.max(13, size * 0.4),
+              includeFontPadding: false,
+            }}
           >
             {initialsOf(name) || '?'}
           </AppText>

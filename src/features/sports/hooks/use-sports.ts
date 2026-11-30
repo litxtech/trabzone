@@ -27,7 +27,7 @@ function unwrap<T>(promise: Promise<Result<T>>): Promise<T> {
 
 export const sportsKeys = {
   all: ['sports'] as const,
-  feedCard: (includeTest: boolean) => ['sports', 'feed-card', includeTest] as const,
+  feedCard: ['sports', 'feed-card'] as const,
   center: ['sports', 'center'] as const,
   detail: (id: number) => ['sports', 'fixture', id, 'detail'] as const,
   stats: (id: number) => ['sports', 'fixture', id, 'stats'] as const,
@@ -105,12 +105,25 @@ export function useSportsLiveInvalidation(enabled = true) {
 // ---------------------------------------------------------------------------
 // Maç verisi
 // ---------------------------------------------------------------------------
-export function useFeedCard(includeTest: boolean) {
+export function useFeedCard() {
   return useQuery<FeedCard>({
-    queryKey: sportsKeys.feedCard(includeTest),
-    queryFn: () => unwrap(api.fetchFeedCard(includeTest)),
+    queryKey: sportsKeys.feedCard,
+    queryFn: () => unwrap(api.fetchFeedCard()),
     staleTime: 15_000,
-    refetchInterval: (query) => (query.state.data?.mode === 'live' ? LIVE_MS : IDLE_MS),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (data?.mode === 'live') return LIVE_MS;
+      // Kart maçtan 15 dk önce açılır. Henüz kart yokken sunucunun verdiği
+      // açılış anına zamanlayıcı kurulur; böylece kart tam sınırda görünür,
+      // bir sonraki 60 sn'lik tura kalmaz.
+      if (!data?.fixture && data?.next_open_at) {
+        const ms = new Date(data.next_open_at).getTime() - Date.now();
+        if (Number.isFinite(ms) && ms > 0) {
+          return Math.min(Math.max(ms + 500, 5_000), IDLE_MS);
+        }
+      }
+      return IDLE_MS;
+    },
     placeholderData: (previous) => previous,
   });
 }

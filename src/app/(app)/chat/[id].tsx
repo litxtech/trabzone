@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -7,6 +7,8 @@ import {
   Alert,
   FlatList,
   Keyboard,
+  Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,7 +20,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
   ActionSheet,
@@ -29,6 +31,9 @@ import {
   Screen,
   ScreenHeader,
 } from '@/components/ui';
+import { useActiveCall } from '@/features/calls/active-call-context';
+import { CallPermissionSheet } from '@/features/calls/components/CallPermissionSheet';
+import { callPermissionsGranted } from '@/features/calls/call-permissions';
 import { MediaViewer, type ViewerMedia } from '@/features/feed/components/MediaViewer';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
@@ -36,6 +41,21 @@ import { shareContent } from '@/features/share/share-action';
 import { useBlockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { pickMedia } from '@/features/media/media-picker';
 import { signedMessageUrls } from '@/features/media/media-service';
+import { ChatAreaBackground } from '@/features/chat-theme/components/ChatAreaBackground';
+import {
+  useChatThemePrefs,
+  resolveChatTheme as resolvePrefsTheme,
+} from '@/features/chat-theme/use-chat-theme';
+import { areaBaseColor, resolveChatTheme } from '@/features/chat-theme/resolve-theme';
+import { VoiceMessageCard } from '@/features/messaging/components/VoiceMessageCard';
+import { useVoiceRecorder, MIN_VOICE_DURATION_MS } from '@/features/messaging/hooks/use-voice-recorder';
+import { VoicePlayerProvider } from '@/features/messaging/voice/VoicePlayerProvider';
+import {
+  formatAudioDuration,
+  isVoiceMessage,
+  voiceSourceUri,
+  type VoiceTarget,
+} from '@/features/messaging/voice/voice-utils';
 import {
   cachedVideoPoster,
   formatVideoDuration,
@@ -62,6 +82,18 @@ import {
   type MessageKind,
 } from '@/features/messaging/services/messaging-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import {
+  profileViewKeys,
+  prefetchProfileView,
+} from '@/features/profile/hooks/use-profile-view';
+import { fetchProfileView } from '@/features/profile/services/social-service';
+import {
+  feedQueryKeys,
+  fetchProfilePosts,
+} from '@/features/feed/services/feed-service';
+import { unwrap } from '@/utils/result';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 import { useKeyboard } from '@/providers/keyboard';
 import { useSession } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -105,9 +137,22 @@ export default function ChatScreen() {
   const markRead = useMarkConversationRead(conversationId);
   const markDelivered = useMarkMessagesDelivered(conversationId);
   const startCall = useStartCall();
+  const activeCall = useActiveCall();
   const blockUser = useBlockUser();
   const { openReport } = useReportSheet();
   useConversationRealtime(conversationId);
+
+  // Kullanıcıya özel sohbet teması: önce bu sohbetin override'ı, yoksa
+  // hesap genelindeki varsayılan tema. Karşı tarafın görünümünü etkilemez.
+  const chatThemePrefs = useChatThemePrefs();
+  const chatTheme = useMemo(
+    () =>
+      resolveChatTheme(
+        theme,
+        resolvePrefsTheme(chatThemePrefs.data, conversationId || null),
+      ),
+    [theme, chatThemePrefs.data, conversationId],
+  );
 
   const [draft, setDraft] = useState('');
   const [reply, setReply] = useState<ReplyTarget>(null);
@@ -117,6 +162,9 @@ export default function ChatScreen() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [viewer, setViewer] = useState<ViewerState>(null);
+  const [openingFile, setOpeningFile] = useState(false);
+  // Arama butonuna basınca izin kartı bu state ile açılır.
+  const [callPermissionKind, setCallPermissionKind] = useState<'audio' | 'video' | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const awayRef = useRef(false);
@@ -127,6 +175,7 @@ export default function ChatScreen() {
   const uploadCountRef = useRef(0);
 
   const typing = useTypingIndicator(conversationId, myId, draft.length > 0);
+  const voiceRecorder = useVoiceRecorder();
 
   const messages = useMemo(() => flattenMessages(messagesQuery.data), [messagesQuery.data]);
   const reversed = useMemo(() => [...messages].reverse(), [messages]);
@@ -162,6 +211,31 @@ export default function ChatScreen() {
     staleTime: 30 * 60_000,
   });
 
+  /**
+   * Sesli mesaj bitince WhatsApp'taki gibi bir sonrakini bulur: listede
+   * bitenden sonra gelen ilk oynatılabilir sesli mesaj.
+   */
+  const resolveNextVoice = useCallback(
+    (finishedId: string): VoiceTarget | null => {
+      const index = messages.findIndex((message) => message.id === finishedId);
+      if (index < 0) {
+        return null;
+      }
+      for (let i = index + 1; i < messages.length; i += 1) {
+        const candidate = messages[i];
+        if (!candidate || candidate.deleted_at || !isVoiceMessage(candidate)) {
+          continue;
+        }
+        const uri = voiceSourceUri(candidate, signedMedia.data);
+        if (uri) {
+          return { id: candidate.id, uri };
+        }
+      }
+      return null;
+    },
+    [messages, signedMedia.data],
+  );
+
   const conversation = useMemo(() => {
     const memberList = members.data ?? [];
     const others = memberList.filter((member) => member.user_id !== myId);
@@ -186,8 +260,52 @@ export default function ChatScreen() {
       avatarPath: isGroup ? null : (others[0]?.avatar_path ?? null),
       peerId: isGroup ? null : (others[0]?.user_id ?? null),
       peerName: isGroup ? null : (others[0]?.username ?? null),
+      peerIsSupporter: isGroup ? false : Boolean(others[0]?.is_supporter),
+      peerIsFounder: isGroup ? false : Boolean(others[0]?.is_founder),
     };
   }, [members.data, myId]);
+
+  const queryClient = useQueryClient();
+  const peerUsername = conversation.peerName;
+
+  // Avatar/header'a dokunulmadan önce profil verisini arka planda çek:
+  // profile ekranı açıldığında skeleton yerine veri hazır olur.
+  const prefetchPeerProfile = useCallback(() => {
+    if (!peerUsername) {
+      return;
+    }
+    void queryClient.prefetchQuery({
+      queryKey: profileViewKeys.view(peerUsername),
+      queryFn: async () => {
+        const result = await fetchProfileView(peerUsername);
+        if (!result.ok) {
+          throw result.error;
+        }
+        return result.data;
+      },
+      staleTime: 20_000,
+    });
+    void queryClient.prefetchQuery({
+      queryKey: feedQueryKeys.profile(peerUsername, 'posts'),
+      queryFn: () =>
+        unwrap(fetchProfilePosts({ username: peerUsername, kind: 'posts', limit: 18 })),
+      staleTime: 30_000,
+    });
+  }, [peerUsername, queryClient]);
+
+  useEffect(() => {
+    prefetchPeerProfile();
+  }, [prefetchPeerProfile]);
+
+  // Grup/DM balonlarındaki gönderen avatarına basınca profil önden çekilir.
+  const prefetchSenderProfile = useCallback(
+    (username?: string | null) => {
+      if (username) {
+        void prefetchProfileView(queryClient, username);
+      }
+    },
+    [queryClient],
+  );
 
   // Okunmamış mesajları sunucuda işaretle. Eskiden her mesaj sayısı
   // değişiminde iki RPC çalışıyordu; artık yalnızca en yeni sunucu mesajı
@@ -310,6 +428,70 @@ export default function ChatScreen() {
     },
     [draft, myId, pending, reply?.id, sendMessage],
   );
+
+  const startVoiceRecording = useCallback(async () => {
+    haptics.tap();
+    const ok = await voiceRecorder.start();
+    if (!ok) {
+      Alert.alert(
+        'Mikrofon izni gerekli',
+        'Sesli mesaj göndermek için mikrofon iznini ayarlardan açmalısın.',
+      );
+    }
+  }, [voiceRecorder]);
+
+  const cancelVoiceRecording = useCallback(async () => {
+    haptics.tap();
+    await voiceRecorder.cancel();
+  }, [voiceRecorder]);
+
+  const sendVoiceRecording = useCallback(async () => {
+    const recording = await voiceRecorder.stop();
+    if (!recording || recording.durationMs < MIN_VOICE_DURATION_MS) {
+      // Çok kısa kayıt "kazara dokunuş" sayılır; dosya zaten çöpe gitti.
+      return;
+    }
+    if (!myId) {
+      return;
+    }
+    const replyId = reply?.id ?? null;
+
+    haptics.tap();
+    uploadCountRef.current += 1;
+    setUploadProgress(0);
+    setReply(null);
+
+    sendMessage.mutate(
+      {
+        kind: 'audio',
+        uploads: [
+          {
+            media_type: 'audio',
+            uri: recording.uri,
+            mime: recording.mime,
+            durationMs: recording.durationMs,
+            size: recording.size,
+          },
+        ],
+        replyToId: replyId,
+        onUploadProgress: (ratio) => setUploadProgress(ratio),
+      },
+      {
+        onSettled: () => {
+          uploadCountRef.current = Math.max(0, uploadCountRef.current - 1);
+          if (uploadCountRef.current === 0) {
+            setUploadProgress(null);
+          }
+        },
+        onError: (error) => {
+          Alert.alert(
+            'Sesli mesaj gönderilemedi',
+            `${toMessage(error)}\n\nMesajın üzerine dokunarak tekrar deneyebilirsin.`,
+          );
+        },
+      },
+    );
+  }, [myId, reply?.id, sendMessage, voiceRecorder]);
 
   // Video seçildiği anda sıkıştırma ve kapak üretimi başlar: "gönder"e
   // basıldığında iş çoğunlukla bitmiş olur ve yükleme beklemeden başlar.
@@ -436,6 +618,11 @@ export default function ChatScreen() {
 
   const openMessageMedia = useCallback(
     (message: ChatMessage, startIndex: number) => {
+      // Dosya olarak yüklenen video ekleri medya görüntüleyicide video
+      // olarak açılmalı; mime bilgisi mesaj düzeyinde media_meta'dadır.
+      const metaMime = (message.media_meta as { mime?: unknown } | null)?.mime;
+      const fileIsVideo =
+        typeof metaMime === 'string' && metaMime.startsWith('video/');
       const items = message.media.flatMap<ViewerMedia>((item) => {
         // Yükleme sürerken sunucu adresi yoktur; iyimser satır kendi yerel
         // dosyasını gösterir.
@@ -450,7 +637,11 @@ export default function ChatScreen() {
           {
             id: item.id,
             uri,
-            media_type: item.media_type === 'video' ? ('video' as const) : ('image' as const),
+            media_type:
+              item.media_type === 'video' ||
+              (item.media_type === 'file' && fileIsVideo)
+                ? ('video' as const)
+                : ('image' as const),
             thumbnailUri: thumb ?? (item.local_uri ? cachedVideoPoster(item.local_uri) : null),
             width: item.width,
             height: item.height,
@@ -479,21 +670,136 @@ export default function ChatScreen() {
     [signedMedia.data],
   );
 
+  /**
+   * Dosya mesajına dokunma: görüntülenebilir türler (resim/video) ortak
+   * galeri görüntüleyicide açılır; diğerleri indirilip sistem paylaşım
+   * sayfasına verilir. Eskiden dosya satırında hiçbir eylem yoktu.
+   */
+  const openFileMessage = useCallback(
+    async (message: ChatMessage, index: number) => {
+      if (openingFile) {
+        return;
+      }
+      const meta = (message.media_meta ?? {}) as {
+        mime?: unknown;
+        name?: unknown;
+      };
+      const items =
+        message.media.length > 0
+          ? message.media
+          : message.media_path
+            ? [
+                {
+                  id: message.id,
+                  media_type: message.kind,
+                  storage_path: message.media_path,
+                  thumbnail_path: null,
+                  width: null,
+                  height: null,
+                  duration_ms: null,
+                  sort_order: 0,
+                  local_uri: null,
+                },
+              ]
+            : [];
+      const item = items[index] ?? items[0];
+      if (!item) {
+        return;
+      }
+      const uri = signedMedia.data?.[item.storage_path] ?? item.local_uri ?? null;
+      if (!uri) {
+        return;
+      }
+      const mime = typeof meta.mime === 'string' ? meta.mime : null;
+      const name = typeof meta.name === 'string' && meta.name ? meta.name : null;
+      const viewable =
+        item.media_type === 'image' ||
+        item.media_type === 'video' ||
+        (typeof mime === 'string' &&
+          (mime.startsWith('image/') || mime.startsWith('video/')));
+      if (viewable) {
+        openMessageMedia(message, index);
+        return;
+      }
+
+      setOpeningFile(true);
+      try {
+        if (Platform.OS === 'web') {
+          await Linking.openURL(uri);
+        } else {
+          const [FileSystem, Sharing] = await Promise.all([
+            import('expo-file-system/legacy'),
+            import('expo-sharing'),
+          ]);
+          const local =
+            item.local_uri ??
+            (
+              await FileSystem.downloadAsync(
+                uri,
+                `${FileSystem.cacheDirectory}${safeFileName(name, item.id)}`,
+              )
+            ).uri;
+          if (!(await Sharing.isAvailableAsync())) {
+            Alert.alert('Dosya açılamadı', 'Cihazında dosya paylaşımı desteklenmiyor.');
+            return;
+          }
+          await Sharing.shareAsync(local, {
+            mimeType: mime ?? undefined,
+            dialogTitle: name ?? 'Dosya',
+          });
+        }
+      } catch (error) {
+        Alert.alert('Dosya açılamadı', toMessage(error));
+      } finally {
+        setOpeningFile(false);
+      }
+    },
+    [openingFile, openMessageMedia, signedMedia.data],
+  );
+
   const beginCall = useCallback(
     (kind: 'audio' | 'video') => {
       if (!conversationId || conversation.isGroup) {
         Alert.alert('Grup araması', 'Grup aramaları henüz desteklenmiyor.');
         return;
       }
+      if (activeCall.hasActiveCall) {
+        Alert.alert('Devam eden arama', 'Önce mevcut aramayı bitirmelisin.');
+        return;
+      }
       startCall.mutate(
         { conversationId, kind },
         {
-          onSuccess: ({ id }) => router.push(`/call/${id}` as never),
+          // Arama kartı küresel katmanda açılır; küçültülünce baloncuğa döner.
+          onSuccess: ({ id }) => activeCall.open(id),
           onError: (error) => Alert.alert('Arama başlatılamadı', error.message),
         },
       );
     },
-    [conversation.isGroup, conversationId, router, startCall],
+    [activeCall, conversation.isGroup, conversationId, startCall],
+  );
+
+  /**
+   * Başlıktaki arama butonları: izin henüz yoksa önce açıklama kartı açılır;
+   * izin zaten verilmişse arama doğrudan başlar.
+   */
+  const requestCall = useCallback(
+    async (kind: 'audio' | 'video') => {
+      haptics.tap();
+      // Grup/devam eden arama kontrolleri beginCall içinde; izin kartını
+      // boşuna açmamak için önce aynı erken çıkışlar burada da denenir.
+      if (!conversationId || conversation.isGroup || activeCall.hasActiveCall) {
+        beginCall(kind);
+        return;
+      }
+      const granted = await callPermissionsGranted(kind);
+      if (granted) {
+        beginCall(kind);
+      } else {
+        setCallPermissionKind(kind);
+      }
+    },
+    [activeCall.hasActiveCall, beginCall, conversation.isGroup, conversationId],
   );
 
   const openMessageMenu = useCallback((message: ChatMessage) => {
@@ -513,40 +819,58 @@ export default function ChatScreen() {
         (!older || older.sender_id !== item.sender_id || showDay);
       const visual = hasVisualMedia(item);
       const bubbleTint = item.is_mine
-        ? { backgroundColor: theme.colors.primary, borderBottomRightRadius: 6 }
+        ? {
+            backgroundColor: chatTheme?.outgoing.bg ?? theme.colors.primary,
+            borderBottomRightRadius: 6,
+          }
         : {
-            backgroundColor: theme.colors.surface,
-            borderColor: theme.colors.border,
+            backgroundColor: chatTheme?.incoming.bg ?? theme.colors.surface,
+            borderColor: chatTheme ? 'transparent' : theme.colors.border,
             borderBottomLeftRadius: 6,
             borderWidth: StyleSheet.hairlineWidth,
           };
+      const bubbleTextColor = item.is_mine
+        ? (chatTheme?.outgoing.text ?? '#FFFFFF')
+        : (chatTheme?.incoming.text ?? 'text');
+      const bubbleFootColor = item.is_mine
+        ? (chatTheme?.outgoing.meta ?? null)
+        : (chatTheme?.incoming.meta ?? null);
+      const bubbleTickColor = item.is_mine ? (chatTheme?.outgoing.tick ?? null) : null;
 
-      const renderFoot = (light: boolean) => (
-        <View style={styles.bubbleFoot}>
-          {item.edited_at && !item.deleted_at ? (
-            <AppText variant="caption" color={light ? 'rgba(255,255,255,0.7)' : 'textTertiary'}>
-              düzenlendi
+      const renderFoot = (
+        light: boolean,
+        themed?: { meta: string | null; tick: string | null },
+      ) => {
+        const metaColor = themed?.meta ?? (light ? 'rgba(255,255,255,0.7)' : 'textTertiary');
+        const failedColor = light ? '#FCA5A5' : 'danger';
+        return (
+          <View style={styles.bubbleFoot}>
+            {item.edited_at && !item.deleted_at ? (
+              <AppText variant="caption" color={metaColor}>
+                düzenlendi
+              </AppText>
+            ) : null}
+            <AppText
+              variant="caption"
+              color={
+                item.delivery_status === 'failed' ? failedColor : metaColor
+              }
+            >
+              {formatTimeTr(item.created_at)}
             </AppText>
-          ) : null}
-          <AppText
-            variant="caption"
-            color={
-              item.delivery_status === 'failed'
-                ? light
-                  ? '#FCA5A5'
-                  : 'danger'
-                : light
-                  ? 'rgba(255,255,255,0.7)'
-                  : 'textTertiary'
-            }
-          >
-            {formatTimeTr(item.created_at)}
-          </AppText>
-          {item.is_mine && !item.deleted_at ? (
-            <DeliveryBadge status={item.delivery_status} onDark={light} />
-          ) : null}
-        </View>
-      );
+            {item.is_mine && !item.deleted_at ? (
+              <DeliveryBadge
+                status={item.delivery_status}
+                onDark={light}
+                tickColor={themed?.tick ?? undefined}
+              />
+            ) : null}
+          </View>
+        );
+      };
+      const themedFoot = bubbleFootColor
+        ? { meta: bubbleFootColor, tick: bubbleTickColor }
+        : undefined;
 
       const renderReplyQuote = (light: boolean) =>
         item.reply_preview ? (
@@ -606,9 +930,14 @@ export default function ChatScreen() {
           ) : null}
 
           {showSender ? (
-            <AppText variant="caption" color="textTertiary" style={styles.senderLabel}>
-              {item.sender_first_name ?? item.sender_username}
-            </AppText>
+            <View style={styles.senderRow}>
+              <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                {item.sender_first_name ?? item.sender_username}
+              </AppText>
+              {item.sender_is_founder ? (
+                <FounderBadge size={12} username={item.sender_username} />
+              ) : null}
+            </View>
           ) : null}
 
           <Pressable
@@ -630,12 +959,25 @@ export default function ChatScreen() {
             ]}
           >
             {!item.is_mine ? (
-              <Avatar
-                uri={mediaPublicUrl('avatar', item.sender_avatar_path)}
-                name={item.sender_first_name ?? item.sender_username}
-                size={30}
-                recycleKey={item.sender_id}
-              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${item.sender_first_name ?? item.sender_username} profilini aç`}
+                disabled={!item.sender_username}
+                onPressIn={() => prefetchSenderProfile(item.sender_username)}
+                onPress={() =>
+                  item.sender_username
+                    ? router.push(`/profile/${item.sender_username}` as never)
+                    : undefined
+                }
+                hitSlop={4}
+              >
+                <Avatar
+                  uri={mediaPublicUrl('avatar', item.sender_avatar_path)}
+                  name={item.sender_first_name ?? item.sender_username}
+                  size={30}
+                  recycleKey={item.sender_id}
+                />
+              </Pressable>
             ) : null}
 
             {visual ? (
@@ -651,11 +993,12 @@ export default function ChatScreen() {
                     message={item}
                     signed={signedMedia.data}
                     onOpen={(mediaIndex) => openMessageMedia(item, mediaIndex)}
+                    onOpenFile={(mediaIndex) => void openFileMessage(item, mediaIndex)}
                     onLongPress={() => openMessageMenu(item)}
                   />
                   {!item.body ? (
                     <View pointerEvents="none" style={styles.mediaStamp}>
-                      {renderFoot(true)}
+                      {renderFoot(true, themedFoot)}
                     </View>
                   ) : null}
                 </View>
@@ -663,12 +1006,12 @@ export default function ChatScreen() {
                   <View style={[styles.bubble, styles.captionBubble, bubbleTint]}>
                     <AppText
                       variant="body"
-                      color={item.is_mine ? '#FFFFFF' : 'text'}
+                      color={bubbleTextColor}
                       style={styles.bubbleText}
                     >
                       {item.body}
                     </AppText>
-                    {renderFoot(item.is_mine)}
+                    {renderFoot(item.is_mine, themedFoot)}
                   </View>
                 ) : null}
                 {retryRow}
@@ -678,7 +1021,7 @@ export default function ChatScreen() {
                 {item.deleted_at ? (
                   <AppText
                     variant="body"
-                    color={item.is_mine ? 'rgba(255,255,255,0.75)' : 'textTertiary'}
+                    color={item.is_mine ? (chatTheme?.outgoing.meta ?? 'rgba(255,255,255,0.75)') : 'textTertiary'}
                   >
                     Bu mesaj silindi
                   </AppText>
@@ -690,13 +1033,14 @@ export default function ChatScreen() {
                       message={item}
                       signed={signedMedia.data}
                       onOpen={(mediaIndex) => openMessageMedia(item, mediaIndex)}
+                      onOpenFile={(mediaIndex) => void openFileMessage(item, mediaIndex)}
                       onLongPress={() => openMessageMenu(item)}
                     />
 
                     {item.body ? (
                       <AppText
                         variant="body"
-                        color={item.is_mine ? '#FFFFFF' : 'text'}
+                        color={bubbleTextColor}
                         style={styles.bubbleText}
                       >
                         {item.body}
@@ -705,7 +1049,7 @@ export default function ChatScreen() {
                   </>
                 )}
 
-                {renderFoot(item.is_mine)}
+                {renderFoot(item.is_mine, themedFoot)}
                 {retryRow}
               </View>
             )}
@@ -722,23 +1066,40 @@ export default function ChatScreen() {
       reversed,
       sendMessage,
       signedMedia.data,
+      openFileMessage,
       theme.colors,
+      chatTheme,
+      prefetchSenderProfile,
+      router,
     ],
   );
 
+  // Giriş boşken gönder yerine mikrofon görünür (WhatsApp akışı).
+  const voiceMicVisible = !draft.trim() && !editing && pending.length === 0;
+
   return (
+    <VoicePlayerProvider resolveNext={resolveNextVoice}>
     <Screen
       edges={['top', 'left', 'right']}
       padded={false}
       keyboardAware
+      // Status bar şeridi dahil tüm ekranın zemini temaya uysun:
+      // SafeAreaView'in kendi arka planı üst boşluğu boyar.
+      style={
+        chatTheme
+          ? { backgroundColor: areaBaseColor(chatTheme.areaBg) }
+          : undefined
+      }
       footer={
         <View
           style={[
             styles.composerWrap,
             {
-              backgroundColor: theme.colors.background,
-              borderTopColor: theme.colors.divider,
-              paddingBottom: keyboard.isVisible ? 8 : Math.max(insets.bottom, 8),
+              backgroundColor: chatTheme?.composer.bg ?? theme.colors.background,
+              borderTopColor: chatTheme ? 'transparent' : theme.colors.divider,
+              // `Screen` klavye + sistem çubuğu payını ayırır; burada yalnızca
+              // klavye ile giriş arasındaki ince nefes payı bırakılır.
+              paddingBottom: keyboard.isVisible ? 6 : Math.max(insets.bottom, 8),
             },
           ]}
         >
@@ -842,14 +1203,72 @@ export default function ChatScreen() {
             </View>
           ) : null}
 
-          <View style={styles.composer}>
+          {/* "X yazıyor…" göstergesi giriş alanının hemen üstünde, sol altta
+              durur. Satırın yüksekliği her zaman ayrılır: etiket görünüp
+              kaybolduğunda liste alanı yeniden ölçülmez, mesajlar zıplamaz. */}
+          <View style={styles.typingRow} pointerEvents="none">
+            {typing.typingLabel ? (
+              <AppText
+                variant="caption"
+                color="textTertiary"
+                numberOfLines={1}
+                accessibilityLiveRegion="polite"
+              >
+                {typing.typingLabel} yazıyor…
+              </AppText>
+            ) : null}
+          </View>
+
+          {voiceRecorder.isRecording ? (
+            <View
+              style={[
+                styles.recordBar,
+                { backgroundColor: theme.colors.surfaceMuted },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Kaydı iptal et"
+                onPress={() => void cancelVoiceRecording()}
+                style={({ pressed }) => [styles.attach, { opacity: pressed ? 0.5 : 1 }]}
+              >
+                <Ionicons name="trash-outline" size={20} color={theme.colors.danger} />
+              </Pressable>
+              <View style={styles.recordInfo}>
+                <View style={[styles.recordDot, { backgroundColor: theme.colors.danger }]} />
+                <AppText variant="label" color="text">
+                  {formatAudioDuration(voiceRecorder.durationMs / 1000)}
+                </AppText>
+                <RecordingLevelMeter metering={voiceRecorder.metering} />
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sesli mesajı gönder"
+                onPress={() => void sendVoiceRecording()}
+                style={({ pressed }) => [
+                  styles.send,
+                  {
+                    backgroundColor: chatTheme?.composer.send ?? theme.colors.primary,
+                    opacity: pressed ? 0.7 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="checkmark"
+                  size={20}
+                  color={chatTheme?.composer.sendText ?? theme.colors.onPrimary}
+                />
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.composer}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Medya ekle"
               onPress={() => void attachImage()}
               style={({ pressed }) => [styles.attach, { opacity: pressed ? 0.5 : 1 }]}
             >
-              <Ionicons name="add" size={22} color={theme.colors.textSecondary} />
+              <Ionicons name="add" size={22} color={chatTheme?.composer.icon ?? theme.colors.textSecondary} />
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -857,16 +1276,18 @@ export default function ChatScreen() {
               onPress={() => void attachFile()}
               style={({ pressed }) => [styles.attach, { opacity: pressed ? 0.5 : 1 }]}
             >
-              <Ionicons name="document-outline" size={20} color={theme.colors.textSecondary} />
+              <Ionicons name="document-outline" size={20} color={chatTheme?.composer.icon ?? theme.colors.textSecondary} />
             </Pressable>
 
             <View
               style={[
                 styles.inputShell,
                 {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radius.pill,
+                  backgroundColor: chatTheme?.composer.input ?? theme.colors.surface,
+                  borderColor: chatTheme
+                    ? (chatTheme.composer.border ?? 'transparent')
+                    : theme.colors.border,
+                  borderRadius: chatTheme?.composer.radius ?? theme.radius.pill,
                 },
               ]}
             >
@@ -884,59 +1305,114 @@ export default function ChatScreen() {
                       ? 'Açıklama ekle...'
                       : 'Mesaj yaz...'
                 }
-                placeholderTextColor={theme.colors.textTertiary}
-                style={[styles.input, { color: theme.colors.text }]}
+                placeholderTextColor={chatTheme?.composer.placeholder ?? theme.colors.textTertiary}
+                style={[styles.input, { color: chatTheme?.composer.inputText ?? theme.colors.text }]}
                 multiline
                 maxLength={4000}
                 accessibilityLabel="Mesaj metni"
               />
             </View>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={editing ? 'Düzenlemeyi kaydet' : 'Mesajı gönder'}
-              disabled={!draft.trim() && !editing && pending.length === 0}
-              onPress={submit}
-              style={({ pressed }) => [
-                styles.send,
-                {
-                  backgroundColor: theme.colors.primary,
-                  opacity:
-                    !draft.trim() && !editing && pending.length === 0 ? 0.4 : pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              {editMessage.isPending ? (
-                <ActivityIndicator size="small" color={theme.colors.onPrimary} />
-              ) : (
-                <Ionicons name="arrow-up" size={19} color={theme.colors.onPrimary} />
-              )}
-            </Pressable>
-          </View>
-
-          {typing.typingLabel ? (
-            <AppText variant="caption" color="textTertiary" style={styles.typing}>
-              {typing.typingLabel} yazıyor…
-            </AppText>
-          ) : null}
+            {voiceMicVisible ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sesli mesaj kaydet"
+                disabled={voiceRecorder.busy}
+                onPress={() => void startVoiceRecording()}
+                style={({ pressed }) => [
+                  styles.send,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    opacity: pressed || voiceRecorder.busy ? 0.6 : 1,
+                  },
+                ]}
+              >
+                {voiceRecorder.busy ? (
+                  <ActivityIndicator size="small" color={chatTheme?.composer.icon ?? theme.colors.primaryDeep} />
+                ) : (
+                  <Ionicons name="mic" size={19} color={chatTheme?.composer.icon ?? theme.colors.primaryDeep} />
+                )}
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={editing ? 'Düzenlemeyi kaydet' : 'Mesajı gönder'}
+                disabled={!draft.trim() && !editing && pending.length === 0}
+                onPress={submit}
+                style={({ pressed }) => [
+                  styles.send,
+                  {
+                    backgroundColor: chatTheme?.composer.send ?? theme.colors.primary,
+                    opacity:
+                      !draft.trim() && !editing && pending.length === 0
+                        ? 0.4
+                        : pressed
+                          ? 0.7
+                          : 1,
+                  },
+                ]}
+              >
+                {editMessage.isPending ? (
+                  <ActivityIndicator size="small" color={chatTheme?.composer.sendText ?? theme.colors.onPrimary} />
+                ) : (
+                  <Ionicons name="arrow-up" size={19} color={chatTheme?.composer.sendText ?? theme.colors.onPrimary} />
+                )}
+              </Pressable>
+            )}
+            </View>
+          )}
         </View>
       }
     >
-      <View style={styles.headerWrap}>
+      {chatTheme && chatTheme.areaBg !== 'default' ? (
+        <ChatAreaBackground
+          background={chatTheme.areaBg}
+          scrim={chatTheme.scrim}
+          scrimOpacity={chatTheme.scrimOpacity}
+        />
+      ) : null}
+      <View
+        style={[
+          styles.headerWrap,
+          chatTheme ? { backgroundColor: chatTheme.header.bg } : null,
+        ]}
+      >
         {conversation.isGroup ? (
           <ScreenHeader
             title={conversation.title}
             subtitle={`${members.data?.length ?? 0} katılımcı`}
             onBack={() => router.back()}
             right={
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Grup bilgisi"
-                onPress={() => router.push(`/chat/${conversationId}/info` as never)}
-                style={styles.headerAction}
-              >
-                <Ionicons name="information-circle-outline" size={22} color={theme.colors.text} />
-              </Pressable>
+              <View style={styles.headerActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Sohbet temasını özelleştir"
+                  onPress={() =>
+                    router.push(`/chat-theme?conversationId=${conversationId}` as never)
+                  }
+                  style={styles.headerAction}
+                >
+                  <Ionicons
+                    name="color-palette-outline"
+                    size={20}
+                    color={chatTheme?.header.icon ?? theme.colors.text}
+                  />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Grup bilgisi"
+                  onPress={() => router.push(`/chat/${conversationId}/info` as never)}
+                  style={styles.headerAction}
+                >
+                  <Ionicons
+                    name="information-circle-outline"
+                    size={22}
+                    color={chatTheme?.header.icon ?? theme.colors.text}
+                  />
+                </Pressable>
+              </View>
             }
           />
         ) : (
@@ -945,12 +1421,14 @@ export default function ChatScreen() {
               name="chevron-back"
               accessibilityLabel="Geri"
               size={22}
+              color={chatTheme?.header.icon}
               onPress={() => router.back()}
             />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`${conversation.title} profilini aç`}
               disabled={!conversation.peerName}
+              onPressIn={prefetchPeerProfile}
               onPress={() =>
                 conversation.peerName
                   ? router.push(`/profile/${conversation.peerName}` as never)
@@ -964,31 +1442,67 @@ export default function ChatScreen() {
                 size={38}
               />
               <View style={styles.headerText}>
-                <AppText variant="title" numberOfLines={1}>
-                  {conversation.title}
-                </AppText>
-                <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                <View style={styles.headerTitleRow}>
+                  <AppText
+                    variant="title"
+                    numberOfLines={1}
+                    color={chatTheme?.header.text ?? 'text'}
+                    style={styles.headerTitle}
+                  >
+                    {conversation.title}
+                  </AppText>
+                  {conversation.peerIsFounder ? (
+                    <FounderBadge size={15} username={conversation.peerName} />
+                  ) : null}
+                </View>
+                <AppText
+                  variant="caption"
+                  color={chatTheme?.header.subtitle ?? 'textTertiary'}
+                  numberOfLines={1}
+                >
                   {typing.typingLabel ? 'yazıyor…' : 'Sohbet'}
                 </AppText>
               </View>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Sohbet temasını özelleştir"
+              onPress={() =>
+                router.push(`/chat-theme?conversationId=${conversationId}` as never)
+              }
+              style={styles.headerAction}
+            >
+              <Ionicons
+                name="color-palette-outline"
+                size={20}
+                color={chatTheme?.header.icon ?? theme.colors.text}
+              />
             </Pressable>
             {!conversation.isGroup ? (
               <>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Sesli arama"
-                  onPress={() => beginCall('audio')}
+                  onPress={() => void requestCall('audio')}
                   style={styles.headerAction}
                 >
-                  <Ionicons name="call-outline" size={21} color={theme.colors.text} />
+                  <Ionicons
+                    name="call-outline"
+                    size={21}
+                    color={chatTheme?.header.icon ?? theme.colors.text}
+                  />
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Görüntülü arama"
-                  onPress={() => beginCall('video')}
+                  onPress={() => void requestCall('video')}
                   style={styles.headerAction}
                 >
-                  <Ionicons name="videocam-outline" size={22} color={theme.colors.text} />
+                  <Ionicons
+                    name="videocam-outline"
+                    size={22}
+                    color={chatTheme?.header.icon ?? theme.colors.text}
+                  />
                 </Pressable>
               </>
             ) : null}
@@ -996,6 +1510,17 @@ export default function ChatScreen() {
         )}
       </View>
 
+      {/* Boş alana dokununca klavye kapansın. Klavye kapalıyken dokunuş
+          hiçbir şey yapmaz; balon/avatar Pressable'ları dokunuşu kendileri
+          yakaladığı için menü/yanıt/profil akışı bozulmaz. */}
+      <Pressable
+        style={{ flex: 1 }}
+        onPress={() => {
+          if (keyboard.isVisible) {
+            Keyboard.dismiss();
+          }
+        }}
+      >
       {messagesQuery.isLoading ? (
         <View style={styles.loading}>
           <ActivityIndicator color={theme.colors.primary} />
@@ -1076,6 +1601,7 @@ export default function ChatScreen() {
           }
         />
       )}
+      </Pressable>
 
       {awayFromLatest ? (
         <Pressable
@@ -1105,6 +1631,19 @@ export default function ChatScreen() {
         startIndex={viewer?.index ?? 0}
         onClose={() => setViewer(null)}
         closeOnBackdropPress
+      />
+
+      <CallPermissionSheet
+        visible={callPermissionKind !== null}
+        kind={callPermissionKind ?? 'audio'}
+        onClose={() => setCallPermissionKind(null)}
+        onProceed={() => {
+          const kind = callPermissionKind;
+          setCallPermissionKind(null);
+          if (kind) {
+            beginCall(kind);
+          }
+        }}
       />
 
       <ActionSheet
@@ -1221,23 +1760,51 @@ export default function ChatScreen() {
         }}
       />
     </Screen>
+    </VoicePlayerProvider>
+  );
+}
+
+/** Kayıt sırasında mikrofon seviyesini gösteren mini eşitlik çubuğu. */
+function RecordingLevelMeter({ metering }: { metering: number | null }) {
+  const { theme } = useTheme();
+  const level =
+    metering == null ? 0.35 : Math.max(0.12, Math.min(1, (metering + 60) / 60));
+  const heights = [5, 9, 13, 9, 5];
+  return (
+    <View style={styles.levelMeter}>
+      {heights.map((base, index) => (
+        <View
+          key={index}
+          style={[
+            styles.levelBar,
+            {
+              height: Math.max(3, Math.round(base * (0.45 + level * 0.55))),
+              backgroundColor: theme.colors.primary,
+              opacity: 0.45 + level * 0.55,
+            },
+          ]}
+        />
+      ))}
+    </View>
   );
 }
 
 function DeliveryBadge({
   status,
   onDark,
+  tickColor,
 }: {
   status: ChatMessage['delivery_status'];
   onDark: boolean;
+  tickColor?: string;
 }) {
   const color =
     status === 'read'
-      ? '#7DD3FC'
+      ? (tickColor ?? '#7DD3FC')
       : status === 'failed'
         ? '#FCA5A5'
         : onDark
-          ? 'rgba(255,255,255,0.78)'
+          ? (tickColor ?? 'rgba(255,255,255,0.78)')
           : 'rgba(0,0,0,0.45)';
 
   if (status === 'sending') {
@@ -1276,29 +1843,46 @@ function bubbleMediaEstimate(single: boolean, windowWidth: number): number {
   return single ? Math.min(SINGLE_MEDIA_MAX_SIDE, bubble) : Math.min(MEDIA_GRID_MAX_WIDTH, bubble);
 }
 
-/** Fotoğraf/video içeren, silinmemiş mesajlar balonsuz (şeffaf kenarlı) çizilir. */
+/** Dosya mesajları da balonsuz (şeffaf kenarlı) çizilir; ses hariç. */
 function hasVisualMedia(message: ChatMessage): boolean {
-  if (message.deleted_at || message.kind === 'file' || message.kind === 'audio') {
+  if (message.deleted_at || message.kind === 'audio') {
     return false;
   }
   return message.media.length > 0 || Boolean(message.media_path);
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Paylaşım/dosya sistemi için güvenli dosya adı (uzantı korunur). */
+function safeFileName(name: string | null, fallbackId: string): string {
+  const base = (name ?? '').split(/[\\/]/).pop() ?? '';
+  const clean = base.replace(/[^\w.\- ]/g, '_').slice(0, 80).trim();
+  return clean || `dosya-${fallbackId.slice(0, 8)}`;
 }
 
 function MessageMedia({
   message,
   signed,
   onOpen,
+  onOpenFile,
   onLongPress,
 }: {
   message: ChatMessage;
   signed: Record<string, string> | undefined;
   onOpen: (index: number) => void;
+  onOpenFile?: (index: number) => void;
   onLongPress?: () => void;
 }) {
   const { theme } = useTheme();
   const { width: windowWidth } = useWindowDimensions();
   const meta = (message.media_meta ?? {}) as {
     name?: string;
+    size?: number;
     width?: number;
     height?: number;
     duration?: number;
@@ -1339,17 +1923,65 @@ function MessageMedia({
     return null;
   }
 
-  if (message.kind === 'file' || message.kind === 'audio') {
+  if (message.kind === 'audio' || items.some((item) => item.media_type === 'audio')) {
+    return <VoiceMessageCard message={message} signed={signed} />;
+  }
+
+  if (message.kind === 'file') {
     return (
-      <View style={[styles.fileRow, { backgroundColor: theme.colors.surfaceMuted }]}>
-        <Ionicons
-          name={message.kind === 'audio' ? 'mic-outline' : 'document-outline'}
-          size={18}
-          color={theme.colors.text}
-        />
-        <AppText variant="caption" color="text" numberOfLines={1} style={styles.fileName}>
-          {message.kind === 'audio' ? 'Sesli mesaj' : (meta.name ?? 'Dosya')}
-        </AppText>
+      <View style={styles.fileList}>
+        {items.slice(0, 4).map((fileItem, fileIndex) => {
+          const isFirst = fileIndex === 0;
+          const size =
+            isFirst && typeof meta.size === 'number' && meta.size > 0
+              ? formatFileSize(meta.size)
+              : null;
+          return (
+            <Pressable
+              key={fileItem.id}
+              accessibilityRole="button"
+              accessibilityLabel="Dosyayı aç"
+              onPress={() => onOpenFile?.(fileIndex)}
+              onLongPress={onLongPress}
+              delayLongPress={260}
+              style={({ pressed }) => [
+                styles.fileRow,
+                {
+                  backgroundColor: theme.colors.surfaceMuted,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}
+            >
+              <View style={[styles.fileIcon, { backgroundColor: theme.colors.primarySoft }]}>
+                <Ionicons
+                  name="document-outline"
+                  size={17}
+                  color={theme.colors.primaryDeep}
+                />
+              </View>
+              <View style={styles.fileText}>
+                <AppText variant="caption" color="text" numberOfLines={1}>
+                  {isFirst ? (meta.name ?? 'Dosya') : 'Dosya'}
+                </AppText>
+                {size ? (
+                  <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                    {size}
+                  </AppText>
+                ) : null}
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={14}
+                color={theme.colors.textTertiary}
+              />
+            </Pressable>
+          );
+        })}
+        {items.length > 4 ? (
+          <AppText variant="caption" color="textTertiary">
+            +{items.length - 4} dosya daha
+          </AppText>
+        ) : null}
       </View>
     );
   }
@@ -1436,6 +2068,7 @@ const styles = StyleSheet.create({
   headerPerson: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 },
   headerText: { flex: 1, gap: 1 },
   headerAction: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   state: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 40 },
   stateIcon: {
@@ -1449,6 +2082,15 @@ const styles = StyleSheet.create({
   dayRow: { alignItems: 'center', paddingVertical: 10 },
   dayPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   senderLabel: { marginLeft: 42, marginBottom: 2 },
+  senderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginLeft: 42,
+    marginBottom: 2,
+  },
+  headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  headerTitle: { flexShrink: 1 },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, marginVertical: 2 },
   rowMine: { justifyContent: 'flex-end' },
   rowOther: { justifyContent: 'flex-start' },
@@ -1527,15 +2169,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
+  fileList: { gap: 6 },
   fileRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 9,
     paddingHorizontal: 10,
     paddingVertical: 9,
-    borderRadius: 10,
+    borderRadius: 12,
+    maxWidth: 260,
   },
-  fileName: { flexShrink: 1 },
+  fileIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileText: { flexShrink: 1, gap: 1 },
   pendingRow: { gap: 8, paddingVertical: 2, paddingHorizontal: 2 },
   pendingTile: {
     width: 62,
@@ -1587,6 +2238,24 @@ const styles = StyleSheet.create({
   replyBar: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 8, borderRadius: 12 },
   replyText: { flex: 1, gap: 1 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
+  recordBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 24,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+  },
+  recordInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 8,
+  },
+  recordDot: { width: 8, height: 8, borderRadius: 4 },
+  levelMeter: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, height: 14 },
+  levelBar: { width: 3, borderRadius: 1.5 },
   attach: { width: 34, height: 40, alignItems: 'center', justifyContent: 'center' },
   inputShell: {
     flex: 1,
@@ -1597,6 +2266,11 @@ const styles = StyleSheet.create({
   },
   input: { fontSize: 15, maxHeight: 110, paddingTop: 9, paddingBottom: 9 },
   send: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
-  typing: { paddingLeft: 4 },
+  /**
+   * Yazıyor göstergesi için ayrılan satır. İçerik boşken de yer kaplar;
+   * böylece etiket belirdiğinde/kaybolduğunda sohbet listesi yeniden
+   * ölçülmez (mesajların yukarı-aşağı zıplaması engellenir).
+   */
+  typingRow: { height: 15, justifyContent: 'center' },
   olderLoader: { paddingVertical: 14 },
 });

@@ -94,7 +94,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Trabzone',
   slug: 'trabzone',
   owner: 'trabzone',
-  version: '1.0.0',
+  version: '1.1.0',
   orientation: 'portrait',
   scheme: APP_SCHEME,
   userInterfaceStyle: 'automatic',
@@ -102,6 +102,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   assetBundlePatterns: ['**/*'],
   ios: {
     bundleIdentifier: BUNDLE_ID,
+    buildNumber: '1',
     supportsTablet: false,
     usesAppleSignIn: APPLE_NATIVE_SIGNIN_ENABLED,
     // Yalnızca ilgili yetki hazır olduğunda eklenir (yukarıdaki nota bakın).
@@ -126,6 +127,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: BUNDLE_ID,
+    versionCode: 1,
     googleServicesFile: GOOGLE_SERVICES_FILE,
     predictiveBackGestureEnabled: true,
     // Paylaşım bağlantıları `/p/*` altında toplanır; diğer web sayfaları
@@ -226,6 +228,21 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
           'Trabzone, yolculuk sırasında canlı konum paylaşımı ve güvenlik uyarıları için konumunu kullanır.',
       },
     ],
+    // Hikâye kamerası (compose/story-camera). iOS izin metinleri infoPlist'te
+    // zaten tanımlı; plugin Android tarafında CAMERA + RECORD_AUDIO ekler.
+    [
+      'expo-camera',
+      {
+        cameraPermission:
+          'Trabzone, hikâye ve medya çekimi için kameranı kullanır.',
+        microphonePermission:
+          'Trabzone, hikâye videolarına ses eklemek için mikrofonunu kullanır.',
+        recordAudioAndroid: true,
+      },
+    ],
+    // Sesli mesaj kaydı/oynatma. iOS mikrofon izni infoPlist'te zaten tanımlı;
+    // plugin Android tarafında RECORD_AUDIO ekler.
+    'expo-audio',
     [
       // iOS'ta native Apple Maps (MapKit), Android'de native Mapbox kullanılır.
       'expo-maps',
@@ -240,6 +257,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Expo Go yerine development build kullanılır.
     '@livekit/react-native-expo-plugin',
     '@config-plugins/react-native-webrtc',
+    // Abonelik (Trabzone Destekçisi): App Store / Google Play faturalama.
+    // Mağaza ürünleri App Store Connect ve Play Console'da tanımlanır.
+    'expo-iap',
     'expo-font',
     'expo-sharing',
     'expo-mail-composer',

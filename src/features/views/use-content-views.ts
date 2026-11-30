@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { useSession } from '@/stores/auth-store';
@@ -27,27 +27,49 @@ const COUNT_TTL_MS = 60_000;
 /** İstemci tarafı oturum tekrarı: aynı içerik için gereksiz ağ turu atılmaz. */
 const seenUntil = new Map<string, number>();
 const countCache = new Map<string, { count: number; at: number }>();
-const listeners = new Set<() => void>();
+/**
+ * Sayaç dinleyicileri içerik anahtarına göre tutulur.
+ *
+ * Önceden tek bir küme vardı: bir kartın sayacı güncellendiğinde ekrandaki
+ * **tüm** sayaçlar yeniden çiziliyordu. 15-20 kartın görünür olduğu bir akışta
+ * toplu sayaç yanıtı tek karede yüzlerce gereksiz render üretiyor, Android'de
+ * bu kaydırma sırasında gözle görülür takılmaya dönüşüyordu. Artık yalnızca
+ * gerçekten değişen kart abonesine haber verilir.
+ */
+const listeners = new Map<string, Set<() => void>>();
 const queued = new Map<string, { type: ViewContentType; id: string }>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-const notify = () => {
-  listeners.forEach((listener) => listener());
-};
+function notifyKey(key: string) {
+  const subscribers = listeners.get(key);
+  if (!subscribers) {
+    return;
+  }
+  subscribers.forEach((listener) => listener());
+}
 
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
+function subscribeKey(key: string, listener: () => void) {
+  let subscribers = listeners.get(key);
+  if (!subscribers) {
+    subscribers = new Set();
+    listeners.set(key, subscribers);
+  }
+  subscribers.add(listener);
   return () => {
-    listeners.delete(listener);
+    subscribers.delete(listener);
+    if (subscribers.size === 0) {
+      listeners.delete(key);
+    }
   };
-};
+}
 
 function bumpCount(type: ViewContentType, id: string, count: number) {
   if (!id) {
     return;
   }
-  countCache.set(viewKey(type, id), { count, at: Date.now() });
-  notify();
+  const key = viewKey(type, id);
+  countCache.set(key, { count, at: Date.now() });
+  notifyKey(key);
 }
 
 async function flushCounts() {
@@ -163,8 +185,8 @@ export function useContentViewCount(options: {
   const { type, id, initial } = options;
   const key = id ? viewKey(type, id) : '';
   const cached = useSyncExternalStore(
-    subscribe,
-    () => (key ? countCache.get(key)?.count : undefined),
+    useCallback((listener: () => void) => (key ? subscribeKey(key, listener) : () => undefined), [key]),
+    useCallback(() => (key ? countCache.get(key)?.count : undefined), [key]),
     () => undefined,
   );
 

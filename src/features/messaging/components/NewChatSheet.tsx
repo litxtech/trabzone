@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -15,6 +15,8 @@ import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import type { DiscoverProfile } from '@/features/discovery/services/discover-service';
 import { useDiscoverPeople } from '@/features/discovery/hooks/use-discover';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -278,6 +280,9 @@ function NewChatContent({ initialMode, onClose, onOpenConversation }: NewChatCon
                       </AppText>
                       {person.is_verified ? (
                         <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+                      ) : null}
+                      {person.is_founder ? (
+                        <FounderBadge size={14} username={person.username} displayName={name} />
                       ) : null}
                     </View>
                     <AppText variant="caption" color="textTertiary" numberOfLines={1}>

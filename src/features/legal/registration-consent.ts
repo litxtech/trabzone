@@ -17,7 +17,7 @@ export const REGISTRATION_POLICY_SLUGS: string[] = PUBLIC_LEGAL_PAGES.map((page)
 
 export type RegistrationConsentSource = Extract<
   LegalSource,
-  'mobile_register' | 'web_register'
+  'mobile_register' | 'web_register' | 'oauth_register'
 >;
 
 export type RegistrationConsentResult = {

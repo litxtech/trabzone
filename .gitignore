@@ -56,6 +56,11 @@ ai-news-smoke-report.json
 scripts/.cache/
 supabase/_conflicting_parallel_work/
 
+# Yerel EAS kimlik bilgileri (sertifika + profil); asla depoya girmez
+credentials.json
+.eas-local/
+
 # Cursor local settings
 .cursor/
 .vercel
+worker/secrets.json

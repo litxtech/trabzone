@@ -78,11 +78,11 @@ export function useSeller(userId: string | null) {
   });
 }
 
-export function useSellerListings(userId: string | null) {
+export function useSellerListings(userId: string | null, enabled = true) {
   return useQuery({
     queryKey: marketQueryKeys.sellerListings(userId ?? 'none'),
     queryFn: () => unwrap(fetchSellerListings(userId as string)),
-    enabled: Boolean(userId),
+    enabled: enabled && Boolean(userId),
     staleTime: 30_000,
   });
 }

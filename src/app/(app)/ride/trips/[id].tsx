@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
-  Modal,
   Pressable,
   StyleSheet,
   TextInput,
@@ -17,7 +16,6 @@ import { AppImage, AppText, Avatar, Badge, Button, Card } from '@/components/ui'
 import { Screen } from '@/components/ui/Screen';
 import { shareRideSummary } from '@/features/documents';
 import { MarketMediaViewer, type MarketMediaViewerItem } from '@/features/marketplace/components/MarketMediaViewer';
-import { ProfilePreviewSheet } from '@/features/profile/components/ProfilePreviewSheet';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { liveLocationShareLink } from '@/features/share/links';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -115,7 +113,6 @@ export default function RideTripDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -228,6 +225,9 @@ export default function RideTripDetailScreen() {
     ? (reservation.passenger_first_name ?? reservation.passenger_username)
     : (reservation.driver_first_name ?? reservation.driver_username);
   const partnerAvatar = isDriver ? passengerAvatar : driverAvatar;
+  const partnerUsername = isDriver
+    ? reservation.passenger_username
+    : reservation.driver_username;
   const partnerId = isDriver ? reservation.passenger_id : reservation.driver_id;
   const partnerIdentityVerified = isDriver
     ? Boolean(reservation.passenger_identity_verified)
@@ -404,7 +404,9 @@ export default function RideTripDetailScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${partnerName} profilini aç`}
-            onPress={() => setProfileOpen(true)}
+            onPress={() =>
+              router.push(`/profile/${partnerUsername}` as never)
+            }
             style={({ pressed }) => [styles.partnerIdentity, { opacity: pressed ? 0.72 : 1 }]}
           >
             <Avatar uri={partnerAvatar} name={partnerName} size={46} />
@@ -1066,36 +1068,6 @@ export default function RideTripDetailScreen() {
         {offerData?.duration_minutes ? ` · ${formatDuration(offerData.duration_minutes)}` : ''}
         {offerData?.distance_meters ? ` · ${formatDistance(offerData.distance_meters)}` : ''}
       </AppText>
-
-      {profileOpen ? (
-        <Modal
-          transparent
-          visible
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={() => setProfileOpen(false)}
-        >
-          <View style={StyleSheet.absoluteFill}>
-            <ProfilePreviewSheet
-              key={partnerId}
-              visible
-              userId={partnerId}
-              username={
-                isDriver ? reservation.passenger_username : reservation.driver_username
-              }
-              onClose={() => setProfileOpen(false)}
-              onViewProfile={(username) => {
-                setProfileOpen(false);
-                router.push(`/profile/${username}` as never);
-              }}
-              onOpenChat={(conversationId) => {
-                setProfileOpen(false);
-                router.push(`/chat/${conversationId}` as never);
-              }}
-            />
-          </View>
-        </Modal>
-      ) : null}
 
       {viewerOpen && viewerItems.length ? (
         <MarketMediaViewer

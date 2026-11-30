@@ -4,6 +4,7 @@ import {
   cancelFriendRequest,
   fetchFriendRequests,
   respondFriendRequest,
+  removeFriend,
   sendFriendRequest,
   type FriendRequestItem,
 } from '../services/social-service';
@@ -38,6 +39,8 @@ function useInvalidateProfileQueries() {
     void queryClient.invalidateQueries({ queryKey: friendRequestKeys.list });
     void queryClient.invalidateQueries({ queryKey: ['profile-view'] });
     void queryClient.invalidateQueries({ queryKey: ['profile-connections'] });
+    void queryClient.invalidateQueries({ queryKey: ['friends'] });
+    void queryClient.invalidateQueries({ queryKey: ['friend-count'] });
     void queryClient.invalidateQueries({ queryKey: ['social', 'following'] });
     void queryClient.invalidateQueries({ queryKey: ['my-profile'] });
   };
@@ -74,6 +77,19 @@ export function useCancelFriendRequest() {
   return useMutation({
     mutationFn: async (requestId: string) => {
       const result = await cancelFriendRequest(requestId);
+      if (!result.ok) {
+        throw new Error(result.error.message);
+      }
+    },
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveFriend() {
+  const invalidate = useInvalidateProfileQueries();
+  return useMutation({
+    mutationFn: async (userId: string) => {
+      const result = await removeFriend(userId);
       if (!result.ok) {
         throw new Error(result.error.message);
       }

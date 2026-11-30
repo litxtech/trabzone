@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
 import {
   Alert,
@@ -27,9 +27,11 @@ import { shareContent } from '@/features/share/share-action';
 import { formatViewCount } from '@/features/views/format';
 import { useContentViewCount, useContentViewRegistration } from '@/features/views/use-content-views';
 import { useTheme } from '@/theme/ThemeProvider';
-import { formatDateTr } from '@/utils/date';
+import { formatDateTr, formatRelativeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
+
+import { useJoinActivity, useVenuePeople } from '@/features/activity/hooks/use-activities';
 
 import {
   useDeletePlaceReview,
@@ -675,6 +677,11 @@ function OverviewTab({
   onOpenPost: (postId: string) => void;
 }) {
   const { theme } = useTheme();
+  const router = useRouter();
+  const startChat = useStartDirectConversation();
+  const venuePeople = useVenuePeople(place.id);
+  const joinActivity = useJoinActivity();
+  const activePeople = venuePeople.data?.people ?? [];
   const hours = openingHoursEntries(place.opening_hours);
   const breakdown = [5, 4, 3, 2, 1].map((star) => ({
     star,
@@ -754,19 +761,140 @@ function OverviewTab({
           icon="eye-outline"
           text={`${formatViewCount(viewCount)} tekil görüntüleme · ${place.favorite_count} kaydetme`}
         />
-        {place.external_provider ? (
-          <InfoRow
-            icon="information-circle-outline"
-            text={`Kaynak: ${place.attribution_text ?? place.external_provider}${
-              place.license_note ? ` (${place.license_note})` : ''
-            }`}
-            onPress={
-              place.external_provider === 'openstreetmap'
-                ? () => void openUrl('https://www.openstreetmap.org/copyright')
-                : undefined
-            }
-          />
-        ) : null}
+        {(() => {
+          const areaLine = [place.district, place.neighborhood].filter(Boolean).join(', ');
+          // Tam adres üstteki satırda zaten var; burada yalnızca
+          // adresi olmayan kayıtlarda ilçe/mahalle yedeği gösterilir.
+          const addressLine = areaLine || null;
+          if (addressLine) {
+            return (
+              <InfoRow icon="map-outline" text={addressLine} />
+            );
+          }
+          return place.external_provider ? (
+            <InfoRow
+              icon="information-circle-outline"
+              text={`Kaynak: ${place.attribution_text ?? place.external_provider}${
+                place.license_note ? ` (${place.license_note})` : ''
+              }`}
+              onPress={
+                place.external_provider === 'openstreetmap'
+                  ? () => void openUrl('https://www.openstreetmap.org/copyright')
+                  : undefined
+              }
+            />
+          ) : null;
+        })()}
+      </View>
+
+      <View style={styles.section}>
+        <View style={styles.sectionHead}>
+          <View style={styles.nowTitleRow}>
+            <View style={[styles.nowDot, { backgroundColor: theme.colors.success }]} />
+            <AppText variant="h3">
+              Şu an burada{venuePeople.data?.active_now ? ` · ${venuePeople.data.active_now}` : ''}
+            </AppText>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${place.name} mekânına check-in yap`}
+            onPress={() => {
+              haptics.tap();
+              router.push(
+                `/checkin?place=${place.id}&name=${encodeURIComponent(place.name)}` as never,
+              );
+            }}
+            style={({ pressed }) => [
+              styles.checkinPill,
+              { backgroundColor: theme.colors.primary, opacity: pressed ? 0.8 : 1 },
+            ]}
+          >
+            <Ionicons name="location" size={12} color={theme.colors.onPrimary} />
+            <AppText variant="caption" style={{ color: theme.colors.onPrimary }}>
+              Check-in
+            </AppText>
+          </Pressable>
+        </View>
+        {activePeople.length === 0 ? (
+          <AppText variant="body" color="textTertiary">
+            {"Şu an kimse görünmüyor — ilk check-in'i sen yap."}
+          </AppText>
+        ) : (
+          <View style={styles.nowList}>
+            {activePeople.map((person) => {
+              const name =
+                [person.first_name, person.last_name].filter(Boolean).join(' ').trim() ||
+                person.username ||
+                'Kullanıcı';
+              const itemText = person.items
+                .map((item) => `${item.emoji ?? ''} ${item.label}`.trim())
+                .join(' · ');
+              return (
+                <View key={person.post_id} style={styles.nowRow}>
+                  <Avatar uri={mediaPublicUrl('avatar', person.avatar_path)} name={name} size={34} />
+                  <View style={styles.nowText}>
+                    <AppText variant="bodyStrong" numberOfLines={1}>
+                      {name}
+                      {person.mine ? ' (sen)' : ''}
+                    </AppText>
+                    <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                      {itemText}
+                    </AppText>
+                    <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                      <Ionicons name="time-outline" size={11} color={theme.colors.textTertiary} />{' '}
+                      {formatRelativeTr(person.created_at)}
+                    </AppText>
+                  </View>
+                  {!person.mine ? (
+                    person.join_status === 'accepted' ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${name} kullanıcısına mesaj gönder`}
+                        onPress={() => {
+                          haptics.tap();
+                          startChat.mutate(person.user_id);
+                        }}
+                        style={({ pressed }) => [
+                          styles.nowAction,
+                          { backgroundColor: theme.colors.primarySoft, opacity: pressed ? 0.7 : 1 },
+                        ]}
+                      >
+                        <Ionicons name="chatbubble-outline" size={13} color={theme.colors.primaryDeep} />
+                      </Pressable>
+                    ) : (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${name} kullanıcısına katılma isteği gönder`}
+                        disabled={person.join_status === 'pending' || joinActivity.isPending}
+                        onPress={() => {
+                          haptics.tap();
+                          joinActivity.mutate(person.post_id);
+                        }}
+                        style={({ pressed }) => [
+                          styles.nowAction,
+                          {
+                            backgroundColor:
+                              person.join_status === 'pending'
+                                ? theme.colors.surfaceMuted
+                                : theme.colors.primarySoft,
+                            opacity: pressed ? 0.7 : 1,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="caption"
+                          color={person.join_status === 'pending' ? 'textTertiary' : 'primaryDeep'}
+                        >
+                          {person.join_status === 'pending' ? 'İstekte' : 'Katıl'}
+                        </AppText>
+                      </Pressable>
+                    )
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        )}
       </View>
 
       {place.description ? (
@@ -1593,6 +1721,27 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   description: { lineHeight: 22 },
+  nowTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  nowDot: { width: 8, height: 8, borderRadius: 4 },
+  checkinPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  nowList: { gap: 10, marginTop: 2 },
+  nowRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  nowText: { flex: 1, gap: 1 },
+  nowAction: {
+    minWidth: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
   hoursCard: { gap: 8 },
   hoursRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   strip: { gap: 8 },

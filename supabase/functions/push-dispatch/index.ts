@@ -77,16 +77,17 @@ type ExpoReceipt = { status: 'ok' | 'error'; message?: string; details?: { error
 const CHANNEL_BY_KIND: Record<string, string> = {
   message: 'messages',
   market_message: 'messages',
-  accommodation_message: 'messages',
   group_invite: 'messages',
   security: 'alerts',
   order: 'alerts',
   support: 'alerts',
   system: 'alerts',
   ride: 'alerts',
-  accommodation_property: 'alerts',
-  accommodation_reservation: 'alerts',
   pharmacy: 'pharmacy',
+  // Yönetici bildirimleri: yeni kayıt ve günlük kayıt özeti. Yüksek öncelikli
+  // uyarı kanalına gider ki arka planda/uyku sırasında başlık olarak görünsün.
+  admin_new_user: 'alerts',
+  admin_daily_signups: 'alerts',
 };
 
 // Uygulama kapalıyken/uykudayken cihaz çevrimdışıysa bildirim ne kadar süre
@@ -94,7 +95,6 @@ const CHANNEL_BY_KIND: Record<string, string> = {
 const TTL_BY_KIND: Record<string, number> = {
   message: 6 * 3600,
   market_message: 6 * 3600,
-  accommodation_message: 6 * 3600,
   pharmacy: 12 * 3600,
 };
 const DEFAULT_TTL = 3600;

@@ -164,7 +164,10 @@ export async function uploadToR2(input: R2UploadInput): Promise<Result<R2UploadR
         {
           httpMethod: 'PUT',
           uploadType: fs.FileSystemUploadType.BINARY_CONTENT,
-          headers: { 'Content-Type': input.contentType },
+          headers: {
+            'Content-Type': input.contentType,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+          },
         },
         (progress) => {
           if (progress.totalBytesExpectedToSend > 0) {
@@ -201,7 +204,10 @@ export async function uploadToR2(input: R2UploadInput): Promise<Result<R2UploadR
       }
       const put = await fetch(signedUrl, {
         method: 'PUT',
-        headers: { 'Content-Type': input.contentType },
+        headers: {
+          'Content-Type': input.contentType,
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        },
         body: blob,
         signal: input.signal,
       });

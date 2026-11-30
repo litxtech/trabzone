@@ -244,6 +244,16 @@ export type AdminUserDetail = {
   }[];
 };
 
+export type AdminUserSession = {
+  id: string;
+  platform: string | null;
+  app_version: string | null;
+  started_at: string;
+  last_seen_at: string;
+  duration_minutes: number;
+  is_active: boolean;
+};
+
 export type UserAction =
   | 'warn'
   | 'suspend'
@@ -876,4 +886,25 @@ export type SupportTemplate = {
   created_at: string;
   updated_at: string;
   created_by_name: string | null;
+};
+
+export type FounderMember = {
+  user_id: string;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  account_status: string;
+  founder_number: number | null;
+  founder_joined_at: string | null;
+  founder_badge_active: boolean;
+  is_founder_member: boolean;
+};
+
+export type FounderOverview = {
+  quota: number;
+  assigned: number;
+  badge_active: number;
+  remaining: number;
+  items: FounderMember[];
 };

@@ -1,6 +1,5 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -25,7 +24,7 @@ import {
 } from '@/components/ui';
 import { useExploreBootstrap } from '@/features/explore/hooks/use-explore';
 import { pickMedia, type PickSource } from '@/features/media/media-picker';
-import { publicMediaUrl, uploadMedia } from '@/features/media/media-service';
+import { makeImageThumb, publicMediaUrl, uploadMedia } from '@/features/media/media-service';
 import { MapCanvas } from '@/features/map/components/MapCanvas';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import {
@@ -180,18 +179,6 @@ function findNode(nodes: CategoryNode[], id: string | null): CategoryNode | null
 
 function flattenDescendants(node: CategoryNode): CategoryNode[] {
   return node.children.flatMap((child) => [child, ...flattenDescendants(child)]);
-}
-
-async function makeImageThumb(uri: string): Promise<string | null> {
-  try {
-    const context = ImageManipulator.manipulate(uri);
-    context.resize({ width: 720, height: null });
-    const rendered = await context.renderAsync();
-    const saved = await rendered.saveAsync({ compress: 0.78, format: SaveFormat.JPEG });
-    return saved.uri;
-  } catch {
-    return null;
-  }
 }
 
 export default function MarketListingCreatorScreen() {

@@ -160,6 +160,10 @@ export type ProfileView = {
   avatar_path: string | null;
   cover_path: string | null;
   is_verified: boolean;
+  is_supporter?: boolean;
+  is_founder?: boolean;
+  founder_number?: number | null;
+  founder_joined_at?: string | null;
   followers_count: number;
   following_count: number;
   posts_count: number;
@@ -203,6 +207,8 @@ export type ConnectionItem = {
   city: string | null;
   avatar_path: string | null;
   is_verified: boolean;
+  is_supporter?: boolean;
+  is_founder?: boolean;
   followers_count: number;
   is_following: boolean;
 };
@@ -276,7 +282,7 @@ export async function sendFriendRequest(
     }
     if (error.code === '42501') {
       return fail(
-        appError('forbidden', 'Bu kişi şu anda arkadaşlık isteği kabul etmiyor.'),
+        appError('forbidden', 'Bu kişi şu anda bağlantı isteği kabul etmiyor.'),
       );
     }
     return fail(appError('network'));
@@ -298,6 +304,56 @@ export async function respondFriendRequest(
     if (error.code === '42501' || error.message.includes('not_allowed')) {
       return fail(appError('forbidden', 'Bu isteği yanıtlama yetkin yok.'));
     }
+    return fail(appError('network'));
+  }
+  return ok(null);
+}
+
+// -----------------------------------------------------------------------------
+// Friends list (onaylı arkadaşlık — tek sosyal bağ)
+// -----------------------------------------------------------------------------
+
+export type FriendItem = {
+  user_id: string;
+  username: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  city: string | null;
+  is_verified: boolean;
+  is_supporter?: boolean;
+  is_founder?: boolean;
+  friends_since: string | null;
+  /** Listeyi görüntüleyenle ilişki: friend/out/in/none/self. */
+  relation_to_me: 'friend' | 'out' | 'in' | 'none' | 'self';
+};
+
+export async function fetchFriends(
+  userId: string | null,
+): Promise<Result<{ items: FriendItem[]; count: number }>> {
+  const { data, error } = await supabase.rpc('list_friends', {
+    p_user_id: userId,
+  });
+  if (error) {
+    return fail(appError('network'));
+  }
+  const row = (data ?? {}) as { items?: FriendItem[]; count?: number };
+  return ok({ items: row.items ?? [], count: row.count ?? 0 });
+}
+
+export async function fetchFriendCount(userId: string | null): Promise<Result<number>> {
+  const { data, error } = await supabase.rpc('friend_count', {
+    p_user_id: userId,
+  });
+  if (error) {
+    return fail(appError('network'));
+  }
+  return ok(typeof data === 'number' ? data : 0);
+}
+
+export async function removeFriend(userId: string): Promise<Result<null>> {
+  const { error } = await supabase.rpc('friend_remove', { p_user_id: userId });
+  if (error) {
     return fail(appError('network'));
   }
   return ok(null);

@@ -20,6 +20,7 @@ export type MapLayerKey =
   | 'live'
   | 'reels'
   | 'help'
+  | 'history'
   | 'traffic'
   | 'weather';
 
@@ -40,6 +41,7 @@ export type MapPointKind =
   | 'reel'
   | 'story'
   | 'help'
+  | 'capital'
   | 'cluster';
 
 export type MapPoint = {

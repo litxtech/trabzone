@@ -1,14 +1,16 @@
-import { Stack, type ErrorBoundaryProps } from 'expo-router';
+import { Stack, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { InAppBrowserHost } from '@/features/in-app-browser';
+import { InAppBrowserHost, InAppOAuthHost } from '@/features/in-app-browser';
 import { PushBridge } from '@/features/notifications/push/PushBridge';
 import { AnimatedSplash } from '@/features/splash/components/AnimatedSplash';
 import { useAppBootstrap } from '@/features/splash/hooks/use-app-bootstrap';
 import { dismissBootShell } from '@/features/web/boot-shell';
+import { trackVisit } from '@/features/monitor/visit-tracker';
+import { useOAuthReturnGuard } from '@/features/web/use-oauth-return-guard';
 import { useWebScrollFix } from '@/features/web/use-web-scroll-fix';
 import { perf } from '@/perf';
 import { useReduceMotion } from '@/perf/use-reduce-motion';
@@ -23,6 +25,11 @@ SplashScreen.setOptions({ duration: 120, fade: true });
 function RootNavigator() {
   const { theme, scheme } = useTheme();
   const reduceMotion = useReduceMotion();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    trackVisit(pathname);
+  }, [pathname]);
 
   return (
     <>
@@ -50,6 +57,8 @@ function RootNavigator() {
         <Stack.Screen name="admin" />
       </Stack>
       <InAppBrowserHost />
+      {/* Sosyal giriş (Apple/Google) uygulamadan çıkmadan bu kartta tamamlanır. */}
+      <InAppOAuthHost />
     </>
   );
 }
@@ -156,6 +165,8 @@ const styles = StyleSheet.create({
 
 export default function RootLayout() {
   useWebScrollFix();
+  // Sosyal giriş dönüşü kök sayfaya düşerse kodu yakalayıp tamamlar.
+  useOAuthReturnGuard();
 
   return (
     <AppProviders>

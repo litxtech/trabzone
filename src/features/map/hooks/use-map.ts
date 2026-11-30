@@ -87,6 +87,9 @@ export function useMapExplore(input: {
     },
     enabled: input.enabled && input.camera !== null,
     staleTime: 20_000,
+    // Harita açıkken bölge canlı kalır: arkadaş paylaşımları ve yolculuk
+    // ilanları 30 sn'de bir tazelenir.
+    refetchInterval: 30_000,
     refetchOnWindowFocus: false,
   });
 }

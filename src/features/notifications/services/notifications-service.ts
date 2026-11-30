@@ -17,7 +17,11 @@ export type NotificationKind =
   | 'earthquake'
   | 'sports'
   | 'ride'
-  | 'pharmacy';
+  | 'pharmacy'
+  | 'admin_new_user'
+  | 'admin_daily_signups'
+  | 'new_member'
+  | 'new_member_digest';
 
 export type AppNotification = {
   id: string;
@@ -47,6 +51,16 @@ export const notificationQueryKeys = {
   prefs: ['notifications', 'prefs'] as const,
 };
 
+/**
+ * Kendi ekranında (Mesajlar / rezervasyon yazışması) listelenen bildirim türleri.
+ *
+ * Bu satırlar Bildirimler sayfasında tekrar gösterilmez: aynı olayı iki yerde
+ * görmek, okunmamış sayacı iki kez artırıyordu. Sunucu (`notifications_list`)
+ * aynı türleri atlar; bu filtre eski sunucu sürümüne düşen oturumlarda listenin
+ * bozulmaması için ikinci savunmadır.
+ */
+const CONVERSATION_KINDS = new Set(['message', 'market_message']);
+
 export async function fetchNotifications(limit = 30, offset = 0): Promise<Result<NotificationPage>> {
   const { data, error } = await supabase.rpc('notifications_list', {
     p_limit: limit,
@@ -58,7 +72,8 @@ export async function fetchNotifications(limit = 30, offset = 0): Promise<Result
   }
 
   const page = (data ?? {}) as Partial<NotificationPage>;
-  return ok({ items: page.items ?? [], unread: page.unread ?? 0 });
+  const items = (page.items ?? []).filter((item) => !CONVERSATION_KINDS.has(item.kind));
+  return ok({ items, unread: page.unread ?? 0 });
 }
 
 export async function fetchUnreadCount(): Promise<Result<number>> {
@@ -105,6 +120,8 @@ export type NotificationPrefs = {
   messages: boolean;
   orders: boolean;
   support: boolean;
+  /** Uygulama genelinde sessize alınan bildirim türleri. */
+  muted_kinds: string[];
   devices: {
     platform: string | null;
     app_version: string | null;
@@ -113,7 +130,12 @@ export type NotificationPrefs = {
   }[];
 };
 
-export type NotificationPrefsInput = Omit<NotificationPrefs, 'saved' | 'devices'>;
+export type NotificationPrefsInput = Omit<
+  NotificationPrefs,
+  'saved' | 'devices' | 'muted_kinds'
+> & {
+  muted_kinds?: string[];
+};
 
 /** Uygulama içi + push tercihleri tek çağrıda (sunucu varsayılanlarıyla). */
 export async function fetchNotificationPrefs(): Promise<Result<NotificationPrefs>> {

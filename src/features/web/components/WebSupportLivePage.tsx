@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, type Href } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -249,7 +249,7 @@ function LiveChat() {
             destekte paylaşılan hassas bilgiler yalnızca yetkili temsilciler tarafından görülebilir.
           </AppText>
           <Link href={'/child-safety' as Href} asChild>
-            <Button label="Çocuk Güvenliği Politikası" variant="outline" size="sm" />
+            <Button label="Çocuk Koruma Politikası" variant="outline" size="sm" />
           </Link>
         </Card>
       </View>

@@ -1,26 +1,26 @@
-import { Ionicons } from '@expo/vector-icons';
-import { useQuery } from '@tanstack/react-query';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
-import { useCallback, useState } from 'react';
-import { Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Avatar, Card, IconButton, Screen, Skeleton } from '@/components/ui';
-import { fetchAccountOverview, providerLabel } from '@/features/account/services/account-service';
+import { AppText, Avatar, Card, IconButton, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
 import {
   MarketMediaViewer,
   type MarketMediaViewerItem,
 } from '@/features/marketplace/components/MarketMediaViewer';
 import { useDrawer } from '@/features/navigation/drawer-context';
-import { ConnectionsSheet } from '@/features/profile/components/ConnectionsSheet';
 import { ProfileContentTabs } from '@/features/profile/components/ProfileContentTabs';
 import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
+import { useFriendCount } from '@/features/profile/hooks/use-profile-view';
 import { useMyProfile, useMyRoles } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
-import type { ConnectionKind } from '@/features/profile/services/social-service';
+import { useSubscriptionStore } from '@/features/subscription/subscription-store';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+import { AccountSwitcherSheet } from '@/features/accounts/components/AccountSwitcherSheet';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -33,24 +33,21 @@ export default function ProfileScreen() {
 
   const { data: profile, isLoading, isError, refetch } = useMyProfile();
   const { data: roles } = useMyRoles();
+  const supporterStatus = useSubscriptionStore((s) => s.status);
+  const refreshSubscription = useSubscriptionStore((s) => s.refresh);
+
+  useEffect(() => {
+    void refreshSubscription();
+  }, [refreshSubscription]);
+  const isSupporter = Boolean(supporterStatus?.is_supporter);
+
   const pendingRequests = useIncomingFriendRequestCount();
-  const [connections, setConnections] = useState<ConnectionKind | null>(null);
+  const friendCount = useFriendCount(profile?.id ?? null, Boolean(profile));
   // Kapak ve profil fotoğrafı dokununca tam ekran görüntüleyicide açılır.
   const [viewer, setViewer] = useState<{ items: MarketMediaViewerItem[]; index: number } | null>(
     null,
   );
-  const account = useQuery({
-    queryKey: ['account-overview'],
-    queryFn: async () => {
-      const result = await fetchAccountOverview();
-      if (!result.ok) {
-        throw new Error(result.error.message);
-      }
-      return result.data;
-    },
-    staleTime: 60_000,
-  });
-
+  const [accountsOpen, setAccountsOpen] = useState(false);
   const isStaff = roles?.some((role) => STAFF_ROLES.includes(role)) ?? false;
   const fullName = profile ? `${profile.first_name} ${profile.last_name}`.trim() : '';
   const avatarUrl = mediaPublicUrl('avatar', profile?.avatar_path);
@@ -79,7 +76,7 @@ export default function ProfileScreen() {
       edges={['top', 'left', 'right']}
       scroll
       refreshControl={
-        <RefreshControl
+        <QuickRefreshControl
           refreshing={false}
           onRefresh={() => void refetch()}
           tintColor={theme.colors.primary}
@@ -97,16 +94,10 @@ export default function ProfileScreen() {
         <AppText variant="h3">Profilim</AppText>
         <View style={styles.headerIcons}>
           <IconButton
-            name="map-outline"
-            accessibilityLabel="Etkileşim haritası"
+            name="people-circle-outline"
+            accessibilityLabel="Hesap değiştir"
             size={21}
-            onPress={() => router.push('/map' as never)}
-          />
-          <IconButton
-            name="settings-outline"
-            accessibilityLabel="Ayarlar"
-            size={21}
-            onPress={() => router.push('/settings')}
+            onPress={() => setAccountsOpen(true)}
           />
         </View>
       </View>
@@ -183,17 +174,19 @@ export default function ProfileScreen() {
           </View>
 
           <View style={styles.avatarRow}>
-            {avatarUrl ? (
-              <Pressable
-                accessibilityRole="imagebutton"
-                accessibilityLabel="Profil fotoğrafını büyüt"
-                onPress={() => openMedia('avatar', avatarUrl)}
-              >
-                <Avatar uri={avatarUrl} name={fullName} size={92} ring />
-              </Pressable>
-            ) : (
-              <Avatar name={fullName} size={92} ring />
-            )}
+            <View>
+              {avatarUrl ? (
+                <Pressable
+                  accessibilityRole="imagebutton"
+                  accessibilityLabel="Profil fotoğrafını büyüt"
+                  onPress={() => openMedia('avatar', avatarUrl)}
+                >
+                  <Avatar uri={avatarUrl} name={fullName} size={92} ring />
+                </Pressable>
+              ) : (
+                <Avatar name={fullName} size={92} ring />
+              )}
+            </View>
             <View style={styles.avatarActions}>
               <Pressable
                 accessibilityRole="button"
@@ -216,6 +209,37 @@ export default function ProfileScreen() {
                   </AppText>
                 </LinearGradient>
               </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isSupporter ? 'Destekçi üyeliğini görüntüle' : 'Abone ol'}
+                onPress={() => {
+                  haptics.tap();
+                  router.push(
+                    (isSupporter ? '/settings/membership' : '/subscription') as never,
+                  );
+                }}
+                style={({ pressed }) => [
+                  styles.subscribePill,
+                  {
+                    backgroundColor: isSupporter
+                      ? theme.colors.primarySoft
+                      : theme.colors.surfaceMuted,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="heart"
+                  size={15}
+                  color={isSupporter ? theme.colors.primaryDeep : theme.colors.textSecondary}
+                />
+                <AppText
+                  variant="label"
+                  color={isSupporter ? 'primaryDeep' : 'textSecondary'}
+                >
+                  {isSupporter ? 'Abonesiniz' : 'Abone Ol'}
+                </AppText>
+              </Pressable>
             </View>
           </View>
 
@@ -226,6 +250,14 @@ export default function ProfileScreen() {
               </AppText>
               {profile.is_verified ? (
                 <Ionicons name="checkmark-circle" size={18} color={theme.colors.primary} />
+              ) : null}
+              {profile.is_founder_member ? (
+                <FounderBadge
+                  size={17}
+                  username={profile.username}
+                  displayName={fullName}
+                  member={{ number: profile.founder_number, joinedAt: profile.founder_joined_at }}
+                />
               ) : null}
             </View>
             <AppText variant="body" color="textSecondary">
@@ -250,44 +282,13 @@ export default function ProfileScreen() {
               {isStaff ? <Meta icon="shield-checkmark-outline" label="Yetkili" /> : null}
             </View>
 
-            {account.data && account.data.providers.length > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Bağlı hesapları yönet"
-                onPress={() => router.push('/settings/account')}
-                style={({ pressed }) => [
-                  styles.linkedCard,
-                  {
-                    backgroundColor: theme.colors.surfaceMuted,
-                    borderColor: theme.colors.border,
-                    opacity: pressed ? 0.85 : 1,
-                  },
-                ]}
-              >
-                <View style={styles.linkedText}>
-                  <AppText variant="caption" color="textTertiary">
-                    Bağlı hesaplar
-                  </AppText>
-                  <View style={styles.providerChips}>
-                    {account.data.providers.map((provider) => (
-                      <ProviderChip key={provider} provider={provider} />
-                    ))}
-                  </View>
-                </View>
-                <View style={styles.linkedAction}>
-                  <AppText variant="caption" color="primaryDeep">
-                    Yönet
-                  </AppText>
-                  <Ionicons name="chevron-forward" size={14} color={theme.colors.primaryDeep} />
-                </View>
-              </Pressable>
-            ) : null}
+
           </View>
 
           {pendingRequests > 0 ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`${pendingRequests} bekleyen arkadaşlık isteği`}
+              accessibilityLabel={`${pendingRequests} bekleyen bağlantı isteği`}
               onPress={() => router.push('/settings/friends')}
               style={({ pressed }) => [
                 styles.requestBanner,
@@ -300,7 +301,7 @@ export default function ProfileScreen() {
             >
               <Ionicons name="person-add-outline" size={17} color={theme.colors.primaryDeep} />
               <AppText variant="label" color="primaryDeep" style={styles.requestText}>
-                {pendingRequests} bekleyen arkadaşlık isteği
+                {pendingRequests} bekleyen bağlantı isteği
               </AppText>
               <Ionicons name="chevron-forward" size={16} color={theme.colors.primaryDeep} />
             </Pressable>
@@ -310,28 +311,24 @@ export default function ProfileScreen() {
             <Stat value={profile.posts_count} label="Gönderi" />
             <View style={[styles.statDivider, { backgroundColor: theme.colors.divider }]} />
             <Stat
-              value={profile.followers_count}
-              label="Takipçi"
-              onPress={() => setConnections('followers')}
-            />
-            <View style={[styles.statDivider, { backgroundColor: theme.colors.divider }]} />
-            <Stat
-              value={profile.following_count}
-              label="Takip"
-              onPress={() => setConnections('following')}
+              value={friendCount.data ?? 0}
+              label="Bağlantı"
+              onPress={() => {
+                haptics.tap();
+                router.push(
+                  `/connections?userId=${profile.id}&username=${encodeURIComponent(profile.username)}&owner=1` as never,
+                );
+              }}
             />
           </View>
 
-          <ProfileContentTabs username={profile.username} userId={profile.id} isOwner />
+          <ProfileContentTabs
+            username={profile.username}
+            userId={profile.id}
+            isOwner
+          />
         </>
       )}
-      <ConnectionsSheet
-        visible={connections !== null}
-        userId={profile?.id ?? null}
-        kind={connections ?? 'followers'}
-        onClose={() => setConnections(null)}
-      />
-
       {viewer ? (
         <MarketMediaViewer
           visible
@@ -342,6 +339,7 @@ export default function ProfileScreen() {
           closeOnBackdropPress
         />
       ) : null}
+      <AccountSwitcherSheet visible={accountsOpen} onClose={() => setAccountsOpen(false)} />
     </Screen>
   );
 }
@@ -384,27 +382,6 @@ function Meta({
       <Ionicons name={icon} size={14} color={theme.colors.textTertiary} />
       <AppText variant="caption" color="textSecondary">
         {label}
-      </AppText>
-    </View>
-  );
-}
-
-function ProviderChip({ provider }: { provider: string }) {
-  const { theme } = useTheme();
-  const icon: React.ComponentProps<typeof Ionicons>['name'] =
-    provider === 'apple'
-      ? 'logo-apple'
-      : provider === 'google'
-        ? 'logo-google'
-        : provider === 'phone'
-          ? 'call-outline'
-          : 'mail-outline';
-
-  return (
-    <View style={[styles.providerChip, { backgroundColor: theme.colors.surface }]}>
-      <Ionicons name={icon} size={12} color={theme.colors.textSecondary} />
-      <AppText variant="caption" color="textSecondary">
-        {providerLabel(provider)}
       </AppText>
     </View>
   );
@@ -489,6 +466,16 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 5 },
     elevation: 3,
   },
+  subscribePill: {
+    height: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(11,18,32,0.12)',
+  },
   editGradient: {
     height: 42,
     flexDirection: 'row',
@@ -502,27 +489,6 @@ const styles = StyleSheet.create({
   bio: { marginTop: 8 },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 8 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  linkedCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  linkedText: { flex: 1, gap: 5 },
-  linkedAction: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  providerChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  providerChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',

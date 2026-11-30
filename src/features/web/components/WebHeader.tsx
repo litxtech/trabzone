@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, usePathname, useRouter, type Href } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -107,6 +107,9 @@ export function WebHeader() {
   // hamburger butonu sağ boşluğun dışına taşıyordu.
   const compactHeader = width < 430;
   const microHeader = width < 360;
+  // Cok dar ekranlarda marka + aksiyonlar sigmiyorsa olculer bir tike kuculur;
+  // yazinin hicbir zaman kesilmemesi icin once bunlar, sonra spacer daralir.
+  const tightHeader = width < 400;
   const drawerWidth = Math.min(360, width * 0.86);
   const progress = useSharedValue(0);
 
@@ -148,11 +151,21 @@ export function WebHeader() {
         style={[styles.headerWrap, insets.top > 0 ? { paddingTop: insets.top } : null]}
         pointerEvents="box-none"
       >
-        <View style={[styles.header, desktop ? styles.headerDesktop : styles.headerMobile]}>
+        <View
+          style={[
+            styles.header,
+            desktop ? styles.headerDesktop : styles.headerMobile,
+            !desktop && tightHeader ? styles.headerTight : null,
+          ]}
+        >
           <Link href={'/' as Href} asChild style={linkStyle(styles.brand)}>
             <Pressable accessibilityRole="link" accessibilityLabel="Trabzone ana sayfa" style={styles.brand}>
-              <Logo size={34} />
-              <Wordmark size={compactHeader ? 16 : 19} color="#FFFFFF" accentColor="#A78BFA" />
+              <Logo size={tightHeader ? 30 : 34} />
+              <Wordmark
+                size={tightHeader ? 15 : compactHeader ? 16 : 19}
+                color="#FFFFFF"
+                accentColor="#A78BFA"
+              />
             </Pressable>
           </Link>
 
@@ -457,8 +470,10 @@ export function WebHeader() {
                 {[
                   { label: 'Kullanım Koşulları', href: '/terms' },
                   { label: 'Gizlilik', href: '/privacy' },
+                  { label: 'Telif Politikası', href: '/policy/telif-ve-icerik' },
+                  { label: 'Haber İlkeleri', href: '/policy/haber-editoryal' },
                   { label: 'KVKK', href: '/kvkk' },
-                  { label: 'Çocuk Güvenliği', href: '/child-safety' },
+                  { label: 'Çocuk Koruma Politikası', href: '/child-safety' },
                   { label: 'Hesap Silme', href: '/delete-account' },
                 ].map((link) => (
                   <Link
@@ -508,7 +523,10 @@ const styles = StyleSheet.create({
   },
   headerDesktop: { paddingHorizontal: 28, minHeight: 72, gap: 18 },
   headerMobile: { paddingHorizontal: 16, minHeight: 62, gap: 10 },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 1, ...(WEB_POINTER ?? {}) },
+  headerTight: { paddingHorizontal: 12, gap: 8 },
+  // Marka blogu hicbir zaman icerdigi logo + yazidan daralmamali; aksi halde
+  // Wordmark kisa ekranda "TRABZON…" diye kesiliyordu. Daralma spacer'a kalir.
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 9, flexShrink: 0, ...(WEB_POINTER ?? {}) },
   nav: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 15 },
   navLink: { paddingVertical: 10, paddingHorizontal: 4, ...(WEB_POINTER ?? {}) },
   navLabel: { fontSize: 12.5, letterSpacing: 0.1 },

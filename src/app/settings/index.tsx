@@ -1,8 +1,9 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Card, IconButton, Screen } from '@/components/ui';
+import { useAdminMe } from '@/features/admin/hooks/use-admin';
 import { accountEmailDisplay } from '@/features/auth/account-email';
 import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
@@ -29,6 +30,10 @@ export default function SettingsScreen() {
   const { data: profile } = useMyProfile();
   const rideProfile = useRideProfile();
   const pendingRequests = useIncomingFriendRequestCount();
+  const adminMe = useAdminMe();
+  const canReviewNews =
+    adminMe.data?.is_admin === true &&
+    (adminMe.data.permissions ?? []).includes('news.view');
   const identityApproved = isIdentityVerified(rideProfile.data);
 
   const fullName = profile ? `${profile.first_name} ${profile.last_name}`.trim() : 'Trabzone üyesi';
@@ -126,6 +131,13 @@ export default function SettingsScreen() {
           />
           <Divider />
           <SettingRow
+            icon="time-outline"
+            label="Arama geçmişi"
+            value="Geçmiş ve engeller"
+            onPress={() => router.push('/calls' as never)}
+          />
+          <Divider />
+          <SettingRow
             icon="ban-outline"
             label="Engellenen kişiler"
             onPress={() => router.push('/settings/blocked')}
@@ -133,9 +145,16 @@ export default function SettingsScreen() {
           <Divider />
           <SettingRow
             icon="people-outline"
-            label="Arkadaşlıklar"
+            label="Bağlantılar"
             value={pendingRequests > 0 ? `${pendingRequests} istek` : undefined}
             onPress={() => router.push('/settings/friends')}
+          />
+          <Divider />
+          <SettingRow
+            icon="heart-outline"
+            label="Üyeliğim"
+            value="Trabzone Destekçisi"
+            onPress={() => router.push('/settings/membership' as never)}
           />
         </Card>
       </View>
@@ -211,6 +230,22 @@ export default function SettingsScreen() {
           />
         </Card>
       </View>
+
+      {canReviewNews ? (
+        <View style={styles.section}>
+          <AppText variant="overline" color="textTertiary" style={styles.sectionTitle}>
+            YÖNETİM
+          </AppText>
+          <Card padding={0}>
+            <SettingRow
+              icon="newspaper-outline"
+              label="Haber onayları"
+              value="Kaynak kuyruğu"
+              onPress={() => router.push('/admin-news' as never)}
+            />
+          </Card>
+        </View>
+      ) : null}
 
       <View style={styles.section}>
         <AppText variant="overline" color="textTertiary" style={styles.sectionTitle}>

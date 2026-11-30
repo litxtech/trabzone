@@ -16,6 +16,8 @@ import type {
   NewsReviewList,
   NewsRun,
   NewsQueueState,
+  NewsSourceScope,
+  NewsCityState,
   NewsSettings,
   NewsSettingsProgress,
   NewsSource,
@@ -26,8 +28,9 @@ export const adminNewsKeys = {
   overview: ['admin', 'news', 'overview'] as const,
   runs: (limit: number) => ['admin', 'news', 'runs', limit] as const,
   settings: ['admin', 'news', 'settings'] as const,
-  review: (state: NewsQueueState, limit: number, offset: number) =>
-    ['admin', 'news', 'review', state, limit, offset] as const,
+  review: (state: NewsQueueState, limit: number, offset: number, citySlug?: string | null) =>
+    ['admin', 'news', 'review', state, limit, offset, citySlug ?? 'all'] as const,
+  cityStates: ['admin', 'news', 'city-states'] as const,
   reviewDetail: (eventId: string | null) => ['admin', 'news', 'review-detail', eventId ?? ''] as const,
   sources: ['admin', 'news', 'sources'] as const,
   costs: ['admin', 'news', 'costs'] as const,
@@ -65,13 +68,36 @@ export const saveNewsSourceBody = (
     p_reason: reason,
   });
 
-export const runNewsNow = () => rpc<Record<string, unknown>>('admin_ai_news_run_now');
+export const runNewsNow = (citySlug?: string | null) =>
+  rpc<Record<string, unknown>>('admin_ai_news_run_now', {
+    p_city_slug: citySlug ?? null,
+  });
 
-export const fetchNewsReviewList = (state: NewsQueueState, limit = 25, offset = 0) =>
+export const fetchNewsReviewList = (
+  state: NewsQueueState,
+  limit = 25,
+  offset = 0,
+  citySlug?: string | null,
+) =>
   rpc<NewsReviewList>('admin_ai_news_review_list', {
     p_state: state,
     p_limit: limit,
     p_offset: offset,
+    p_city_slug: citySlug ?? null,
+  });
+
+export const fetchNewsCityStates = () =>
+  rpc<{ items: NewsCityState[] }>('admin_ai_news_city_state_list');
+
+export const updateNewsSourceScope = (
+  id: string,
+  scopeKind: NewsSourceScope,
+  citySlugs: string[],
+) =>
+  rpc<{ ok: boolean; scope_kind: string }>('admin_ai_news_source_update', {
+    p_source_id: id,
+    p_scope_kind: scopeKind,
+    p_city_slugs: citySlugs,
   });
 
 export const fetchNewsReviewDetail = (eventId: string) =>
@@ -130,6 +156,10 @@ export const fetchNewsErrors = (limit = 30) =>
 
 export const bindNewsPublisher = (username: string) =>
   rpc<Record<string, unknown>>('admin_ai_news_bind_publisher', { p_username: username });
+
+/** Yayınlanmış tüm haber gönderilerini (AI + canlı haber + yayıncı hesabı) kalıcı siler. */
+export const purgeAllNewsPosts = (reason: string) =>
+  rpc<{ deleted: number }>('admin_delete_all_news_posts', { p_reason: reason });
 
 /**
  * DeepSeek çağrıları edge function üzerinden yapılır; API anahtarı istemciye

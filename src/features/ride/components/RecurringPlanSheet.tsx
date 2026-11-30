@@ -90,35 +90,35 @@ export function RecurringPlanSheet({
     const origin = draft.originLabel.trim();
     const dest = draft.destLabel.trim();
     if (origin.length < 2 || dest.length < 2) {
-      setLocalError('KalkÄ±ÅŸ ve varÄ±ÅŸ noktalarÄ±nÄ± yaz.');
+      setLocalError('Kalkış ve varış noktalarını yaz.');
       return;
     }
     if (origin.toLocaleLowerCase('tr-TR') === dest.toLocaleLowerCase('tr-TR')) {
-      setLocalError('KalkÄ±ÅŸ ve varÄ±ÅŸ noktalarÄ± aynÄ± olamaz.');
+      setLocalError('Kalkış ve varış noktaları aynı olamaz.');
       return;
     }
     if (!draft.originCity.trim() || !draft.destCity.trim()) {
-      setLocalError('Åehir alanlarÄ±nÄ± doldur.');
+      setLocalError('Şehir alanlarını doldur.');
       return;
     }
     if (draft.weekdays.length === 0) {
-      setLocalError('En az bir gÃ¼n seÃ§.');
+      setLocalError('En az bir gün seç.');
       return;
     }
     if (!isValidTime(draft.departTime)) {
-      setLocalError('KalkÄ±ÅŸ saatini SS:DD biÃ§iminde gir.');
+      setLocalError('Kalkış saatini SS:DD biçiminde gir.');
       return;
     }
     if (draft.returnTime.trim() && !isValidTime(draft.returnTime)) {
-      setLocalError('DÃ¶nÃ¼ÅŸ saatini SS:DD biÃ§iminde gir ya da boÅŸ bÄ±rak.');
+      setLocalError('Dönüş saatini SS:DD biçiminde gir ya da boş bırak.');
       return;
     }
     if (draft.role === 'driver' && !draft.vehicleId) {
-      setLocalError('SÃ¼rÃ¼cÃ¼ planÄ± iÃ§in onaylÄ± bir araÃ§ seÃ§.');
+      setLocalError('Sürücü planı için onaylı bir araç seç.');
       return;
     }
     if (draft.role === 'driver' && draft.price.trim() && parsePriceCents(draft.price) == null) {
-      setLocalError('Koltuk bedelini sayÄ± olarak gir.');
+      setLocalError('Koltuk bedelini sayı olarak gir.');
       return;
     }
     onSubmit({
@@ -159,9 +159,9 @@ export function RecurringPlanSheet({
           <View style={[styles.grabber, { backgroundColor: theme.colors.borderStrong }]} />
           <View style={styles.head}>
             <View style={styles.flex}>
-              <AppText variant="h2">{plan ? 'PlanÄ± dÃ¼zenle' : 'Yeni dÃ¼zenli plan'}</AppText>
+              <AppText variant="h2">{plan ? 'Planı düzenle' : 'Yeni düzenli plan'}</AppText>
               <AppText variant="caption" color="textTertiary">
-                {weekdaySummary(draft.weekdays)} Â· {draft.departTime || '--:--'} kalkÄ±ÅŸ
+                {weekdaySummary(draft.weekdays)} · {draft.departTime || '--:--'} kalkış
               </AppText>
             </View>
             <IconButton
@@ -178,20 +178,20 @@ export function RecurringPlanSheet({
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Section icon="people-circle-outline" title="RolÃ¼n">
+            <Section icon="people-circle-outline" title="Rolün">
               <View style={styles.roleRow}>
                 <RoleTile
                   active={draft.role === 'passenger'}
                   icon="walk-outline"
-                  title="Yolcu planÄ±"
-                  subtitle="GÃ¼zergÃ¢hÄ±nÄ± yayÄ±nla"
+                  title="Yolcu planı"
+                  subtitle="Güzergâhını yayınla"
                   onPress={() => patch({ role: 'passenger' })}
                 />
                 <RoleTile
                   active={draft.role === 'driver'}
                   icon="car-sport-outline"
-                  title="SÃ¼rÃ¼cÃ¼ planÄ±"
-                  subtitle="Koltuk aÃ§, ilan Ã¼ret"
+                  title="Sürücü planı"
+                  subtitle="Koltuk aç, ilan üret"
                   onPress={() => patch({ role: 'driver' })}
                 />
               </View>
@@ -218,7 +218,7 @@ export function RecurringPlanSheet({
                         color={active ? theme.colors.primaryDeep : theme.colors.textTertiary}
                       />
                       <AppText variant="caption" color={active ? 'primaryDeep' : 'textTertiary'}>
-                        {scope === 'intracity' ? 'Åehir iÃ§i' : 'Åehirler arasÄ±'}
+                        {scope === 'intracity' ? 'Şehir içi' : 'Şehirler arası'}
                       </AppText>
                     </Pressable>
                   );
@@ -232,8 +232,8 @@ export function RecurringPlanSheet({
                     color={theme.colors.warning}
                   />
                   <AppText variant="caption" color="warning" style={styles.flex}>
-                    SÃ¼rÃ¼cÃ¼ planÄ± iÃ§in onaylÄ± kimlik, ehliyet ve araÃ§ gerekir. Eksikse kayÄ±t sunucu
-                    tarafÄ±ndan reddedilir.
+                    Sürücü planı için onaylı kimlik, ehliyet ve araç gerekir. Eksikse kayıt sunucu
+                    tarafından reddedilir.
                   </AppText>
                 </View>
               ) : null}
@@ -241,24 +241,24 @@ export function RecurringPlanSheet({
 
             <Section
               icon="git-branch-outline"
-              title="GÃ¼zergÃ¢h"
+              title="Güzergâh"
               action={
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="KalkÄ±ÅŸ ve varÄ±ÅŸÄ± yer deÄŸiÅŸtir"
+                  accessibilityLabel="Kalkış ve varışı yer değiştir"
                   onPress={swapRoute}
                   style={[styles.swap, { backgroundColor: theme.colors.surfaceMuted }]}
                 >
                   <Ionicons name="swap-vertical" size={14} color={theme.colors.primaryDeep} />
                   <AppText variant="caption" color="primaryDeep">
-                    Yer deÄŸiÅŸtir
+                    Yer değiştir
                   </AppText>
                 </Pressable>
               }
             >
               <TextField
-                label="KalkÄ±ÅŸ noktasÄ±"
-                placeholder="Ã–rn. Meydan, Ã‡Ã¶mlekÃ§i"
+                label="Kalkış noktası"
+                placeholder="Örn. Meydan, Çömlekçi"
                 value={draft.originLabel}
                 onChangeText={(originLabel) => patch({ originLabel })}
                 leftIcon="radio-button-on-outline"
@@ -267,8 +267,8 @@ export function RecurringPlanSheet({
                 }
               />
               <TextField
-                label="VarÄ±ÅŸ noktasÄ±"
-                placeholder="Ã–rn. KTÃœ Kanuni KampÃ¼sÃ¼"
+                label="Varış noktası"
+                placeholder="Örn. KTÜ Kanuni Kampüsü"
                 value={draft.destLabel}
                 onChangeText={(destLabel) => patch({ destLabel })}
                 leftIcon="location-outline"
@@ -278,7 +278,7 @@ export function RecurringPlanSheet({
               />
               <View style={styles.presetRow}>
                 <AppText variant="caption" color="textTertiary">
-                  PopÃ¼ler:
+                  Popüler:
                 </AppText>
                 {POPULAR_ROUTES.slice(0, 3).map((route) => (
                   <Pressable
@@ -301,7 +301,7 @@ export function RecurringPlanSheet({
                     ]}
                   >
                     <AppText variant="caption" color="textSecondary" numberOfLines={1}>
-                      {route.origin} â†’ {route.dest}
+                      {route.origin} → {route.dest}
                     </AppText>
                   </Pressable>
                 ))}
@@ -310,7 +310,7 @@ export function RecurringPlanSheet({
 
             <Section
               icon="calendar-outline"
-              title="GÃ¼nler"
+              title="Günler"
               action={
                 <AppText variant="caption" color="primaryDeep">
                   {weekdaySummary(draft.weekdays)}
@@ -393,7 +393,7 @@ export function RecurringPlanSheet({
             <Section icon="time-outline" title="Saatler">
               <View style={styles.split}>
                 <TextField
-                  label="KalkÄ±ÅŸ"
+                  label="Kalkış"
                   placeholder="08:00"
                   value={draft.departTime}
                   onChangeText={(value) => patch({ departTime: normalizeTimeInput(value) })}
@@ -402,7 +402,7 @@ export function RecurringPlanSheet({
                   containerStyle={styles.flex}
                 />
                 <TextField
-                  label="DÃ¶nÃ¼ÅŸ (isteÄŸe baÄŸlÄ±)"
+                  label="Dönüş (isteğe bağlı)"
                   placeholder="18:00"
                   value={draft.returnTime}
                   onChangeText={(value) => patch({ returnTime: normalizeTimeInput(value) })}
@@ -414,7 +414,7 @@ export function RecurringPlanSheet({
               {!draft.returnTime ? (
                 <View style={styles.presetRow}>
                   <AppText variant="caption" color="textTertiary">
-                    KalkÄ±ÅŸ:
+                    Kalkış:
                   </AppText>
                   {DEPART_TIME_SUGGESTIONS.map((time) => (
                     <TimeChip
@@ -428,7 +428,7 @@ export function RecurringPlanSheet({
               ) : (
                 <View style={styles.presetRow}>
                   <AppText variant="caption" color="textTertiary">
-                    DÃ¶nÃ¼ÅŸ:
+                    Dönüş:
                   </AppText>
                   {RETURN_TIME_SUGGESTIONS.map((time) => (
                     <TimeChip
@@ -445,9 +445,9 @@ export function RecurringPlanSheet({
             <Section icon="options-outline" title="Detaylar">
               <View style={styles.counterRow}>
                 <View style={styles.flex}>
-                  <AppText variant="label">Koltuk sayÄ±sÄ±</AppText>
+                  <AppText variant="label">Koltuk sayısı</AppText>
                   <AppText variant="caption" color="textTertiary">
-                    {draft.role === 'driver' ? 'AÃ§acaÄŸÄ±n koltuk' : 'Ä°htiyacÄ±n olan koltuk'}
+                    {draft.role === 'driver' ? 'Açacağın koltuk' : 'İhtiyacın olan koltuk'}
                   </AppText>
                 </View>
                 <View style={styles.counter}>
@@ -462,7 +462,7 @@ export function RecurringPlanSheet({
                   </AppText>
                   <StepButton
                     icon="add"
-                    label="Koltuk artÄ±r"
+                    label="Koltuk artır"
                     disabled={draft.seats >= 8}
                     onPress={() => patch({ seats: Math.min(8, draft.seats + 1) })}
                   />
@@ -472,17 +472,17 @@ export function RecurringPlanSheet({
               {draft.role === 'driver' ? (
                 <>
                   <TextField
-                    label="Koltuk baÅŸÄ±na bedel (â‚º)"
-                    placeholder="Ã–rn. 25"
+                    label="Koltuk başına bedel (₺)"
+                    placeholder="Örn. 25"
                     value={draft.price}
                     onChangeText={(price) => patch({ price })}
                     keyboardType="decimal-pad"
                     leftIcon="wallet-outline"
-                    hint="BoÅŸ bÄ±rakÄ±rsan yalnÄ±zca masraf paylaÅŸÄ±mÄ± ilanÄ± Ã¼retilir."
+                    hint="Boş bırakırsan yalnızca masraf paylaşımı ilanı üretilir."
                   />
                   <View style={styles.vehicleBox}>
                     <AppText variant="caption" color="textSecondary">
-                      AraÃ§
+                      Araç
                     </AppText>
                     {usableVehicles.length === 0 ? (
                       <View
@@ -496,9 +496,9 @@ export function RecurringPlanSheet({
                       >
                         <Ionicons name="car-outline" size={18} color={theme.colors.textTertiary} />
                         <View style={styles.flex}>
-                          <AppText variant="label">OnaylÄ± araÃ§ yok</AppText>
+                          <AppText variant="label">Onaylı araç yok</AppText>
                           <AppText variant="caption" color="textTertiary">
-                            SÃ¼rÃ¼cÃ¼ planÄ± iÃ§in garajÄ±ndan onaylÄ± bir araÃ§ seÃ§melisin.
+                            Sürücü planı için garajından onaylı bir araç seçmelisin.
                           </AppText>
                         </View>
                         <Button
@@ -538,7 +538,7 @@ export function RecurringPlanSheet({
                                 {vehicle.make} {vehicle.model}
                               </AppText>
                               <AppText variant="caption" color="textTertiary">
-                                {vehicle.plate} Â· {vehicle.color} Â· {vehicle.seat_capacity} koltuk
+                                {vehicle.plate} · {vehicle.color} · {vehicle.seat_capacity} koltuk
                               </AppText>
                             </View>
                             {active ? (
@@ -558,13 +558,13 @@ export function RecurringPlanSheet({
 
               <SwitchRow
                 icon="ban-outline"
-                label="SigarasÄ±z araÃ§"
+                label="Sigarasız araç"
                 value={draft.noSmoking}
                 onChange={(noSmoking) => patch({ noSmoking })}
               />
               <SwitchRow
                 icon="shield-checkmark-outline"
-                label="YalnÄ±zca kadÄ±n yolcular"
+                label="Yalnızca kadın yolcular"
                 value={draft.womenOnly}
                 onChange={(womenOnly) => patch({ womenOnly })}
               />
@@ -582,7 +582,7 @@ export function RecurringPlanSheet({
 
           <View style={[styles.footer, { borderTopColor: theme.colors.divider }]}>
             <Button
-              label={plan ? 'DeÄŸiÅŸiklikleri kaydet' : 'PlanÄ± oluÅŸtur'}
+              label={plan ? 'Değişiklikleri kaydet' : 'Planı oluştur'}
               loading={saving}
               onPress={handleSubmit}
               leftIcon={
@@ -594,7 +594,7 @@ export function RecurringPlanSheet({
               }
             />
             <AppText variant="caption" color="textTertiary" align="center">
-              Ä°lanlar her gÃ¼n otomatik Ã¼retilir; duraklatÄ±lan gÃ¼nler atlanÄ±r.
+              İlanlar her gün otomatik üretilir; duraklatılan günler atlanır.
             </AppText>
           </View>
         </View>
@@ -602,7 +602,7 @@ export function RecurringPlanSheet({
 
       <SelectSheet
         visible={cityTarget != null}
-        title={cityTarget === 'dest' ? 'VarÄ±ÅŸ ÅŸehri' : 'KalkÄ±ÅŸ ÅŸehri'}
+        title={cityTarget === 'dest' ? 'Varış şehri' : 'Kalkış şehri'}
         options={PROVINCES}
         value={cityTarget === 'dest' ? draft.destCity : draft.originCity}
         onSelect={(city) => {
@@ -705,7 +705,7 @@ function CityButton({ city, onPress }: { city: string; onPress: () => void }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Åehir: ${city}. DeÄŸiÅŸtir`}
+      accessibilityLabel={`Şehir: ${city}. Değiştir`}
       onPress={onPress}
       style={[styles.cityButton, { backgroundColor: theme.colors.surfaceMuted }]}
     >

@@ -9,6 +9,7 @@ import { StyleSheet, TextInput, View, Platform } from 'react-native';
 import { AppText, Button, TextField } from '@/components/ui';
 import { AuthScreen, InlineLink } from '@/features/auth/components/AuthScreen';
 import { SavedAccountsPicker } from '@/features/auth/components/SavedAccountsPicker';
+import { loadAccountSession, switchToAccount } from '@/features/accounts/account-sessions';
 import { safeNextPath } from '@/features/auth/next-path';
 import { finishSignUpFromMetadata } from '@/features/auth/signup-completion';
 import { rememberAccount, useSavedAccountsStore, useSavedAccounts, type SavedAccount } from '@/features/auth/saved-accounts';
@@ -56,7 +57,23 @@ function LoginScreen() {
       router.replace((next ?? '/feed') as Href);
       return;
     }
-    passwordRef.current?.focus();
+    // Bu cihazda hesabın kayıtlı oturumu varsa şifre sormadan geçilir
+    // (Instagram tarzı tek dokunuş). Oturum yoksa/ölüyse parola alanına düşülür.
+    void (async () => {
+      const stored = await loadAccountSession(account.id);
+      if (!stored) {
+        passwordRef.current?.focus();
+        return;
+      }
+      const result = await switchToAccount(account.id, queryClient);
+      if (result.ok) {
+        // Hesap değişimi router ağacını yeniden mount eder; gezinme
+        // commit sonrasına bırakılır ki hedef ezilmesin.
+        setTimeout(() => router.replace((next ?? '/feed') as Href), 400);
+      } else {
+        passwordRef.current?.focus();
+      }
+    })();
   };
 
   const onSubmit = handleSubmit(async (values) => {

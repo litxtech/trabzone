@@ -3,6 +3,8 @@ import { Stack } from 'expo-router';
 import { DrawerHost } from '@/components/navigation/DrawerHost';
 import { AuthGate } from '@/features/auth/components/AuthGate';
 import { LegalConsentGate } from '@/features/legal/components/LegalConsentGate';
+import { SubscriptionGateHost } from '@/features/subscription/SubscriptionGateHost';
+import { SessionTracker } from '@/features/monitor/session-tracker';
 import { perf } from '@/perf';
 import { useReduceMotion } from '@/perf/use-reduce-motion';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -13,8 +15,10 @@ export default function AppLayout() {
 
   return (
     <AuthGate>
+      <SessionTracker />
       <LegalConsentGate>
         <DrawerHost>
+          <SubscriptionGateHost />
           <Stack
             screenOptions={{
               headerShown: false,

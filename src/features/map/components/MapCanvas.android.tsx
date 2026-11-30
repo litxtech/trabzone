@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { env } from '@/config/env';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -12,6 +12,7 @@ import { AppText } from '@/components/ui';
 import { MAP_KIND_ICON } from '../constants';
 import type { MapPoint } from '../types';
 import { PREMIUM_MARKER, initialsFor, markerTone, toneColor, toneSoftColor } from '../utils/map-theme';
+import { LivePulse } from './LivePulse';
 import { MapCanvasFallback } from './MapCanvasFallback';
 import type { MapCanvasProps } from './map-canvas-types';
 
@@ -42,6 +43,16 @@ try {
   Mapbox = null;
 }
 
+function pressPoint(feature: unknown): { lat: number; lng: number } | null {
+  const coordinates = (feature as { geometry?: { coordinates?: number[] } }).geometry?.coordinates;
+  if (!coordinates || coordinates.length < 2) {
+    return null;
+  }
+  const lng = coordinates[0];
+  const lat = coordinates[1];
+  return lat != null && lng != null ? { lat, lng } : null;
+}
+
 export function MapCanvas({
   initialCamera,
   focus,
@@ -55,6 +66,7 @@ export function MapCanvas({
   onMarkerPress,
   onCameraChange,
   onMapPress,
+  onMapLongPress,
 }: MapCanvasProps) {
   const { theme } = useTheme();
   const cameraRef = useRef<CameraHandle | null>(null);
@@ -151,13 +163,15 @@ export function MapCanvas({
         onCameraChange({ lat, lng, zoom: state.properties.zoom });
       }}
       onPress={(feature) => {
-        const coordinates = (feature as { geometry?: { coordinates?: number[] } }).geometry?.coordinates;
-        if (coordinates && coordinates.length >= 2) {
-          const lng = coordinates[0];
-          const lat = coordinates[1];
-          if (lat != null && lng != null) {
-            onMapPress?.({ lat, lng });
-          }
+        const point = pressPoint(feature);
+        if (point) {
+          onMapPress?.(point);
+        }
+      }}
+      onLongPress={(feature) => {
+        const point = pressPoint(feature);
+        if (point) {
+          onMapLongPress?.(point);
         }
       }}
     >
@@ -272,6 +286,11 @@ function Marker({
           onPress={onPress}
           style={styles.friendWrap}
         >
+          <LivePulse
+            color={toneColor(theme, tone)}
+            size={44}
+            style={styles.friendPulse}
+          />
           <View
             style={[
               styles.friendRing,
@@ -287,6 +306,26 @@ function Marker({
             )}
           </View>
           <View style={[styles.friendTip, { borderTopColor: themeDark ? '#0B1220' : '#FFFFFF' }]} />
+        </Pressable>
+      </MapboxMarker>
+    );
+  }
+
+  // Tarihî başkent: altın çerçeveli koyu daire + sütun ikonu; haritadaki
+  // kişi/gönderi işaretlerinden görsel olarak ayrışır.
+  if (point.kind === 'capital') {
+    return (
+      <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 1 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={point.title}
+          onPress={onPress}
+          style={styles.pinWrap}
+        >
+          <View style={[styles.capitalPin, { borderColor: PREMIUM_MARKER.border }]}>
+            <Ionicons name="business" size={15} color={PREMIUM_MARKER.iconColor} />
+          </View>
+          <View style={[styles.capitalTip, { backgroundColor: PREMIUM_MARKER.border }]} />
         </Pressable>
       </MapboxMarker>
     );
@@ -468,6 +507,7 @@ const styles = StyleSheet.create({
   },
   clusterText: { color: '#FFFFFF', fontSize: 13 },
   friendWrap: { alignItems: 'center' },
+  friendPulse: { left: '50%', top: -1, marginLeft: -22 },
   friendRing: {
     width: 42,
     height: 42,
@@ -514,6 +554,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pinInner: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  capitalPin: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 2,
+    backgroundColor: PREMIUM_MARKER.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  capitalTip: {
+    width: 8,
+    height: 8,
+    marginTop: -4,
+    transform: [{ rotate: '45deg' }],
+    borderRadius: 1.5,
+  },
   pricePin: {
     minWidth: 52,
     height: 30,

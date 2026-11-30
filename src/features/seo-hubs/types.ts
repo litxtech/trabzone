@@ -35,6 +35,8 @@ export type HubPage = {
   ok: boolean;
   mode: HubMode;
   path: string;
+  city?: { slug: string; name: string } | null;
+  peer_cities?: { slug: string; name: string; url: string }[];
   total: number;
   items: HubItem[];
   sections: HubLink[];

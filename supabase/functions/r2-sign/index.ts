@@ -33,9 +33,9 @@ const ALLOWED_BUCKETS = [
   'avatars',
   'covers',
   'ride-vehicle-photos',
-  'accommodation-media',
   'message-media',
   'ad-media',
+  'videos',
 ];
 /** Public özel alan adından sunulmayan, yalnızca imzalı okunan kovalar. */
 const PRIVATE_BUCKETS = ['message-media'];
@@ -124,11 +124,13 @@ function readConfig(): {
  * Crypto kullanılır, böylece function soğuk başlangıcı hızlı kalır.
  */
 async function presign(input: {
-  method: 'PUT' | 'DELETE' | 'GET';
+  method: 'PUT' | 'DELETE' | 'GET' | 'POST';
   host: string;
   path: string;
   accessKey: string;
   secretKey: string;
+  /** S3 multipart sorgu parçaları (uploads, uploadId, partNumber). */
+  extraQuery?: Record<string, string>;
 }): Promise<string> {
   const now = new Date();
   const dateTime = amzDate(now);
@@ -142,13 +144,20 @@ async function presign(input: {
     ))
     .join('/');
 
-  const query = [
-    'X-Amz-Algorithm=AWS4-HMAC-SHA256',
-    `X-Amz-Credential=${encodeURIComponent(`${input.accessKey}/${credentialScope}`)}`,
-    `X-Amz-Date=${dateTime}`,
-    `X-Amz-Expires=${URL_TTL_SECONDS}`,
-    'X-Amz-SignedHeaders=host',
-  ].join('&');
+  // SigV4 kuralları gereği sorgu parçaları anahtar adına göre sıralanır;
+  // X-Amz-* ile multipart parametreleri (partNumber, uploadId) karışık sıralanır.
+  const pairs: [string, string][] = [
+    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+    ['X-Amz-Credential', `${input.accessKey}/${credentialScope}`],
+    ['X-Amz-Date', dateTime],
+    ['X-Amz-Expires', `${URL_TTL_SECONDS}`],
+    ['X-Amz-SignedHeaders', 'host'],
+    ...Object.entries(input.extraQuery ?? {}),
+  ];
+  pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const query = pairs
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&');
 
   const canonicalRequest = [
     input.method,
@@ -350,7 +359,9 @@ Deno.serve(async (request) => {
   }
 
   // `put` yükleme, `delete` depo temizliği, `get` ise public erişim kapalıyken
-  // (veya doğrulama sırasında) nesneyi imzalı okumak içindir.
+  // (veya doğrulama sırasında) nesneyi imzalı okumak içindir. `mp_*` eylemleri
+  // S3 multipart yükleme adımlarıdır (uzun video); imzalı adres yine istemciye
+  // döner, function durum bilgisi tutmaz.
   const action =
     payload.action === 'delete'
       ? 'delete'
@@ -358,7 +369,17 @@ Deno.serve(async (request) => {
         ? 'put'
         : payload.action === 'get'
           ? 'get'
-          : null;
+          : payload.action === 'mp_init'
+            ? 'mp_init'
+            : payload.action === 'mp_part'
+              ? 'mp_part'
+              : payload.action === 'mp_complete'
+                ? 'mp_complete'
+                : payload.action === 'mp_abort'
+                  ? 'mp_abort'
+                  : payload.action === 'mp_list'
+                    ? 'mp_list'
+                    : null;
   if (!action) {
     return json({ error: 'invalid_action' }, 400);
   }
@@ -420,13 +441,39 @@ Deno.serve(async (request) => {
     return json({ error: 'invalid_key' }, 403);
   }
 
-  const method = action === 'delete' ? 'DELETE' : action === 'get' ? 'GET' : 'PUT';
+  let method: 'PUT' | 'DELETE' | 'GET' | 'POST' = 'PUT';
+  let extraQuery: Record<string, string> | undefined;
+  if (action === 'delete') {
+    method = 'DELETE';
+  } else if (action === 'get') {
+    method = 'GET';
+  } else if (action === 'mp_init') {
+    method = 'POST';
+    extraQuery = { uploads: '' };
+  } else if (action === 'mp_part') {
+    const partNumber = Math.floor(Number((payload as { partNumber?: number }).partNumber));
+    const uploadId = String((payload as { uploadId?: string }).uploadId ?? '');
+    if (!Number.isFinite(partNumber) || partNumber < 1 || partNumber > 10000 || !uploadId) {
+      return json({ error: 'invalid_multipart' }, 400);
+    }
+    method = 'PUT';
+    extraQuery = { partNumber: String(partNumber), uploadId };
+  } else if (action === 'mp_complete' || action === 'mp_abort' || action === 'mp_list') {
+    const uploadId = String((payload as { uploadId?: string }).uploadId ?? '');
+    if (!uploadId) {
+      return json({ error: 'invalid_multipart' }, 400);
+    }
+    method = action === 'mp_abort' ? 'DELETE' : action === 'mp_list' ? 'GET' : 'POST';
+    extraQuery = { uploadId };
+  }
+
   const url = await presign({
     method,
     host: config.host,
     path: `/${bucketFor(payload.key)}/${payload.key}`,
     accessKey: config.accessKey,
     secretKey: config.secretKey,
+    extraQuery,
   });
 
   return json({ url, expiresIn: URL_TTL_SECONDS });

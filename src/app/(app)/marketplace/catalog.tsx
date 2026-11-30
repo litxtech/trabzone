@@ -1,18 +1,17 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FlashList } from '@shopify/flash-list';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
 import { useRouter } from '@/utils/router';
 
-import { AppText, IconButton, Screen, Skeleton } from '@/components/ui';
+import { AppText, IconButton, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { useExploreBootstrap } from '@/features/explore/hooks/use-explore';
 import {
   MarketFilterSheet,
@@ -421,7 +420,7 @@ export default function MarketCatalogScreen() {
             )
           }
           refreshControl={
-            <RefreshControl
+            <QuickRefreshControl
               refreshing={catalog.isRefetching && !catalog.isFetchingNextPage}
               onRefresh={() => void catalog.refetch()}
               tintColor={theme.colors.primary}

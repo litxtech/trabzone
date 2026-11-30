@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -29,12 +29,18 @@ export function DrawerRow({
 }: Props) {
   const { theme } = useTheme();
 
-  const iconColor =
-    tone === 'danger'
-      ? theme.colors.danger
-      : tone === 'primary' || active
-        ? theme.colors.primaryDeep
-        : theme.colors.textSecondary;
+  const danger = tone === 'danger';
+  const emphasized = tone === 'primary' || active;
+  const iconColor = danger
+    ? theme.colors.danger
+    : emphasized
+      ? theme.colors.primary
+      : theme.colors.textSecondary;
+  const chipBg = danger
+    ? theme.colors.dangerSoft
+    : emphasized
+      ? theme.colors.primarySoft
+      : theme.colors.surfaceMuted;
 
   return (
     <Pressable
@@ -57,12 +63,16 @@ export function DrawerRow({
         },
       ]}
     >
-      <View style={styles.icon}>
-        <Ionicons name={icon} size={21} color={iconColor} />
+      <View style={[styles.iconChip, { backgroundColor: chipBg }]}>
+        <Ionicons name={icon} size={18} color={iconColor} />
       </View>
 
       <View style={styles.text}>
-        <AppText variant="bodyStrong" color={tone === 'danger' ? 'danger' : 'text'} numberOfLines={1}>
+        <AppText
+          variant="bodyStrong"
+          color={danger ? 'danger' : 'text'}
+          numberOfLines={1}
+        >
           {label}
         </AppText>
         {hint ? (
@@ -100,7 +110,16 @@ export function DrawerSection({
           {title.toLocaleUpperCase('tr-TR')}
         </AppText>
       ) : null}
-      <View style={{ backgroundColor: theme.colors.surface, borderRadius: theme.radius.lg }}>
+      <View
+        style={[
+          styles.sectionCard,
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.border,
+            borderRadius: theme.radius.lg,
+          },
+        ]}
+      >
         {children}
       </View>
     </View>
@@ -114,7 +133,7 @@ export function DrawerDivider() {
       style={{
         height: StyleSheet.hairlineWidth,
         backgroundColor: theme.colors.divider,
-        marginLeft: 50,
+        marginLeft: 58,
       }}
     />
   );
@@ -129,7 +148,13 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     minHeight: 48,
   },
-  icon: { width: 26, alignItems: 'center' },
+  iconChip: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   text: { flex: 1, gap: 1 },
   badge: {
     minWidth: 20,
@@ -140,5 +165,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
   },
   section: { gap: 6 },
+  sectionCard: {
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
   sectionTitle: { paddingHorizontal: 12 },
 });

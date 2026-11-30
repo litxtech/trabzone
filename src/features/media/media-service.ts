@@ -29,7 +29,8 @@ export type MediaBucket =
   | 'reels'
   | 'place-media'
   | 'real-estate-media'
-  | 'ad-media';
+  | 'ad-media'
+  | 'videos';
 
 export type UploadInput = {
   bucket: MediaBucket;
@@ -95,6 +96,9 @@ function extensionFor(mime: string, uri: string): string {
   if (mime.includes('pdf')) return 'pdf';
   if (mime.includes('mpeg')) return 'mp3';
   if (mime.includes('m4a') || mime.includes('aac')) return 'm4a';
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('wav')) return 'wav';
   return 'jpg';
 }
 
@@ -159,6 +163,19 @@ async function compressImage(
   return saved.uri;
 }
 
+/** Kart görünümleri için küçük JPEG karesi; başarısızsa null döner. */
+export async function makeImageThumb(uri: string): Promise<string | null> {
+  try {
+    const context = ImageManipulator.manipulate(uri);
+    context.resize({ width: 720, height: null });
+    const rendered = await context.renderAsync();
+    const saved = await rendered.saveAsync({ compress: 0.78, format: SaveFormat.JPEG });
+    return saved.uri;
+  } catch {
+    return null;
+  }
+}
+
 type PreparedImage = {
   uri: string;
   mime: string;
@@ -212,7 +229,7 @@ async function prepareImage(
 function fileNameFor(
   bucket: MediaBucket,
   uploaderId: string | undefined,
-  kind: 'image' | 'video',
+  kind: 'image' | 'video' | 'audio',
   extension: string,
 ): string {
   const random = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
@@ -323,7 +340,7 @@ export async function uploadMedia(input: UploadInput): Promise<Result<UploadedMe
   const r2Path = `${cleanSegment(input.folder)}/r2/${fileNameFor(
     input.bucket,
     input.uploaderId,
-    kind === 'video' ? 'video' : 'image',
+    kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image',
     extension,
   )}`;
   input.onProgress?.('uploading', 0);

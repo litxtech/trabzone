@@ -29,5 +29,11 @@ export type MapCanvasProps = {
   preview?: boolean;
   onMarkerPress: (point: MapPoint) => void;
   onCameraChange: (camera: MapCamera) => void;
+  /** Haritaya kısa dokunuş (seçim temizleme gibi). */
   onMapPress?: (point: LatLng) => void;
+  /**
+   * Haritaya basılı tutma (~500 ms). Yanlışlıkla dokunmayla nokta bırakmayı
+   * önlemek için pin bırakma bu olaya bağlanır.
+   */
+  onMapLongPress?: (point: LatLng) => void;
 };

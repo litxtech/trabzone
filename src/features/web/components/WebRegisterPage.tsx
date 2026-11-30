@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, type Href } from 'expo-router';
 import { useState } from 'react';
@@ -173,6 +173,7 @@ export function WebRegisterPage() {
       eyebrow="TRABZONE'A KATIL"
       title="Hesap oluştur"
       subtitle="Birkaç bilgiyle Trabzon'un dijital dünyasına katıl. Aynı hesap tüm cihazlarda geçerlidir."
+      backHref="/"
       footer={
         <View style={styles.footer}>
           <AppText variant="caption" color="textSecondary">
@@ -348,7 +349,12 @@ export function WebRegisterPage() {
           )}
         />
 
-        <View style={[styles.legalBox, { borderColor: theme.colors.border }]}>
+        <View
+          style={[
+            styles.legalBox,
+            { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+          ]}
+        >
           <Controller
             control={control}
             name="acceptedTerms"
@@ -382,8 +388,8 @@ export function WebRegisterPage() {
             render={({ field }) => (
               <CheckRow checked={field.value} onToggle={() => field.onChange(!field.value)}>
                 <AppText variant="caption" color="textSecondary" style={styles.flex}>
-                  Deneyimi iyileştirmek için isteğe bağlı ürün analitiği verilerinin işlenmesine izin
-                  veriyorum.
+                  Deneyimi iyileştirmek için isteğe bağlı ürün analitiği verilerinin işlenmesine
+                  izin veriyorum.
                 </AppText>
               </CheckRow>
             )}
@@ -422,9 +428,9 @@ export function WebRegisterPage() {
           onPress={() => void onSubmit()}
         />
         <AppText variant="caption" color="textTertiary" align="center">
-          Kayıt olarak yukarıdaki sözleşme, politika ve kuralların tamamını kabul etmiş olursun. Onay
-          kaydın hesabına işlenir; girişte tekrar sorulmaz. İsteğe bağlı rızalar hesap oluşturma
-          şartı değildir.
+          Kayıt olarak yukarıdaki sözleşme, politika ve kuralların tamamını kabul etmiş olursun.
+          Onay kaydın hesabına işlenir; girişte tekrar sorulmaz. İsteğe bağlı rızalar hesap
+          oluşturma şartı değildir.
         </AppText>
       </View>
     </WebAuthLayout>
@@ -480,7 +486,7 @@ const styles = StyleSheet.create({
   half: { flex: 1 },
   strengthRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: -4 },
   strengthBar: { flex: 1, height: 4, borderRadius: 2 },
-  legalBox: { borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
+  legalBox: { borderWidth: 1, borderRadius: 16, padding: 14, gap: 10 },
   optionalDivider: { height: StyleSheet.hairlineWidth, marginVertical: 2 },
   checkWrap: { gap: 4 },
   checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
@@ -496,7 +502,19 @@ const styles = StyleSheet.create({
   checkError: { marginLeft: 30 },
   divider: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 2 },
   dividerLine: { flex: 1, height: StyleSheet.hairlineWidth },
-  errorBox: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', padding: 12, borderRadius: 10 },
-  footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  errorBox: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'flex-start',
+    padding: 12,
+    borderRadius: 10,
+  },
+  footer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
   linkStrong: { fontWeight: '600' },
 });

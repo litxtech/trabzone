@@ -28,7 +28,14 @@ export const NEWS_STYLE_RULES = `YAZIM ÜSLUBU:
 - "Sonuç olarak", "Özetle", "Kısacası", "merakla bekleniyor", "büyük önem taşıyor", "önemli bir adım",
   "gelişmeler takip ediliyor" gibi kalıp ve yapay kapanış cümleleri kullanma. Son paragraf somut bir bilgiyle bitsin.
 - Cümleler sade ve akıcı olsun; ardışık cümleleri aynı kalıpla başlatma.
-- Okuyucuya hitap etme, soru sorma, yorum veya değerlendirme ekleme.`;
+- Okuyucuya hitap etme, soru sorma, yorum veya değerlendirme ekleme.
+- Yayın tarihini olayın gerçekleştiği tarihle karıştırma; günler, haftalar veya aylar önce
+  yaşanmış bir olayı yeni bir gelişme gibi sunma. Olay tarihi ile haberin yayımlandığı tarih
+  aynı şey değildir.
+- Başlıkta cevabı metinde olmayan merak unsuru, abartı veya tıklama tuzağı (clickbait)
+  kullanma; başlık gövdenin söylediğini eksiksiz yansıtsın.
+- Kaynakta açıkça bulunmayan perde arkası bilgi, açıklama, iddia veya "kaynaklara göre"
+  türevi spekülasyon üretme; bilinmeyen bir ayrıntıya hiç değinme.`;
 
 const AGENCY =
   '(?:İHA|IHA|DHA|AA|ANKA|İLKHA|ILKHA|HABER MERKEZİ|Haber Merkezi|Anadolu Ajansı|İhlas Haber Ajansı|Demirören Haber Ajansı)';
@@ -161,6 +168,36 @@ export function stripSourceCredits(text: string): string {
 }
 
 /**
+ * Birebir tekrar eden uzun cümleleri atar. Model bazen aynı bilgiyi farklı
+ * paragraflarda yeniden kurar; metinde kelimesi kelimesine aynı kalan cümleler
+ * ikinci kez yazılmaz. Kısa cümleler (tarih, saat, kurum adı gibi) tekrarı
+ * anlamlı olabilir diye dokunulmaz.
+ */
+function dedupeRepeatedSentences(text: string): string {
+  const seen = new Set<string>();
+  return text
+    .split(/(\n{2,})/)
+    .map((chunk) => {
+      if (/^\n+$/.test(chunk)) return chunk;
+      return chunk
+        .split(/(?<=[.!?…])\s+/)
+        .map((sentence) => {
+          const key = sentence
+            .toLocaleLowerCase('tr-TR')
+            .replace(/[^a-z0-9çğıöşü]+/g, ' ')
+            .trim();
+          if (key.length < 40) return sentence;
+          if (seen.has(key)) return '';
+          seen.add(key);
+          return sentence;
+        })
+        .filter(Boolean)
+        .join(' ');
+    })
+    .join('');
+}
+
+/**
  * Model çıktısını yayına hazırlar: künye satırları, ajans girişleri, kaynak
  * hakkında konuşan cümleler ve kalıp kapanışlar çıkarılır. Temizlik metnin
  * büyük bölümünü götürürse yalnızca künye temizliği uygulanır.
@@ -170,7 +207,8 @@ export function polishNewsText(text: string): string {
   if (!original) return original;
   const creditsOnly = cleanText(original, false);
   const polished = cleanText(original, true);
-  return polished.length >= creditsOnly.length * 0.6 ? polished : creditsOnly;
+  const cleaned = polished.length >= creditsOnly.length * 0.6 ? polished : creditsOnly;
+  return dedupeRepeatedSentences(cleaned);
 }
 
 /**

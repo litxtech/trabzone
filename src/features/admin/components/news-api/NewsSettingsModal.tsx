@@ -20,7 +20,7 @@ function formFromSettings(settings: NewsSettings) {
     mediaDownload: settings.media_download_enabled,
     mediaGallery: settings.media_gallery_enabled !== false,
     videoCapture: settings.video_capture_enabled !== false,
-    maxImages: String(settings.max_gallery_images ?? 10),
+    maxImages: String(settings.max_gallery_images ?? 6),
     maxVideoMb: String(settings.max_video_mb ?? 40),
     strictAi: settings.strict_ai_gate === true,
     strictRisk: settings.strict_risk_gate === true,
@@ -88,7 +88,7 @@ export function NewsSettingsModal({ visible, onClose }: { visible: boolean; onCl
         media_download_enabled: current.mediaDownload,
         media_gallery_enabled: current.mediaGallery,
         video_capture_enabled: current.videoCapture,
-        max_gallery_images: Number(current.maxImages) || 10,
+        max_gallery_images: Number(current.maxImages) || 6,
         max_video_mb: Number(current.maxVideoMb) || 40,
         strict_ai_gate: current.strictAi,
         strict_risk_gate: current.strictRisk,
@@ -179,7 +179,7 @@ export function NewsSettingsModal({ visible, onClose }: { visible: boolean; onCl
           />
           <ToggleRow
             title="Tam medya galerisi"
-            description="Haber sayfasında yayımlanan tüm görseller (OG, JSON-LD, galeri, srcset) sırayla çekilip gönderiye eklenir."
+            description="Yalnızca haberin kendi gövdesindeki görseller (OG, JSON-LD, galeri) çekilir. İlgili haber kartları, kenar çubuğu ve reklam görselleri galeriye eklenmez."
             value={current.mediaGallery}
             onValueChange={(value) => update({ mediaGallery: value })}
           />
@@ -192,7 +192,7 @@ export function NewsSettingsModal({ visible, onClose }: { visible: boolean; onCl
           <View style={styles.row}>
             <View style={{ flex: 1 }}>
               <TextField
-                label="Galeri görsel sınırı"
+                label="Haber içi görsel sınırı"
                 value={current.maxImages}
                 onChangeText={(value) => update({ maxImages: value })}
                 keyboardType="number-pad"

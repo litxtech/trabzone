@@ -137,6 +137,83 @@ export async function searchExternalPlaces(input: {
   return { ok: true, items, providers };
 }
 
+/**
+ * Metin sorgusu olmadan çevredeki işletmeleri listeler (check-in keşfi).
+ *
+ * İstek `/api/place-nearby` ucuna gider; sunucu OSM/Overpass (ve anahtar
+ * varsa Google Nearby) sonuçlarını aynı `ExternalPlaceSuggestion` şekline
+ * çevirir. İstemci yarıçap eskalasyonunu kendisi yönetir.
+ */
+export async function searchNearbyPlaces(input: {
+  lat: number;
+  lng: number;
+  radiusM: number;
+  categories?: string[];
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<ExternalPlaceSearchResult> {
+  let url: string;
+  try {
+    const params = new URLSearchParams({
+      lat: String(input.lat),
+      lng: String(input.lng),
+      radius: String(input.radiusM),
+    });
+    if (input.categories && input.categories.length > 0) {
+      params.set('cats', input.categories.join(','));
+    }
+    if (input.limit) {
+      params.set('limit', String(input.limit));
+    }
+    const base = env.placeNearbyUrl;
+    if (!/^https?:\/\//i.test(base)) {
+      return { ok: false, reason: 'not_configured' };
+    }
+    url = `${base}${base.includes('?') ? '&' : '?'}${params.toString()}`;
+  } catch {
+    return { ok: false, reason: 'not_configured' };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: input.signal,
+    });
+  } catch {
+    return { ok: false, reason: 'network' };
+  }
+
+  if (!response.ok) {
+    if (response.status === 429) {
+      return { ok: false, reason: 'rate_limited' };
+    }
+    if (response.status === 503) {
+      return { ok: false, reason: 'not_configured' };
+    }
+    return { ok: false, reason: 'http' };
+  }
+
+  let body: { ok?: boolean; items?: unknown; providers?: unknown };
+  try {
+    body = (await response.json()) as typeof body;
+  } catch {
+    return { ok: false, reason: 'http' };
+  }
+  if (!body.ok || !Array.isArray(body.items)) {
+    return { ok: false, reason: 'http' };
+  }
+
+  const items = body.items
+    .map(parseItem)
+    .filter((item): item is ExternalPlaceSuggestion => item !== null);
+  const providers = Array.isArray(body.providers)
+    ? body.providers.filter(isSource)
+    : ([] as ExternalPlaceSource[]);
+
+  return { ok: true, items, providers };
+}
+
 /** Arama başarısız olduğunda formda gösterilecek kısa açıklama. */
 export function externalPlaceSearchMessage(reason: ExternalPlaceSearchFailure): string {
   switch (reason) {

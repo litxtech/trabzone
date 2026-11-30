@@ -31,6 +31,8 @@ export type Fixture = {
   id: number;
   uid: string;
   is_test: boolean;
+  provider?: string | null;
+  source_fixture_id?: number | null;
   league: {
     id: number | null;
     name: string | null;
@@ -144,6 +146,8 @@ export type FeedCard = {
     allow_hide: boolean;
   };
   fixture: Fixture | null;
+  /** Sıradaki maçın kart penceresinin açılacağı an (UTC ISO). Kart yokken tam zamanında tazelemek için. */
+  next_open_at?: string | null;
   last_event?: MatchEvent | null;
   stats?: { home: TeamStats | null; away: TeamStats | null; updated_at: string | null } | null;
   chat?: ChatSummary | null;

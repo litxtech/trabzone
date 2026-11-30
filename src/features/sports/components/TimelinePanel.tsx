@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
@@ -6,7 +6,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 
 import { useFixtureTimeline } from '../hooks/use-sports';
 import type { EventKind, Fixture, MatchEvent } from '../types';
-import { eventLabel, minuteLabel, phaseLabel, relativeAge } from '../utils/format';
+import { eventLabel, minuteLabel, phaseLabel, providerLabel, relativeAge } from '../utils/format';
 import { EmptyState, PanelError, PanelLoading, SectionCard } from './ui';
 
 const ICONS: Record<EventKind, { name: keyof typeof Ionicons.glyphMap; color: string }> = {
@@ -119,7 +119,7 @@ export function TimelinePanel({ fixture }: { fixture: Fixture }) {
         );
       })}
       <AppText variant="caption" color="textTertiary" align="center" style={styles.footer}>
-        Son güncelleme: {relativeAge(query.data?.updated_at ?? null)} · Veri: API-Football
+        Son güncelleme: {relativeAge(query.data?.updated_at ?? null)} · Veri: {providerLabel(fixture.provider)}
       </AppText>
     </SectionCard>
   );

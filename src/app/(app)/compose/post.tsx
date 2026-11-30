@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useRouter } from '@/utils/router';
@@ -16,6 +16,7 @@ import {
 
 import { AppText, Avatar, Button, Screen, ScreenHeader } from '@/components/ui';
 import { SelectSheet } from '@/components/ui/SelectSheet';
+import { MediaViewer } from '@/features/feed/components/MediaViewer';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import {
@@ -312,6 +313,8 @@ function ComposePostForm({
   const [cityOpen, setCityOpen] = useState(false);
   const [placeTagInput, setPlaceTag] = useState<ExploreSearchItem | null>(null);
   const [placePickerOpen, setPlacePickerOpen] = useState(false);
+  /** Büyük ekranda önizlenen medya indeksi; `null` iken kapalı. */
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [draftHydrated, setDraftHydrated] = useState(
     editingId !== null || initialAssets.length > 0,
   );
@@ -533,11 +536,17 @@ function ComposePostForm({
         kind,
         multiple: kind !== 'video',
         limit: MAX_MEDIA - assets.length,
+        // Tek video seçiminde iOS'un yerel kırpma ekranı açılır.
+        allowVideoTrim: kind === 'video',
       });
       if (!picked) {
         return;
       }
       addPicked(picked);
+      // Seçilen video büyük ekranda önizlenir; kullanıcı beğenip kapatır.
+      if (kind === 'video' && picked[0]?.mediaType === 'video') {
+        setPreviewIndex(assets.length);
+      }
     },
     [addPicked, assets.length],
   );
@@ -1097,7 +1106,6 @@ function ComposePostForm({
                   <VideoThumbnail
                     posterUri={item.posterUri}
                     durationMs={item.durationMs}
-                    qualityLabel="1080p"
                     style={StyleSheet.absoluteFill}
                   />
                 ) : (
@@ -1127,20 +1135,26 @@ function ComposePostForm({
                     { height: mediaCellSize, borderRadius: theme.radius.md },
                   ]}
                 >
-                  {asset.mediaType === 'video' ? (
-                    <VideoThumbnail
-                      posterUri={asset.thumbnailUri}
-                      durationMs={asset.durationMs}
-                      qualityLabel="1080p"
-                      style={StyleSheet.absoluteFill}
-                    />
-                  ) : (
-                    <Image
-                      source={{ uri: asset.uri }}
-                      style={StyleSheet.absoluteFill}
-                      contentFit="cover"
-                    />
-                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Medyayı büyük ekranda önizle"
+                    onPress={() => setPreviewIndex(index)}
+                    style={StyleSheet.absoluteFill}
+                  >
+                    {asset.mediaType === 'video' ? (
+                      <VideoThumbnail
+                        posterUri={asset.thumbnailUri}
+                        durationMs={asset.durationMs}
+                        style={StyleSheet.absoluteFill}
+                      />
+                    ) : (
+                      <Image
+                        source={{ uri: asset.uri }}
+                        style={StyleSheet.absoluteFill}
+                        contentFit="cover"
+                      />
+                    )}
+                  </Pressable>
                   {asset.mediaType === 'video' ? (
                     <VideoPrepBadge
                       ratio={preparedVideos[asset.key]?.ratio ?? 0}
@@ -1232,7 +1246,7 @@ function ComposePostForm({
           <View style={[styles.restrictedNote, { backgroundColor: theme.colors.primarySoft }]}>
             <Ionicons name="shield-checkmark" size={15} color={theme.colors.primaryDeep} />
             <AppText variant="caption" color="primaryDeep" style={styles.optionLabel}>
-              Çocuk Hesabı: Gönderilerin yalnızca arkadaşların tarafından görülebilir. Herkese açık
+              Çocuk Hesabı: Gönderilerin yalnızca bağlantıların tarafından görülebilir. Herkese açık
               paylaşım ve konum etiketi bu hesapta kapalıdır.
             </AppText>
           </View>
@@ -1240,10 +1254,10 @@ function ComposePostForm({
         <View style={styles.segmentRow}>
           {(
             restricted
-              ? [{ key: 'followers', label: 'Arkadaşlar', icon: 'people-outline' }]
+              ? [{ key: 'followers', label: 'Bağlantılar', icon: 'people-outline' }]
               : [
                   { key: 'public', label: 'Herkes', icon: 'globe-outline' },
-                  { key: 'followers', label: 'Takipçiler', icon: 'people-outline' },
+                  { key: 'followers', label: 'Bağlantılar', icon: 'people-outline' },
                 ]
           ).map((option) => {
             const active = visibility === option.key;
@@ -1426,6 +1440,20 @@ function ComposePostForm({
           setCity(value);
           setCityOpen(false);
         }}
+      />
+
+      <MediaViewer
+        visible={previewIndex != null}
+        media={assets.map((asset) => ({
+          id: asset.key,
+          uri: asset.uri,
+          media_type: asset.mediaType,
+          thumbnailUri: asset.thumbnailUri ?? null,
+          width: asset.width ?? null,
+          height: asset.height ?? null,
+        }))}
+        startIndex={previewIndex ?? 0}
+        onClose={() => setPreviewIndex(null)}
       />
     </Screen>
   );

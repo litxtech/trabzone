@@ -447,6 +447,51 @@ export type RideRequest = {
   expires_at: string;
 };
 
+/**
+ * Keşfet akışındaki açık yolcu talebi.
+ *
+ * `ride_discover_requests` RPC'sinden gelir; yolcunun yalnızca herkese açık
+ * profil özeti döner. Sürücü ilanları aynı akışa `RideSearchItem` olarak girer.
+ */
+export type RideDiscoverRequest = {
+  kind: 'request';
+  id: string;
+  scope: RideScope;
+  origin_label: string;
+  origin_city: string;
+  origin_district: string | null;
+  dest_label: string;
+  dest_city: string;
+  dest_district: string | null;
+  earliest_depart: string;
+  latest_depart: string;
+  party_size: number;
+  luggage: string;
+  preferences: RidePreferences;
+  mandatory: Record<string, unknown> | unknown[];
+  notes: string | null;
+  status: RideRequest['status'];
+  created_at: string;
+  expires_at: string;
+  /** Talebi açan kişi oturumdaki kullanıcı mı? */
+  is_mine: boolean;
+  passenger: {
+    id: string;
+    username: string;
+    first_name: string | null;
+    avatar_path: string | null;
+    is_verified: boolean;
+    identity_verified: boolean;
+  };
+};
+
+export type RideDiscoverRequestsResponse = {
+  items: RideDiscoverRequest[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 export type RideFavorite = {
   id: string;
   label: string;

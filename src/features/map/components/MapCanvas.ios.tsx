@@ -36,6 +36,7 @@ const SF_SYMBOL: Record<Exclude<MapPointKind, 'cluster'>, string> = {
   reel: 'play.rectangle.fill',
   story: 'circle.dashed',
   help: 'questionmark.circle.fill',
+  capital: 'crown.fill',
 };
 
 export function MapCanvas({
@@ -51,10 +52,17 @@ export function MapCanvas({
   onMarkerPress,
   onCameraChange,
   onMapPress,
+  onMapLongPress,
 }: MapCanvasProps) {
   const { theme } = useTheme();
   const AppleMaps = expoMaps?.AppleMaps;
   const mapRef = useRef<AppleMapHandle | null>(null);
+  // Apple Maps'te uzun basma olayı yok; `onMapClick` her dokunuşta (kısa da
+  // uzun da) tetiklenir. Basılı tutma burada ölçülür: ~480 ms hareketsiz
+  // basış "uzun basma" sayılır ve pin bırakma olayına dönüşür.
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdOrigin = useRef<{ x: number; y: number } | null>(null);
+  const longPressArmed = useRef(false);
   // `initialCamera` her karede değişebilir; MapKit'e verilen başlangıç kamerası
   // sabit kalmalı, aksi halde kullanıcı kaydırırken harita geri sıçrar.
   // Açılışta gelen odak (derin bağlantı vb.) doğrudan başlangıç kamerası olur:
@@ -87,6 +95,54 @@ export function MapCanvas({
     // Yalnızca programatik odak isteklerinde kamera taşınır.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce]);
+
+  const clearHoldTimer = () => {
+    if (holdTimer.current) {
+      clearTimeout(holdTimer.current);
+      holdTimer.current = null;
+    }
+  };
+
+  const onTouchStart = (event: { nativeEvent: { pageX: number; pageY: number } }) => {
+    longPressArmed.current = false;
+    holdOrigin.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+    clearHoldTimer();
+    holdTimer.current = setTimeout(() => {
+      holdTimer.current = null;
+      longPressArmed.current = true;
+    }, 480);
+  };
+
+  const onTouchMove = (event: { nativeEvent: { pageX: number; pageY: number } }) => {
+    const origin = holdOrigin.current;
+    if (!origin || !holdTimer.current) {
+      return;
+    }
+    const dx = event.nativeEvent.pageX - origin.x;
+    const dy = event.nativeEvent.pageY - origin.y;
+    // Parmak belirgin kaydıysa bu bir kaydırmadır; basılı tutma sayılmaz.
+    if (dx * dx + dy * dy > 24 * 24) {
+      clearHoldTimer();
+      longPressArmed.current = false;
+    }
+  };
+
+  const onTouchEnd = () => {
+    clearHoldTimer();
+    holdOrigin.current = null;
+    // `longPressArmed` burada sıfırlanmaz: `onMapClick` parmak kalkınca
+    // gelir ve bayrağı tüketir. Tüketilmezse bir sonraki dokunuşun
+    // `onTouchStart`'ı sıfırlar.
+  };
+
+  useEffect(
+    () => () => {
+      if (holdTimer.current) {
+        clearTimeout(holdTimer.current);
+      }
+    },
+    [],
+  );
 
   const appleMarkers = useMemo(
     () =>
@@ -209,7 +265,13 @@ export function MapCanvas({
   }
 
   return (
-    <View style={StyleSheet.absoluteFill}>
+    <View
+      style={StyleSheet.absoluteFill}
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+      onTouchCancel={onTouchEnd}
+    >
       <AppleMaps.View
         ref={mapRef}
         style={StyleSheet.absoluteFill}
@@ -240,7 +302,13 @@ export function MapCanvas({
         onMapClick={(event) => {
           const lat = event.coordinates.latitude;
           const lng = event.coordinates.longitude;
-          if (lat != null && lng != null) {
+          if (lat == null || lng == null) {
+            return;
+          }
+          if (longPressArmed.current) {
+            longPressArmed.current = false;
+            onMapLongPress?.({ lat, lng });
+          } else {
             onMapPress?.({ lat, lng });
           }
         }}

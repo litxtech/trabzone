@@ -1,19 +1,17 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
 import { useRouter } from '@/utils/router';
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DrawerIdentity } from '@/components/navigation/DrawerIdentity';
 import { DrawerDivider, DrawerRow, DrawerSection } from '@/components/navigation/DrawerRow';
 import { AppText } from '@/components/ui';
-import { useMyRoles } from '@/features/profile/hooks/use-my-profile';
+import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
 import { useSafetyState } from '@/features/safety/hooks/use-safety';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
-
-const STAFF_ROLES = ['admin', 'super_admin', 'moderator', 'support_agent'];
 
 export function DrawerMenu({ onClose }: { onClose: () => void }) {
   const router = useRouter();
@@ -21,13 +19,10 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
   const insets = useSafeAreaInsets();
 
   const signOut = useAuthStore((state) => state.signOut);
-  const { data: roles } = useMyRoles();
   const { data: safety } = useSafetyState();
-
-  const isStaff = useMemo(
-    () => roles?.some((role) => STAFF_ROLES.includes(role)) ?? false,
-    [roles],
-  );
+  // Yönetici panelindeki `module.*` bayrakları menü girişlerini canlı gizler.
+  const flags = useFeatureFlags().data;
+  const moduleOn = (key: string) => flags?.[`module.${key}`] !== false;
 
   const go = useCallback(
     (href: string) => {
@@ -81,70 +76,66 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
       <DrawerIdentity onPress={() => go('/profile')} caption="Profilini görüntüle" />
 
       <DrawerSection title="Keşfet">
-        <DrawerRow
-          icon="compass"
-          label="Trabzon Keşfet"
-          hint="İşletmeler · Emlak · Alan arama"
-          tone="primary"
-          onPress={() => go('/explore')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="map"
-          label="Etkileşim Haritası"
-          hint="Arkadaşlar · Yolculuk · Mekân"
-          onPress={() => go('/map')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="home-outline"
-          label="Trabzone Emlak"
-          onPress={() => go('/marketplace/real-estate')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="storefront-outline"
-          label="Marketplace"
-          onPress={() => go('/marketplace')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="newspaper-outline"
-          label="Trabzon Blog"
-          hint="Gezi · Yaşam · Yerel rehberler"
-          onPress={() => go('/blog')}
-        />
-        <DrawerDivider />
+        {moduleOn('explore') ? (
+          <>
+            <DrawerRow
+              icon="compass"
+              label="Trabzon Keşfet"
+              hint="İşletmeler · Emlak · Alan arama"
+              tone="primary"
+              onPress={() => go('/explore')}
+            />
+            <DrawerDivider />
+          </>
+        ) : null}
+        {moduleOn('map') ? (
+          <>
+            <DrawerRow
+              icon="map"
+              label="Etkileşim Haritası"
+              hint="Bağlantılar · Yolculuk · Mekân"
+              onPress={() => go('/map')}
+            />
+            <DrawerDivider />
+          </>
+        ) : null}
+        {moduleOn('real_estate') ? (
+          <>
+            <DrawerRow
+              icon="home-outline"
+              label="Trabzone Emlak"
+              onPress={() => go('/marketplace/real-estate')}
+            />
+            <DrawerDivider />
+          </>
+        ) : null}
+        {moduleOn('marketplace') ? (
+          <>
+            <DrawerRow
+              icon="storefront-outline"
+              label="Marketplace"
+              onPress={() => go('/marketplace')}
+            />
+            <DrawerDivider />
+          </>
+        ) : null}
         <DrawerRow
           icon="receipt-outline"
           label="Siparişlerim"
           onPress={() => go('/marketplace/orders')}
         />
+        <DrawerDivider />
+        {moduleOn('blog') ? (
+          <DrawerRow
+            icon="newspaper-outline"
+            label="Trabzon Blog"
+            hint="Gezi · Yaşam · Yerel rehberler"
+            onPress={() => go('/blog')}
+          />
+        ) : null}
       </DrawerSection>
 
-      <DrawerSection title="Konaklama">
-        <DrawerRow
-          icon="bed-outline"
-          label="Konaklama Keşfet"
-          hint="Oteller · Bungalovlar · Villalar"
-          tone="primary"
-          onPress={() => go('/konaklama')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="calendar-outline"
-          label="Rezervasyonlarım"
-          onPress={() => go('/konaklama/rezervasyonlarim')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="business-outline"
-          label="Otel Yönetimim"
-          hint="Rezervasyon · Takvim · Finans"
-          onPress={() => go('/konaklama/yonetim')}
-        />
-      </DrawerSection>
-
+      {moduleOn('ride') ? (
       <DrawerSection title="Yolculuk">
         <DrawerRow
           icon="car-sport"
@@ -167,36 +158,39 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
           label="Düzenli yolculuklar"
           onPress={() => go('/ride/recurring')}
         />
-        <DrawerDivider />
-        <DrawerRow
-          icon="shield-half-outline"
-          label="Güvenlik merkezi"
-          onPress={() => go('/ride/safety')}
-        />
       </DrawerSection>
+      ) : null}
 
+      {moduleOn('pharmacy') || moduleOn('earthquake') ? (
       <DrawerSection title="Sağlık">
-        <DrawerRow
-          icon="medkit"
-          label="Eczaneler"
-          hint="Nöbetçi eczane · Adres · Yol tarifi"
-          tone="primary"
-          onPress={() => go('/eczaneler')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="map-outline"
-          label="Nöbetçi eczane haritası"
-          onPress={() => go('/eczaneler/harita')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="pulse-outline"
-          label="Deprem Merkezi"
-          hint="Trabzon ve çevresindeki son depremler"
-          onPress={() => go('/deprem')}
-        />
+        {moduleOn('pharmacy') ? (
+          <>
+            <DrawerRow
+              icon="medkit"
+              label="Eczaneler"
+              hint="Nöbetçi eczane · Adres · Yol tarifi"
+              tone="primary"
+              onPress={() => go('/eczaneler')}
+            />
+            <DrawerDivider />
+            <DrawerRow
+              icon="map-outline"
+              label="Nöbetçi eczane haritası"
+              onPress={() => go('/eczaneler/harita')}
+            />
+            <DrawerDivider />
+          </>
+        ) : null}
+        {moduleOn('earthquake') ? (
+          <DrawerRow
+            icon="pulse-outline"
+            label="Deprem Merkezi"
+            hint="Trabzon ve çevresindeki son depremler"
+            onPress={() => go('/deprem')}
+          />
+        ) : null}
       </DrawerSection>
+      ) : null}
 
       <DrawerSection title="Destek ve güvenlik">
         <DrawerRow
@@ -230,19 +224,19 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
           label="Çocuk güvenliği politikası"
           onPress={() => go('/policy/child-safety')}
         />
+        <DrawerDivider />
+        <DrawerRow
+          icon="shield-half-outline"
+          label="Güvenlik merkezi"
+          onPress={() => go('/ride/safety')}
+        />
       </DrawerSection>
 
-      {isStaff ? (
-        <DrawerSection title="Yönetim">
-          <DrawerRow
-            icon="grid-outline"
-            label="Yönetim paneli"
-            hint="Yetkili personel"
-            tone="primary"
-            onPress={() => go('/admin')}
-          />
-        </DrawerSection>
-      ) : null}
+      {/*
+        Yönetim paneli uygulamadan kaldırıldı; yalnızca web yönetim
+        panelinden (admin.trabzoneapp.com/admin) erişilir. Uygulama
+        derlemelerine panel kodu dahil edilmez.
+      */}
 
       <View style={styles.bottom}>
         <DrawerRow

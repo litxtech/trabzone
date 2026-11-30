@@ -1,9 +1,11 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Card, Skeleton } from '@/components/ui';
+import { env } from '@/config/env';
+import { SUPPORT_EMAIL } from '@/features/safety/constants';
 import { useAuthStatus } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTr } from '@/utils/date';
@@ -24,6 +26,12 @@ import { webPageRoot } from '../page-root';
 import { PublicShell } from './PublicShell';
 
 type Props = { slug: string; document?: LegalDocument | null; isLoading?: boolean };
+
+/**
+ * Mağaza incelemesinde "yayımlanmış güvenlik standartları" olarak verilen
+ * kalıcı adres; çocuk güvenliği sayfası kendi bağlantısını da gösterir.
+ */
+const CHILD_SAFETY_PUBLIC_URL = `${env.appUrl.replace(/\/+$/, '')}/child-safety`;
 
 /**
  * Herkese açık hukuki belge görüntüleyicisi. Metinler Supabase'de sürümlenmiş
@@ -234,6 +242,40 @@ export function LegalPage({ slug, document: doc, isLoading }: Props) {
             </View>
           ) : null}
 
+          {slug === 'child-safety' ? (
+            <Card tone="muted" elevated={false} style={styles.contactCard}>
+              <AppText variant="bodyStrong">İletişim ve resmi bildirim</AppText>
+              <View style={styles.contactRow}>
+                <AppText variant="caption" color="textSecondary">
+                  Çocuk güvenliği iletişim sorumlusu
+                </AppText>
+                <AppText variant="bodyStrong" selectable>
+                  {SUPPORT_EMAIL}
+                </AppText>
+              </View>
+              <View style={[styles.contactDivider, { backgroundColor: theme.colors.border }]} />
+              <View style={styles.contactRow}>
+                <AppText variant="caption" color="textSecondary">
+                  Yayımlanmış güvenlik standartlarının kalıcı adresi
+                </AppText>
+                <AppText variant="caption" color="primaryDeep" selectable>
+                  {CHILD_SAFETY_PUBLIC_URL}
+                </AppText>
+              </View>
+              <View style={[styles.contactDivider, { backgroundColor: theme.colors.border }]} />
+              <View style={styles.contactRow}>
+                <AppText variant="caption" color="textSecondary">
+                  Resmi bildirim
+                </AppText>
+                <AppText variant="caption" color="textSecondary">
+                  Doğrulanan çocuk istismarı vakalarında içerik kaldırılır, delil hukuka uygun
+                  şekilde korunur ve kolluk kuvvetleri, savcılık ile Aile ve Sosyal Hizmetler
+                  Bakanlığı&apos;nın ilgili birimlerine bildirim yapılır.
+                </AppText>
+              </View>
+            </Card>
+          ) : null}
+
           <Card tone="muted" elevated={false} style={styles.helpCard}>
             <View style={styles.gateRow}>
               <Ionicons name="help-buoy-outline" size={22} color={theme.colors.primaryDeep} />
@@ -410,4 +452,7 @@ const styles = StyleSheet.create({
   gate: { gap: 12, marginTop: 18, borderWidth: 1 },
   gateRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   helpCard: { gap: 10, marginTop: 22 },
+  contactCard: { gap: 10, marginTop: 22 },
+  contactRow: { gap: 3 },
+  contactDivider: { height: StyleSheet.hairlineWidth, marginVertical: 2 },
 });

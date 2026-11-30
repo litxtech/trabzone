@@ -15,6 +15,7 @@ import {
   deleteReelComment,
   fetchReel,
   fetchReelComments,
+  fetchReelLikers,
   fetchReels,
   fetchUserReels,
   reelQueryKeys,
@@ -215,6 +216,15 @@ export function useReelComments(reelId: string, enabled = true) {
     queryFn: () => unwrap(fetchReelComments(reelId)),
     enabled: enabled && Boolean(reelId),
     staleTime: 10_000,
+  });
+}
+
+export function useReelLikers(reelId: string, enabled = true) {
+  return useQuery({
+    queryKey: reelQueryKeys.likers(reelId),
+    queryFn: () => unwrap(fetchReelLikers(reelId)),
+    enabled: enabled && Boolean(reelId),
+    staleTime: 30_000,
   });
 }
 

@@ -1,9 +1,9 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Badge, Button, Card } from '@/components/ui';
+import { AppText, Badge, Button, Card, QuickRefreshControl } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
 import { ReportCard } from '@/features/safety/components/ReportCard';
 import { SafetyEmptyState } from '@/features/safety/components/SafetyEmptyState';
@@ -92,7 +92,7 @@ export default function MyRequestsScreen() {
       scroll
       padded
       refreshControl={
-        <RefreshControl
+        <QuickRefreshControl
           refreshing={refreshing}
           onRefresh={refresh}
           tintColor={theme.colors.primary}

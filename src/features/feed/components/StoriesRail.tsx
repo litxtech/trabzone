@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Skeleton } from '@/components/ui';
@@ -63,41 +63,70 @@ function StoryTile({
   );
 }
 
-function AddStoryTile({
-  onPress,
+/**
+ * Instagram düzeni: tek avatar karosu. Köşedeki "+" rozeti yeni hikâye
+ * kamerasını açar; karonun geri kalanına dokunmak mevcut hikâyeyi oynatır
+ * (hikâye yoksa ana dokunuş da kameraya gider).
+ */
+function OwnStoryTile({
+  group,
+  onCreate,
+  onOpen,
   avatarUri,
   name,
 }: {
-  onPress: () => void;
+  group: StoryGroup | null;
+  onCreate: () => void;
+  onOpen: (group: StoryGroup, index: number) => void;
   avatarUri: string | null;
   name: string;
 }) {
   const { theme } = useTheme();
+  const hasStory = Boolean(group && group.items.length > 0);
+  const avatar = (group ? mediaPublicUrl('avatar', group.avatar_path) : null) ?? avatarUri;
 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Hikâye oluştur"
-      onPress={onPress}
+      accessibilityLabel={hasStory ? 'Hikâyeni aç' : 'Hikâye oluştur'}
+      onPress={() => {
+        if (group && hasStory) {
+          onOpen(group, 0);
+        } else {
+          onCreate();
+        }
+      }}
       style={({ pressed }) => [styles.tile, { opacity: pressed ? 0.75 : 1 }]}
     >
       <View
         style={[
           styles.ring,
-          { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+          {
+            borderColor: hasStory ? theme.colors.accent : theme.colors.border,
+            backgroundColor: theme.colors.surface,
+          },
         ]}
       >
-        <Avatar uri={avatarUri} name={name} size={58} recycleKey={avatarUri} />
-        <View
+        <Avatar uri={avatar} name={name} size={58} recycleKey={avatar} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Yeni hikâye çek"
+          hitSlop={6}
+          onPress={onCreate}
           style={[
             styles.plus,
             { backgroundColor: theme.colors.primary, borderColor: theme.colors.background },
           ]}
         >
           <Ionicons name="add" size={14} color={theme.colors.onPrimary} />
-        </View>
+        </Pressable>
       </View>
-      <AppText variant="caption" color="textSecondary" numberOfLines={1} style={styles.tileName}>
+      <AppText
+        variant="caption"
+        color={hasStory ? 'text' : 'textSecondary'}
+        numberOfLines={1}
+        style={styles.tileName}
+      >
         Hikâyen
       </AppText>
     </Pressable>
@@ -140,15 +169,15 @@ export function StoriesRail({
       contentContainerStyle={styles.rail}
       style={styles.scroll}
     >
-      {ownGroup && ownGroup.items.length > 0 ? (
-        <StoryTile
-          group={ownGroup}
-          avatarFallback={ownAvatar}
-          onPress={() => onOpen(ownGroup, 0)}
-        />
-      ) : (
-        <AddStoryTile onPress={onCreate} avatarUri={ownAvatar} name={ownName} />
-      )}
+      {/* Kendi avatarın: "+" rozeti yeni hikâye, karonun kendisi mevcut
+          hikâyeyi açar — ayrı "ekle" karosu yok. */}
+      <OwnStoryTile
+        group={ownGroup ?? null}
+        onCreate={onCreate}
+        onOpen={onOpen}
+        avatarUri={ownAvatar}
+        name={ownName}
+      />
 
       {others.map((group) => (
         <StoryTile key={group.author_id} group={group} onPress={() => onOpen(group, 0)} />

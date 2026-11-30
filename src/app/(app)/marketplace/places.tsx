@@ -1,16 +1,15 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
 
-import { AppText, IconButton, Screen, Skeleton } from '@/components/ui';
+import { AppText, IconButton, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { PlaceCoverImage } from '@/features/explore/components/PlaceCoverImage';
 import { useExploreBootstrap } from '@/features/explore/hooks/use-explore';
 import { usePlaces } from '@/features/marketplace/hooks/use-marketplace-catalog';
@@ -167,7 +166,7 @@ export default function MarketPlacesScreen() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.content}
           refreshControl={
-            <RefreshControl
+            <QuickRefreshControl
               refreshing={places.isRefetching}
               onRefresh={() => void places.refetch()}
               tintColor={theme.colors.primary}

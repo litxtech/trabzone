@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Switch, View } from 'react-native';
@@ -25,14 +25,14 @@ const VISIBILITY_OPTIONS = [
   },
   {
     value: 'private',
-    label: 'Yalnızca arkadaşlarım',
-    hint: 'Profilin yalnızca arkadaşlık isteğini kabul ettiklerine görünür.',
+    label: 'Yalnızca bağlantılarım',
+    hint: 'Profilin yalnızca bağlantı isteğini kabul ettiklerine görünür.',
   },
 ] as const;
 
 const MESSAGE_OPTIONS = [
   { value: 'everyone', label: 'Herkes', hint: 'Tüm üyeler mesaj gönderebilir.' },
-  { value: 'friends', label: 'Arkadaşlarım', hint: 'Yalnızca arkadaşların mesaj gönderebilir.' },
+  { value: 'friends', label: 'Bağlantılarım', hint: 'Yalnızca bağlantıların mesaj gönderebilir.' },
   { value: 'nobody', label: 'Kimse', hint: 'Doğrudan mesajlar kapalı.' },
 ] as const;
 
@@ -134,8 +134,8 @@ export default function PrivacySettingsScreen() {
             <Card style={styles.card}>
               <Toggle
                 icon="person-add-outline"
-                label="Arkadaşlık istekleri"
-                description="Kapalıyken kimse sana arkadaşlık isteği gönderemez."
+                label="Bağlantı istekleri"
+                description="Kapalıyken kimse sana bağlantı isteği gönderemez."
                 value={settings.allow_friend_requests}
                 disabled={update.isPending}
                 onChange={(value) => change({ allow_friend_requests: value })}
@@ -186,7 +186,7 @@ export default function PrivacySettingsScreen() {
               <Toggle
                 icon="compass-outline"
                 label="Keşfette görün"
-                description="Arkadaş önerilerinde ve aramalarda listelenirsin."
+                description="Bağlantı önerilerinde ve aramalarda listelenirsin."
                 value={settings.discoverable}
                 disabled={update.isPending}
                 onChange={(value) => change({ discoverable: value })}

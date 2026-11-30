@@ -9,10 +9,15 @@ import type { HubPage } from './types';
  * "bu kombinasyonda yayınlanmış ilan yok" anlamına gelir ve ekran noindex
  * bir boş durum gösterir.
  */
-export async function fetchHubPage(segments: string[], limit = 24): Promise<HubPage | null> {
+export async function fetchHubPage(
+  segments: string[],
+  limit = 24,
+  citySlug = 'trabzon',
+): Promise<HubPage | null> {
   const { data, error } = await supabase.rpc('seo_hub_page', {
     p_path: segments,
     p_limit: limit,
+    p_city_slug: citySlug,
   });
 
   if (error) {

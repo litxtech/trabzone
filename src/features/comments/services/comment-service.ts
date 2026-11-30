@@ -6,7 +6,13 @@ import { fail, ok, type Result } from '@/utils/result';
 import { uploadMedia, uploadVideoWithPoster, removeMedia } from '@/features/media/media-service';
 import type { PickedAsset } from '@/features/media/media-picker';
 
-import type { CommentContentType, CommentMediaInput, CommentNode, CommentPage } from '../types';
+import type {
+  CommentContentType,
+  CommentMediaInput,
+  CommentNode,
+  CommentPage,
+  CommentSort,
+} from '../types';
 
 const COMMENT_MEDIA_BUCKET = 'posts' as const;
 
@@ -27,12 +33,14 @@ export async function fetchCommentPage(input: {
   contentId: string;
   offset?: number;
   limit?: number;
+  sort?: CommentSort;
 }): Promise<Result<CommentPage>> {
   const { data, error } = await supabase.rpc('comment_list', {
     p_content_type: input.contentType,
     p_content_id: input.contentId,
     p_limit: input.limit ?? 20,
     p_offset: input.offset ?? 0,
+    p_sort: input.sort ?? 'supporters',
   });
 
   if (error) {

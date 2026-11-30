@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -6,7 +6,6 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -14,7 +13,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
-import { AppText, Badge, Button, Skeleton } from '@/components/ui';
+import { AppText, Badge, Button, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
 import {
   useDeleteRealEstateSavedSearch,
@@ -330,7 +329,7 @@ export default function RealEstateHomeScreen() {
         padded
         contentContainerStyle={styles.page}
         refreshControl={
-          <RefreshControl
+          <QuickRefreshControl
             refreshing={listMode ? results.isRefetching : newest.isRefetching}
             onRefresh={() => {
               void client.invalidateQueries({ queryKey: ['explore', 're-list'] });

@@ -168,12 +168,15 @@ const TIME_CRITICAL = new Set(['goal_for', 'goal_against', 'red_card', 'kickoff'
 
 export function sportsExpoMessage(item: SportsPushItem) {
   const critical = TIME_CRITICAL.has(item.kind);
+  const isAndroid = item.platform === 'android';
   return {
     to: item.token,
     title: item.title,
     body: item.body,
     data: item.data ?? {},
-    sound: item.sound ? 'default' : null,
+    // Android'de ses kanaldan gelir; yük "default" taşırsa expo-notifications
+    // bunu özel ses dosyası sanıp hata loglar (bkz. push-dispatch).
+    sound: isAndroid ? undefined : item.sound ? 'default' : null,
     priority: critical ? 'high' : 'default',
     channelId: 'sports',
     ttl: item.is_test ? 600 : critical ? 900 : 3600,

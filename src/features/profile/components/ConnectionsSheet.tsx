@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,8 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { useConnections } from '../hooks/use-profile-view';
 import { mediaPublicUrl } from '../services/media-service';
 import type { ConnectionKind } from '../services/social-service';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 
 type Props = {
   visible: boolean;
@@ -133,6 +135,9 @@ export function ConnectionsSheet({ visible, userId, kind, onClose }: Props) {
                             size={14}
                             color={theme.colors.primary}
                           />
+                        ) : null}
+                        {item.is_founder ? (
+                          <FounderBadge size={14} username={item.username} displayName={name} />
                         ) : null}
                       </View>
                       <AppText variant="caption" color="textTertiary" numberOfLines={1}>

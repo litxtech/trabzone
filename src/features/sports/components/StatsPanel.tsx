@@ -5,7 +5,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 
 import { useFixtureStats } from '../hooks/use-sports';
 import type { Fixture } from '../types';
-import { formatStat, NO_DATA, otherSide, relativeAge, STAT_ROWS, statValue } from '../utils/format';
+import { formatStat, NO_DATA, otherSide, providerLabel, relativeAge, STAT_ROWS, statValue } from '../utils/format';
 import { EmptyState, PanelError, PanelLoading, SectionCard } from './ui';
 
 /** İstatistikler: Trabzonspor her zaman solda; null değer asla 0 gösterilmez. */
@@ -84,7 +84,7 @@ export function StatsPanel({ fixture }: { fixture: Fixture }) {
         );
       })}
       <AppText variant="caption" color="textTertiary" align="center" style={styles.footer}>
-        Son güncelleme: {relativeAge(data?.updated_at ?? null)} · Veri: API-Football
+        Son güncelleme: {relativeAge(data?.updated_at ?? null)} · Veri: {providerLabel(fixture.provider)}
       </AppText>
     </SectionCard>
   );

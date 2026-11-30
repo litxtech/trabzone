@@ -1,9 +1,9 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Avatar, Screen, ScreenHeader, Skeleton, TextField } from '@/components/ui';
+import { AppText, Avatar, Screen, ScreenHeader, Skeleton, TextField, QuickRefreshControl } from '@/components/ui';
 import { SelectSheet } from '@/components/ui/SelectSheet';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useDiscoverPeople } from '@/features/discovery/hooks/use-discover';
@@ -13,6 +13,9 @@ import { useFollowingIds, useToggleFollow } from '@/features/profile/hooks/use-f
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+import { WeeklyMembersRail } from '@/features/welcome/components/WeeklyMembersRail';
+
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -56,7 +59,7 @@ export default function DiscoverScreen() {
       edges={['top', 'left', 'right']}
       scroll
       refreshControl={
-        <RefreshControl
+        <QuickRefreshControl
           refreshing={discovery.isRefetching}
           onRefresh={() => void discovery.refetch()}
           tintColor={theme.colors.primary}
@@ -136,6 +139,8 @@ export default function DiscoverScreen() {
         </Pressable>
       ) : null}
 
+      <WeeklyMembersRail />
+
       {discovery.isLoading ? (
         <View style={styles.skeletons}>
           {[0, 1, 2, 3, 4].map((key) => (
@@ -198,6 +203,9 @@ export default function DiscoverScreen() {
                       {person.is_verified ? (
                         <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
                       ) : null}
+                      {person.is_founder ? (
+                        <FounderBadge size={14} username={person.username} displayName={name} />
+                      ) : null}
                     </View>
                     <AppText variant="caption" color="textTertiary" numberOfLines={1}>
                       @{person.username}
@@ -214,7 +222,7 @@ export default function DiscoverScreen() {
                 <View style={styles.cardActions}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={isFollowing ? 'Takibi bırak' : 'Takip et'}
+                    accessibilityLabel={isFollowing ? 'Bağlantıyı kaldır' : 'Bağlantı kur'}
                     accessibilityState={{ selected: isFollowing, busy: pending }}
                     disabled={pending}
                     onPress={() => {
@@ -239,7 +247,7 @@ export default function DiscoverScreen() {
                       variant="caption"
                       color={isFollowing ? 'textSecondary' : 'primaryDeep'}
                     >
-                      {isFollowing ? 'Takip' : 'Takip et'}
+                      {isFollowing ? 'Bağlantı' : 'Bağlantı kur'}
                     </AppText>
                   </Pressable>
 

@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
@@ -8,7 +8,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 
 import { useFixtureLineups } from '../hooks/use-sports';
 import type { Fixture, LineupPlayer, PlayerPerformance, TeamLineup } from '../types';
-import { relativeAge } from '../utils/format';
+import { providerLabel, relativeAge } from '../utils/format';
 import { EmptyState, PanelError, PanelLoading, SectionCard } from './ui';
 
 type Placed = { player: LineupPlayer; x: number; y: number };
@@ -127,7 +127,7 @@ function PlayerCard({
             <>
               <View style={[styles.ratingBox, { backgroundColor: theme.colors.surfaceMuted }]}>
                 <AppText variant="caption" color="textSecondary">
-                  API-Football maç puanı
+                  Maç puanı
                 </AppText>
                 <AppText variant="h2">{perf.rating != null ? perf.rating.toFixed(1) : '—'}</AppText>
                 <AppText variant="caption" color="textTertiary">
@@ -284,7 +284,7 @@ export function LineupsPanel({ fixture, photosAllowed }: { fixture: Fixture; pho
       )}
 
       <AppText variant="caption" color="textTertiary" align="center">
-        Kaynak: {home?.source ?? away?.source ?? 'API-Football'} · Son güncelleme: {relativeAge(query.data?.updated_at ?? null)}
+        Kaynak: {home?.source ?? away?.source ?? providerLabel(fixture.provider)} · Son güncelleme: {relativeAge(query.data?.updated_at ?? null)}
       </AppText>
 
       {selected ? (

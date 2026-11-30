@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, type Href } from 'expo-router';
 import {
   Platform,
@@ -45,6 +45,8 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
       { label: 'Veri Koruma Politikası', href: '/data-protection' },
       { label: 'KVKK Aydınlatma', href: '/kvkk' },
       { label: 'Topluluk Kuralları', href: '/community-guidelines' },
+      { label: 'Telif Politikası', href: '/policy/telif-ve-icerik' },
+      { label: 'Haber İlkeleri', href: '/policy/haber-editoryal' },
       { label: 'Çerez Politikası', href: '/cookies' },
     ],
   },

@@ -1,10 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import {
   ActionSheet,
@@ -26,19 +26,20 @@ import {
 } from '@/features/marketplace/components/MarketMediaViewer';
 import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
-import { ConnectionsSheet } from '@/features/profile/components/ConnectionsSheet';
 import { ProfileContentTabs } from '@/features/profile/components/ProfileContentTabs';
 import { useToggleFollow } from '@/features/profile/hooks/use-follow';
 import {
   useCancelFriendRequest,
+  useRemoveFriend,
   useRespondFriendRequest,
   useSendFriendRequest,
 } from '@/features/profile/hooks/use-friend-requests';
-import { useProfileView } from '@/features/profile/hooks/use-profile-view';
+import { useFriendCount, useProfileView } from '@/features/profile/hooks/use-profile-view';
 import { useBlockUser, useUnblockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
-import type { ConnectionKind } from '@/features/profile/services/social-service';
 import { ChildProtectedBadge } from '@/features/safety/components/ChildProtectedBadge';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { useProfileSafetyFlags } from '@/features/safety/hooks/use-safety';
 import { useContentViewCount, useContentViewRegistration } from '@/features/views/use-content-views';
@@ -64,10 +65,12 @@ export default function PublicProfileScreen() {
     surface: 'profile',
     enabled: Boolean(profile) && !profile?.is_me,
   });
+  const friendCount = useFriendCount(profile?.id ?? null, Boolean(profile && !profile.is_me));
   const toggleFollow = useToggleFollow();
   const sendRequest = useSendFriendRequest();
   const respondRequest = useRespondFriendRequest();
   const cancelRequest = useCancelFriendRequest();
+  const removeFriend = useRemoveFriend();
   const blockUser = useBlockUser();
   const unblockUser = useUnblockUser();
   const startChat = useStartDirectConversation();
@@ -78,7 +81,6 @@ export default function PublicProfileScreen() {
   const [notificationOverride, setNotificationOverride] = useState<boolean | null>(null);
 
   const [menuOpen, setMenuOpen] = useState(false);
-  const [connections, setConnections] = useState<ConnectionKind | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   // Kapak ve profil fotoğrafı dokununca tam ekran görüntüleyicide açılır.
   const [viewer, setViewer] = useState<{ items: MarketMediaViewerItem[]; index: number } | null>(
@@ -122,6 +124,31 @@ export default function PublicProfileScreen() {
         snapshot: { username: profile.username },
       });
     }, 320);
+  };
+
+  const confirmRemoveFriend = () => {
+    if (!profile) {
+      return;
+    }
+    const name =
+      `${profile.first_name ?? ''} ${profile.last_name ?? ''}`.trim() ||
+      `@${profile.username}`;
+    Alert.alert(
+      'Bağlantıyı kaldır',
+      `${name} ile olan bağlantı kaldırılsın mı? Birbirinizin bağlantı listelerinden silinirsiniz.`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Kaldır',
+          style: 'destructive',
+          onPress: () =>
+            removeFriend.mutate(profile.id, {
+              onSuccess: () => haptics.success(),
+              onError: (error) => setActionError(error.message),
+            }),
+        },
+      ],
+    );
   };
 
   const confirmBlock = () => {
@@ -169,6 +196,7 @@ export default function PublicProfileScreen() {
     sendRequest.isPending ||
     respondRequest.isPending ||
     cancelRequest.isPending ||
+    removeFriend.isPending ||
     blockUser.isPending ||
     unblockUser.isPending;
 
@@ -302,26 +330,28 @@ export default function PublicProfileScreen() {
           )}
 
           <View style={styles.avatarRow}>
-            {isNewsPublisher ? (
-              <View
-                style={[
-                  styles.corporateAvatar,
-                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-                ]}
-              >
-                <Logo size={84} />
-              </View>
-            ) : avatarUrl ? (
-              <Pressable
-                accessibilityRole="imagebutton"
-                accessibilityLabel="Profil fotoğrafını büyüt"
-                onPress={() => openMedia('avatar', avatarUrl)}
-              >
-                <Avatar uri={avatarUrl} name={fullName} size={92} ring />
-              </Pressable>
-            ) : (
-              <Avatar name={fullName} size={92} ring />
-            )}
+            <View>
+              {isNewsPublisher ? (
+                <View
+                  style={[
+                    styles.corporateAvatar,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                  ]}
+                >
+                  <Logo size={84} />
+                </View>
+              ) : avatarUrl ? (
+                <Pressable
+                  accessibilityRole="imagebutton"
+                  accessibilityLabel="Profil fotoğrafını büyüt"
+                  onPress={() => openMedia('avatar', avatarUrl)}
+                >
+                  <Avatar uri={avatarUrl} name={fullName} size={92} ring />
+                </Pressable>
+              ) : (
+                <Avatar name={fullName} size={92} ring />
+              )}
+            </View>
             {profile.follows_me ? (
               <View
                 style={[
@@ -344,6 +374,14 @@ export default function PublicProfileScreen() {
               </AppText>
               {profile.is_verified ? (
                 <Ionicons name="checkmark-circle" size={19} color={theme.colors.primary} />
+              ) : null}
+              {profile.is_founder ? (
+                <FounderBadge
+                  size={17}
+                  username={profile.username}
+                  displayName={fullName}
+                  member={{ number: profile.founder_number, joinedAt: profile.founder_joined_at }}
+                />
               ) : null}
               {safetyFlags?.is_child_protected ? <ChildProtectedBadge /> : null}
             </View>
@@ -470,34 +508,34 @@ export default function PublicProfileScreen() {
             ) : (
               <>
                 <View style={styles.actions}>
-                  <Button
-                    label={profile.i_follow ? 'Takibi bırak' : 'Takip et'}
-                    variant={profile.i_follow ? 'outline' : 'primary'}
-                    onPress={toggleFollowAction}
-                    loading={toggleFollow.isPending}
-                    disabled={busy && !toggleFollow.isPending}
-                    leftIcon={
-                      profile.i_follow ? undefined : (
-                        <Ionicons name="person-add" size={16} color="#FFFFFF" />
-                      )
-                    }
-                    style={styles.actionButton}
-                  />
-
                   {profile.is_friend ? (
-                    <View
-                      style={[
-                        styles.friendBadge,
-                        {
-                          backgroundColor: theme.colors.successSoft,
-                          borderColor: theme.colors.success,
-                        },
-                      ]}
-                    >
-                      <Ionicons name="people" size={16} color={theme.colors.success} />
+                    <View style={styles.friendRow}>
+                      <View
+                        style={[
+                          styles.friendDot,
+                          { backgroundColor: theme.colors.successSoft },
+                        ]}
+                      >
+                        <Ionicons name="checkmark" size={12} color={theme.colors.success} />
+                      </View>
                       <AppText variant="label" color="success">
-                        Arkadaşsın
+                        Bağlantısınız
                       </AppText>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Bağlantıyı kaldır"
+                        disabled={busy}
+                        onPress={confirmRemoveFriend}
+                        hitSlop={8}
+                        style={({ pressed }) => [
+                          styles.removeFriend,
+                          { opacity: pressed || busy ? 0.6 : 1 },
+                        ]}
+                      >
+                        <AppText variant="caption" color="danger">
+                          Kaldır
+                        </AppText>
+                      </Pressable>
                     </View>
                   ) : profile.friend_request_out ? (
                     <Button
@@ -515,8 +553,11 @@ export default function PublicProfileScreen() {
                   ) : profile.friend_request_in ? (
                     <Button
                       label="İsteği kabul et"
-                      variant="secondary"
+                      variant="primary"
                       loading={respondRequest.isPending}
+                      leftIcon={
+                        <Ionicons name="person-add" size={16} color="#FFFFFF" />
+                      }
                       onPress={() =>
                         respondRequest.mutate(
                           { requestId: profile.friend_request_in as string, action: 'accepted' },
@@ -530,10 +571,13 @@ export default function PublicProfileScreen() {
                     />
                   ) : (
                     <Button
-                      label="Arkadaş ekle"
-                      variant="secondary"
+                      label="Bağlantı kur"
+                      variant="primary"
                       loading={sendRequest.isPending}
                       disabled={!profile.accepts_friend_requests}
+                      leftIcon={
+                        <Ionicons name="person-add" size={16} color="#FFFFFF" />
+                      }
                       onPress={() =>
                         sendRequest.mutate(
                           { userId: profile.id },
@@ -574,14 +618,14 @@ export default function PublicProfileScreen() {
 
                 {!profile.accepts_friend_requests && !profile.is_friend ? (
                   <AppText variant="caption" color="textTertiary" style={styles.requestNote}>
-                    Bu kullanıcı arkadaşlık isteklerini kapatmış.
+                    Bu kullanıcı bağlantı isteklerini kapatmış.
                   </AppText>
                 ) : null}
 
                 {profile.friend_request_in ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Arkadaşlık isteğini reddet"
+                    accessibilityLabel="Bağlantı isteğini reddet"
                     onPress={() =>
                       respondRequest.mutate(
                         { requestId: profile.friend_request_in as string, action: 'rejected' },
@@ -609,15 +653,14 @@ export default function PublicProfileScreen() {
             />
             <View style={[styles.statDivider, { backgroundColor: theme.colors.divider }]} />
             <Stat
-              value={profile.followers_count}
-              label="Takipçi"
-              onPress={() => setConnections('followers')}
-            />
-            <View style={[styles.statDivider, { backgroundColor: theme.colors.divider }]} />
-            <Stat
-              value={profile.following_count}
-              label="Takip"
-              onPress={() => setConnections('following')}
+              value={friendCount.data ?? 0}
+              label="Bağlantı"
+              onPress={() => {
+                haptics.tap();
+                router.push(
+                  `/connections?userId=${profile.id}&username=${encodeURIComponent(profile.username)}&owner=${profile.is_me ? '1' : '0'}` as never,
+                );
+              }}
             />
             <View style={[styles.statDivider, { backgroundColor: theme.colors.divider }]} />
             <Stat
@@ -692,13 +735,6 @@ export default function PublicProfileScreen() {
             confirmBlock();
           }
         }}
-      />
-
-      <ConnectionsSheet
-        visible={connections !== null}
-        userId={profile?.id ?? null}
-        kind={connections ?? 'followers'}
-        onClose={() => setConnections(null)}
       />
 
       {viewer ? (
@@ -833,15 +869,24 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 10, marginTop: 16 },
   actionButton: { flex: 1 },
   messageButton: { marginTop: 10 },
-  friendBadge: {
+  friendRow: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 4,
+  },
+  friendDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    borderWidth: 1,
-    borderRadius: 16,
-    minHeight: 50,
+  },
+  removeFriend: {
+    marginLeft: 'auto',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
   selfButton: { marginTop: 16 },
   requestNote: { marginTop: 6 },

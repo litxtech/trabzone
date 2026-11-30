@@ -1,17 +1,16 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
 import { useRouter } from '@/utils/router';
 
-import { AppImage, AppText, IconButton, Screen, Skeleton } from '@/components/ui';
+import { AppImage, AppText, IconButton, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { useToggleListingFavorite } from '@/features/explore/hooks/use-explore';
 import { ListingCard as RealEstateCard } from '@/features/real-estate/components/ListingCard';
 import { MarketListingCard } from '@/features/marketplace/components/MarketListingCard';
@@ -190,7 +189,7 @@ export default function MarketplaceScreen() {
         contentContainerStyle={styles.content}
         stickyHeaderIndices={[0]}
         refreshControl={
-          <RefreshControl
+          <QuickRefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
             tintColor={theme.colors.primary}

@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, StyleSheet, Switch, View } from 'react-native';
@@ -10,7 +10,15 @@ import {
   useSaveNotificationPrefs,
   useSendPushTest,
 } from '@/features/notifications/hooks/use-notification-prefs';
-import { currentPermission, registerForPush } from '@/features/notifications/push/push-registration';
+import {
+  currentPermission,
+  registerForPush,
+} from '@/features/notifications/push/push-registration';
+import {
+  LEGACY_KIND_MAP,
+  type LegacyFlag,
+  toggleLegacyCategory,
+} from '@/features/notifications/notification-kinds';
 import type {
   NotificationPrefs,
   NotificationPrefsInput,
@@ -34,14 +42,24 @@ const PERMISSION_TEXT: Record<Permission, string> = {
       : 'Bu uygulama sürümünde anlık bildirim modülü yok. Güncel sürümü yükleyin.',
 };
 
-const KIND_ROWS: { key: keyof NotificationPrefsInput; label: string; description: string }[] = [
+const KIND_ROWS: { key: LegacyFlag; label: string; description: string }[] = [
   { key: 'likes', label: 'Beğeniler', description: 'Gönderilerini beğenenler' },
   { key: 'comments', label: 'Yorumlar ve bahsetmeler', description: 'Yorumlar ve @bahsetmeler' },
-  { key: 'follows', label: 'Yeni takipçiler', description: 'Seni takip etmeye başlayanlar' },
-  { key: 'messages', label: 'Mesajlar ve gruplar', description: 'Sohbet mesajları, grup davetleri' },
+  { key: 'follows', label: 'Yeni bağlantılar', description: 'Sana bağlantı kuranlar' },
+  {
+    key: 'messages',
+    label: 'Mesajlar ve gruplar',
+    description: 'Sohbet mesajları, grup davetleri',
+  },
   { key: 'orders', label: 'Siparişler', description: 'Pazaryeri sipariş ve ilan hareketleri' },
   { key: 'support', label: 'Destek talepleri', description: 'Destek ekibinden yanıtlar' },
 ];
+
+function legacyEnabled(value: NotificationPrefsInput, key: LegacyFlag): boolean {
+  const muted = value.muted_kinds;
+  if (!muted) return Boolean(value[key]);
+  return !LEGACY_KIND_MAP[key].every((kind) => muted.includes(kind));
+}
 
 function toInput(prefs: NotificationPrefs): NotificationPrefsInput {
   return {
@@ -56,6 +74,7 @@ function toInput(prefs: NotificationPrefs): NotificationPrefsInput {
     messages: prefs.messages,
     orders: prefs.orders,
     support: prefs.support,
+    muted_kinds: prefs.muted_kinds ?? [],
   };
 }
 
@@ -83,7 +102,10 @@ export default function NotificationSettingsScreen() {
               <AppText variant="body" color="textSecondary" align="center">
                 Bildirim tercihlerini yönetmek için oturum açın.
               </AppText>
-              <Button label="Giriş yap" onPress={() => router.push(loginHref('/settings/notifications') as never)} />
+              <Button
+                label="Giriş yap"
+                onPress={() => router.push(loginHref('/settings/notifications') as never)}
+              />
             </>
           )}
         </View>
@@ -180,12 +202,19 @@ function PrefsForm() {
     test.mutate(undefined, {
       onSuccess: (result) => {
         if (result.ok) {
-          setMessage({ tone: 'ok', text: 'Test bildirimi gönderildi. Birkaç saniye içinde gelmezse izinleri kontrol edin.' });
+          setMessage({
+            tone: 'ok',
+            text: 'Test bildirimi gönderildi. Birkaç saniye içinde gelmezse izinleri kontrol edin.',
+          });
         } else {
-          setMessage({ tone: 'warn', text: 'Bu hesaba kayıtlı etkin cihaz yok. Önce bildirimlere izin verin.' });
+          setMessage({
+            tone: 'warn',
+            text: 'Bu hesaba kayıtlı etkin cihaz yok. Önce bildirimlere izin verin.',
+          });
         }
       },
-      onError: (error) => setMessage({ tone: 'warn', text: error.message || 'Test gönderilemedi.' }),
+      onError: (error) =>
+        setMessage({ tone: 'warn', text: error.message || 'Test gönderilemedi.' }),
     });
   };
 
@@ -193,15 +222,19 @@ function PrefsForm() {
 
   return (
     <Screen edges={['top', 'left', 'right']} scroll>
-      <ScreenHeader title="Bildirimler" subtitle="Uygulama içi ve anlık bildirimler" onBack={() => router.back()} />
+      <ScreenHeader
+        title="Bildirimler"
+        subtitle="Uygulama içi ve anlık bildirimler"
+        onBack={() => router.back()}
+      />
 
       <Card style={styles.card}>
         <View style={styles.switchRow}>
           <View style={styles.flex}>
             <AppText variant="bodyStrong">Anlık bildirimler</AppText>
             <AppText variant="caption" color="textSecondary">
-              Beğeni, yorum, mesaj ve siparişlerde bu cihaza bildirim gönderilir. Kapatırsanız bildirimler yalnızca
-              uygulama içi listede görünür.
+              Beğeni, yorum, mesaj ve siparişlerde bu cihaza bildirim gönderilir. Kapatırsanız
+              bildirimler yalnızca uygulama içi listede görünür.
             </AppText>
           </View>
           <Switch
@@ -231,7 +264,12 @@ function PrefsForm() {
           ) : null}
         </View>
         {permission === 'denied' && Platform.OS !== 'web' ? (
-          <Button label="Ayarlar" variant="ghost" size="sm" onPress={() => void Linking.openSettings()} />
+          <Button
+            label="Ayarlar"
+            variant="ghost"
+            size="sm"
+            onPress={() => void Linking.openSettings()}
+          />
         ) : null}
       </View>
 
@@ -241,7 +279,9 @@ function PrefsForm() {
       <Card padding={0}>
         {KIND_ROWS.map((row, index) => (
           <View key={row.key}>
-            {index > 0 ? <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} /> : null}
+            {index > 0 ? (
+              <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
+            ) : null}
             <View style={styles.row}>
               <View style={styles.flex}>
                 <AppText variant="body">{row.label}</AppText>
@@ -251,14 +291,21 @@ function PrefsForm() {
               </View>
               <Switch
                 accessibilityLabel={row.label}
-                value={Boolean(value[row.key])}
-                onValueChange={(next) => update({ [row.key]: next } as Partial<NotificationPrefsInput>)}
+                value={legacyEnabled(value, row.key)}
+                onValueChange={(next) => update(toggleLegacyCategory(value, row.key, next))}
                 trackColor={{ true: theme.colors.primary, false: theme.colors.border }}
               />
             </View>
           </View>
         ))}
       </Card>
+
+      <Button
+        label="Tüm bildirim türlerini yönet"
+        variant="outline"
+        size="sm"
+        onPress={() => router.push('/notification-settings' as never)}
+      />
 
       <AppText variant="overline" color="textTertiary" style={styles.sectionTitle}>
         SES VE SESSİZ SAATLER
@@ -283,7 +330,8 @@ function PrefsForm() {
           <View style={styles.flex}>
             <AppText variant="body">Sessiz saatler</AppText>
             <AppText variant="caption" color="textTertiary">
-              Bu saatlerde push gönderilmez; bildirimler uygulama içi listede kalır. Güvenlik uyarıları muaftır.
+              Bu saatlerde push gönderilmez; bildirimler uygulama içi listede kalır. Güvenlik
+              uyarıları muaftır.
             </AppText>
           </View>
           <Switch
@@ -338,8 +386,8 @@ function PrefsForm() {
       />
 
       <AppText variant="caption" color="textTertiary" style={styles.note}>
-        Deprem ve Trabzonspor bildirimleri kendi ekranlarından yönetilir. Tercihler hesabınıza bağlıdır; aynı hesabı
-        kullandığınız tüm cihazlarda geçerlidir.
+        Deprem ve Trabzonspor bildirimleri kendi ekranlarından yönetilir. Tercihler hesabınıza
+        bağlıdır; aynı hesabı kullandığınız tüm cihazlarda geçerlidir.
       </AppText>
 
       <SelectSheet

@@ -1,17 +1,21 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
+import { useActiveCall } from '@/features/calls/active-call-context';
 import {
   notificationQueryKeys,
 } from '@/features/notifications/services/notifications-service';
 import { useNotificationRealtime, useUnreadNotifications } from '@/features/notifications/hooks/use-notifications';
+import { isWebOnlyRoute } from '@/features/notifications/notification-target';
 import { supabase } from '@/services/supabase/client';
-import { useAuthStatus } from '@/stores/auth-store';
+import { useAuthStatus, useAuthStore } from '@/stores/auth-store';
+import { switchToAccount } from '@/features/accounts/account-sessions';
 
 import {
   ensureNotificationChannels,
+  maybePromptPushPermission,
   notificationsModule,
   refreshPushRegistration,
   syncBadgeCount,
@@ -27,6 +31,13 @@ function notificationIdFrom(data: unknown): string | null {
   return typeof id === 'string' && id.length > 0 ? id : null;
 }
 
+/** Push yükündeki hedef hesap: `user_id` (yeni) veya `target_user_id` (eski). */
+function targetUserIdFrom(data: unknown): string | null {
+  const record = data as { user_id?: unknown; target_user_id?: unknown } | null;
+  const uid = record?.user_id ?? record?.target_user_id;
+  return typeof uid === 'string' && uid.length > 0 ? uid : null;
+}
+
 type ResponseLike = {
   notification: {
     request: {
@@ -35,6 +46,17 @@ type ResponseLike = {
     };
   };
 };
+
+type PendingNav = {
+  target: string;
+  targetUid: string | null;
+  notificationId: string | null;
+};
+
+// Hesap değişiminde router ağacı user.id ile yeniden mount edilir; bekleyen
+// bildirim yönlendirmesi bu yüzden bileşen ref'i yerine modül düzeyinde
+// tutulur, aksi hâlde remount'ta kaybolurdu.
+let pendingNav: PendingNav | null = null;
 
 /**
  * Push bildirimlerinin uygulama tarafı:
@@ -50,17 +72,31 @@ type ResponseLike = {
  *  - Soğuk açılışta bildirime dokunulduysa hedef, oturum durumu netleşene
  *    kadar bekletilir; erken yönlendirme giriş ekranına düşmez.
  */
+/** `/call/:id` rotasından arama kimliğini çıkarır. */
+function callIdFromRoute(route: string): string | null {
+  if (!route.startsWith('/call/')) {
+    return null;
+  }
+  const id = route.slice('/call/'.length).split(/[?#]/)[0];
+  return id || null;
+}
+
 export function PushBridge() {
   const status = useAuthStatus();
   const queryClient = useQueryClient();
   const unread = useUnreadNotifications();
+  const activeCall = useActiveCall();
   const statusRef = useRef(status);
-  const pendingRoute = useRef<string | null>(null);
+  const activeCallRef = useRef(activeCall);
   const lastBadge = useRef<number | null>(null);
 
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
 
   // Sunucu tek doğruluk kaynağı: okunmamış sayısı değiştiğinde rozeti eşitle.
   // (Realtime + mark-read invalidasyonları bu query'yi tetikler.)
@@ -107,33 +143,68 @@ export function PushBridge() {
       if (id) handled.add(id);
 
       const data = response.notification.request.content.data;
-
-      // Dokunulan bildirim okundu sayılır: rozet ve in-app sayaç hemen düşer.
       const notificationId = notificationIdFrom(data);
-      if (notificationId) {
-        void supabase
-          .rpc('notifications_mark_read', { p_ids: [notificationId] })
-          .then(() => {
-            void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.unread });
-            void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.list });
-          });
-      }
-
       const route = routeFrom(data);
       if (!route) return;
 
-      if (statusRef.current === 'booting') {
-        pendingRoute.current = route;
-        return;
-      }
-      // Stack henüz hazır olmayabilir; bir sonraki tura bırakılır.
-      setTimeout(() => {
+      // Yönetim paneli yalnızca web derlemesinde bulunur. Native uygulamada
+      // `/admin/*` hedefi kök adrese (ana sayfaya) savruluyordu; bu tür
+      // bildirimlere dokununca doğrudan bildirim listesi açılır.
+      const target = Platform.OS !== 'web' && isWebOnlyRoute(route) ? '/notifications' : route;
+      const targetUid = targetUserIdFrom(data);
+
+      // Bildirime dokunulan hesap aktif değilse önce hesaba geçilir; ancak
+      // doğru oturumla "okundu" işaretlenebilir ve doğru içerik açılır.
+      const markReadAndNavigate = () => {
+        if (notificationId) {
+          void supabase
+            .rpc('notifications_mark_read', { p_ids: [notificationId] })
+            .then(() => {
+              void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.unread });
+              void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.list });
+            });
+        }
+        // Stack henüz hazır olmayabilir; bir sonraki tura bırakılır.
+        setTimeout(() => {
+          try {
+            router.push(target as never);
+          } catch {
+            // Yönlendirme başarısızsa kullanıcı uygulamada kalır.
+          }
+        }, 0);
+      };
+
+      const proceedToLogin = () => {
         try {
-          router.push(route as never);
+          router.push(`/login?next=${encodeURIComponent(target)}` as never);
         } catch {
           // Yönlendirme başarısızsa kullanıcı uygulamada kalır.
         }
-      }, 0);
+      };
+
+      if (statusRef.current === 'booting') {
+        pendingNav = { target, targetUid, notificationId };
+        return;
+      }
+
+      if (statusRef.current === 'authenticated' && targetUid) {
+        const activeUid = useAuthStore.getState().session?.user?.id ?? null;
+        if (activeUid && activeUid !== targetUid) {
+          // Yönlendirme, hesap değişiminin tetiklediği remount SONRASINDA
+          // tüketilir; aksi hâlde eski router ağacına yazılıp silinirdi.
+          pendingNav = { target, targetUid, notificationId };
+          void switchToAccount(targetUid, queryClient).then((result) => {
+            if (!result.ok) {
+              // Hesap bu cihazda yok: bekleyen yönlendirmeyi girişe çevir.
+              pendingNav = null;
+              proceedToLogin();
+            }
+          });
+          return;
+        }
+      }
+
+      markReadAndNavigate();
     };
 
     void Notifications.getLastNotificationResponseAsync()
@@ -149,9 +220,17 @@ export function PushBridge() {
 
     // Ön planda gelen bildirim de sayacı tazeler (push yükündeki badge'e ek
     // olarak sunucu sayısı doğrulanır).
-    const receivedSub = Notifications.addNotificationReceivedListener(() => {
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
       void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.unread });
       void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.list });
+
+      // Uygulama açıkken gelen arama, bildirime dokunmayı beklemeden kart
+      // olarak açılır. Devam eden bir arama varsa yeni halka kartı ezmez.
+      const route = routeFrom(notification.request.content.data);
+      const callId = route ? callIdFromRoute(route) : null;
+      if (callId && !activeCallRef.current.hasActiveCall) {
+        activeCallRef.current.attach(callId);
+      }
     });
 
     // Yalnızca native token üretildiğinde tetiklenir; Expo token'ı yeniden
@@ -168,23 +247,61 @@ export function PushBridge() {
     };
   }, [queryClient]);
 
-  // Oturum durumu netleşince bekleyen bildirim hedefi açılır.
+  // Oturum durumu netleşince (ve hesap değişimiyle yeniden mount olunca)
+  // bekleyen bildirim hedefi açılır; hedef başka bir hesaba aitse önce
+  // o hesaba geçilir. Mount'ta da çalışır: soğuk açılış ve hesap
+  // değiştirme akışlarının ikisi de buradan geçer.
   useEffect(() => {
     if (status === 'booting') return;
-    const route = pendingRoute.current;
-    if (!route) return;
-    pendingRoute.current = null;
-    try {
-      router.push(route as never);
-    } catch {
-      // Hedef geçersizse yok sayılır.
+    const pending = pendingNav;
+    if (!pending) return;
+    pendingNav = null;
+
+    const markReadAndNavigate = () => {
+      if (pending.notificationId) {
+        void supabase
+          .rpc('notifications_mark_read', { p_ids: [pending.notificationId] })
+          .then(() => {
+            void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.unread });
+            void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.list });
+          });
+      }
+      try {
+        router.push(pending.target as never);
+      } catch {
+        // Hedef geçersizse yok sayılır.
+      }
+    };
+
+    if (status === 'authenticated' && pending.targetUid) {
+      const activeUid = useAuthStore.getState().session?.user?.id ?? null;
+      if (activeUid && activeUid !== pending.targetUid) {
+        void switchToAccount(pending.targetUid, queryClient).then((result) => {
+          if (result.ok) {
+            // Başarılı geçiş yeniden mount tetikler; yönlendirme yeni
+            // örnek tarafından tüketilsin diye beklemeye geri konur.
+            pendingNav = pending;
+          } else {
+            try {
+              router.push(`/login?next=${encodeURIComponent(pending.target)}` as never);
+            } catch {
+              // Yönlendirme başarısızsa yok sayılır.
+            }
+          }
+        });
+        return;
+      }
     }
-  }, [status]);
+
+    markReadAndNavigate();
+  }, [status, queryClient]);
 
   useEffect(() => {
     if (status !== 'authenticated') return;
 
-    void refreshPushRegistration();
+    // İlk girişte bildirim izni istenir (tek seferlik); sonrasında
+    // kayıt yalnızca sessiz tazelenir.
+    void maybePromptPushPermission();
     void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.unread });
 
     // Arka plandan dönen uygulama kaydı tazeler (token süresi/izin değişimi)

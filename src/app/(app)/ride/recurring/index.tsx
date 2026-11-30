@@ -1,10 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
-import { Alert, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Button, Skeleton } from '@/components/ui';
+import { AppText, Button, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
 import { errorMessage } from '@/services/errors';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -195,7 +195,7 @@ export default function RideRecurringScreen() {
       scroll
       padded
       refreshControl={
-        <RefreshControl
+        <QuickRefreshControl
           refreshing={recurring.isRefetching}
           onRefresh={() => void recurring.refetch()}
           tintColor={theme.colors.primary}

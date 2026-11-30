@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { usePathname, useRouter, type Href } from 'expo-router';
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import {

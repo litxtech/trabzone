@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -18,13 +18,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppText, Avatar } from '@/components/ui';
+import { AppText, Avatar, Button } from '@/components/ui';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
 import { MAP_KIND_ICON, MAP_KIND_LABEL } from '../constants';
-import type { MapMode, MapPoint } from '../types';
+import type { MapCamera, MapMode, MapPoint } from '../types';
+import { haversineMeters } from '../utils/geo';
 import { formatRelativeTime, markerTone, toneColor } from '../utils/map-theme';
 import { MapPointCard } from './MapPointCard';
 
@@ -36,6 +37,16 @@ const MODE_EMPTY: Record<MapMode, string> = {
   explore: 'Bu bölgede keşfedilecek işaret yok. Başka bir bölgeye kaydırarak dene.',
   support: 'Yakınlarda yardım talebi bulunmuyor.',
 };
+
+/** "850 m" / "1,4 km" — liste satırlarında harita merkezine uzaklık. */
+function formatDistance(meters: number): string {
+  if (meters < 1000) {
+    const rounded = Math.round(meters / 10) * 10;
+    return rounded < 100 ? '<100 m' : `${rounded} m`;
+  }
+  const km = meters / 1000;
+  return `${km >= 10 ? Math.round(km) : km.toFixed(1).replace('.', ',')} km`;
+}
 
 /**
  * Haritanın altındaki ortak keşif paneli.
@@ -60,6 +71,8 @@ export function MapDiscoveryPanel({
   mode,
   radiusKm,
   updatedAt,
+  center,
+  onLocate,
 }: {
   state: PanelState;
   onChangeState: (state: PanelState) => void;
@@ -76,13 +89,19 @@ export function MapDiscoveryPanel({
   mode: MapMode;
   radiusKm: number;
   updatedAt?: string | null;
+  /** Uzaklıkların ölçüldüğü merkez (haritanın son sabitlenen kamerasi). */
+  center: MapCamera;
+  /** Boş durumda "Konumuma git" kısayolu; verilmezse gösterilmez. */
+  onLocate?: () => void;
 }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
 
   const heights = useMemo(() => {
-    const compact = 118 + Math.max(insets.bottom, 8);
+    // Kompakt durum yalnizca baslik satirini gosterir; eski 118px'lik
+    // yukseklik kapali panelde ~45px bos alan birakip haritayi kapatiyordu.
+    const compact = 74 + Math.max(insets.bottom, 8);
     const half = Math.min(windowHeight * 0.47, 420);
     const expanded = Math.min(windowHeight * 0.78, 680);
     return {
@@ -142,7 +161,27 @@ export function MapDiscoveryPanel({
   const animatedStyle = useAnimatedStyle(() => ({ height: animatedHeight.get() }));
 
   const summary = `${counts.friends} arkadaş · ${counts.rides} yolculuk`;
-  const nearby = points.filter((point) => point.kind !== 'cluster');
+  // Yakındakiler listesi harita merkezine uzaklığa göre sıralanır; her satırda
+  // mesafe görünür. Küme işaretleri listeye girmez.
+  const nearby = useMemo(
+    () =>
+      points
+        .filter((point) => point.kind !== 'cluster')
+        .map((point) => ({ point, distance: haversineMeters(center, point) }))
+        .sort((a, b) => a.distance - b.distance),
+    [points, center],
+  );
+
+  // "Şu an haritada" şeridi: konum paylaşan arkadaşlar, en güncel önce.
+  // Hayalet modundakiler zaten sunucudan gelmez; burada ek filtre gerekmez.
+  const onlineFriends = useMemo(
+    () =>
+      points
+        .filter((point) => point.kind === 'friend')
+        .sort((a, b) => Date.parse(b.updatedAt ?? '') - Date.parse(a.updatedAt ?? ''))
+        .slice(0, 12),
+    [points],
+  );
 
   return (
     <Animated.View
@@ -178,9 +217,14 @@ export function MapDiscoveryPanel({
             style={styles.headerRow}
           >
             <View style={styles.flex}>
-              <AppText variant="bodyStrong" numberOfLines={1}>
-                {selected ? (MAP_KIND_LABEL[selected.kind] ?? 'Seçili işaret') : 'Yakınındakiler'}
-              </AppText>
+              <View style={styles.titleRow}>
+                {!selected && counts.friends > 0 ? (
+                  <View style={[styles.liveDot, { backgroundColor: theme.colors.success }]} />
+                ) : null}
+                <AppText variant="bodyStrong" numberOfLines={1}>
+                  {selected ? (MAP_KIND_LABEL[selected.kind] ?? 'Seçili işaret') : 'Yakınındakiler'}
+                </AppText>
+              </View>
               <AppText variant="caption" color="textSecondary" numberOfLines={1}>
                 {selected
                   ? selected.title
@@ -220,6 +264,42 @@ export function MapDiscoveryPanel({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
+          {!selected && onlineFriends.length > 0 ? (
+            <View style={styles.presence}>
+              <AppText variant="caption" color="textTertiary" style={styles.presenceLabel}>
+                Şu an haritada
+              </AppText>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.presenceRow}
+              >
+                {onlineFriends.map((friend) => (
+                  <Pressable
+                    key={friend.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${friend.title} konumunu göster`}
+                    onPress={() => {
+                      haptics.tap();
+                      onSelectPoint(friend);
+                    }}
+                    style={styles.presenceItem}
+                  >
+                    <Avatar
+                      uri={
+                        mediaPublicUrl('avatar', friend.avatarPath) ?? friend.avatarUrl ?? null
+                      }
+                      name={friend.title}
+                      size={36}
+                    />
+                    <AppText variant="caption" color="textSecondary" numberOfLines={1} style={styles.presenceName}>
+                      {friend.title.split(' ')[0]}
+                    </AppText>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
           {selected ? (
             <MapPointCard
               point={selected}
@@ -256,10 +336,19 @@ export function MapDiscoveryPanel({
               <AppText variant="caption" color="textSecondary" align="center">
                 {MODE_EMPTY[mode]}
               </AppText>
+              {onLocate ? (
+                <Button
+                  label="Konumuma git"
+                  variant="secondary"
+                  size="sm"
+                  fullWidth={false}
+                  onPress={onLocate}
+                />
+              ) : null}
             </View>
           ) : (
             <View style={styles.list}>
-              {nearby.map((point) => {
+              {nearby.map(({ point, distance }) => {
                 const tone = toneColor(theme, markerTone(point.kind));
                 const avatar =
                   point.kind === 'friend'
@@ -303,6 +392,9 @@ export function MapDiscoveryPanel({
                         {point.subtitle ?? MAP_KIND_LABEL[point.kind]}
                       </AppText>
                     </View>
+                    <AppText variant="caption" color="textTertiary" style={styles.distance}>
+                      {formatDistance(distance)}
+                    </AppText>
                     <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
                   </Pressable>
                 );
@@ -332,6 +424,13 @@ const styles = StyleSheet.create({
   grabber: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 6 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 10 },
   flex: { flex: 1 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  liveDot: { width: 7, height: 7, borderRadius: 4 },
+  presence: { gap: 8, paddingBottom: 10 },
+  presenceLabel: { textTransform: 'uppercase', letterSpacing: 0.4 },
+  presenceRow: { gap: 10, paddingRight: 8 },
+  presenceItem: { alignItems: 'center', gap: 4, width: 48 },
+  presenceName: { textAlign: 'center' },
   chevron: {
     width: 28,
     height: 28,
@@ -357,6 +456,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  distance: { minWidth: 44, textAlign: 'right' },
   centerBox: { alignItems: 'center', gap: 8, paddingVertical: 22, paddingHorizontal: 12 },
   retry: {
     paddingHorizontal: 14,

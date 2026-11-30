@@ -1,14 +1,15 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Screen, ScreenHeader } from '@/components/ui';
+import { AppText, Screen, ScreenHeader, Skeleton } from '@/components/ui';
 import { CommentsSheet } from '@/features/comments/components/CommentsSheet';
 import { PostCard } from '@/features/feed/components/PostCard';
 import { usePost } from '@/features/feed/hooks/use-feed';
 import { NewsReaderScreen } from '@/features/news/components/NewsReaderScreen';
+import { NewsReaderSkeleton } from '@/features/news/components/NewsReaderSkeleton';
 import { useNewsDetail } from '@/features/news/hooks/use-news-reader';
 import { useContentViewRegistration } from '@/features/views/use-content-views';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -20,13 +21,15 @@ export default function PostDetailScreen() {
   const postId = typeof params.id === 'string' ? params.id : '';
   const initialCommentId = typeof params.comment === 'string' ? params.comment : undefined;
 
+  // Akış/profil önbelleğinde kayıt varsa `placeholderData` ile ilk karede boyanır;
+  // RPC yanıtı geldiğinde aynı kart yerinde tazelenir.
   const post = usePost(postId);
-  // Yalnızca haber gönderilerinde ağır `news_post_detail` çağrısı yapılır;
-  // normal gönderiler detay ekranını ikinci bir tur beklemeden açar. Gönderi
-  // henüz önbellekte yoksa (derin bağlantı) çağrı gönderiyle paralel başlar,
-  // aksi hâlde haber detayı için iki tur üst üste beklenirdi.
+  // Ağır `news_post_detail` çağrısı yalnızca haber olduğu bilindiğinde ya da
+  // hiç önbellek yokken (derin bağlantı) başlatılır. Normal gönderilerde ikinci
+  // bir tur beklenmez.
   const isNewsPost = Boolean(post.data?.news || post.data?.source);
-  const news = useNewsDetail(postId, isNewsPost || post.isPending);
+  const news = useNewsDetail(postId, isNewsPost || !post.data);
+
   // Detay ekranı gerçekten yüklendiğinde tekil görüntüleme kaydedilir.
   useContentViewRegistration({
     type: 'post',
@@ -42,14 +45,20 @@ export default function PostDetailScreen() {
     return <NewsReaderScreen detail={news.data} initialCommentsOpen={Boolean(initialCommentId)} />;
   }
 
+  // Haber olduğu biliniyor ama gövde henüz gelmedi: okuyucu düzenini akıştan
+  // bilinen başlık/görselle hemen kur, gövdeyi arka planda tamamla.
+  if (isNewsPost && !news.isError) {
+    return (
+      <NewsReaderSkeleton postId={postId} cachedPost={post.data} onBack={() => router.back()} />
+    );
+  }
+
   return (
     <Screen edges={['top', 'left', 'right', 'bottom']} scroll keyboardAware>
       <ScreenHeader title="Gönderi" onBack={() => router.back()} />
 
-      {post.isLoading || (post.data && news.isLoading) ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={theme.colors.primary} />
-        </View>
+      {post.isLoading ? (
+        <PostDetailSkeleton />
       ) : !post.data ? (
         <View style={styles.empty}>
           <Ionicons name="alert-circle-outline" size={28} color={theme.colors.textSecondary} />
@@ -106,9 +115,36 @@ export default function PostDetailScreen() {
   );
 }
 
+/**
+ * Kart iskeleti. Önceden tam ekran tek bir spinner gösteriliyordu; yükleme
+ * bitince ekran sıfırdan kuruluyordu. İskelet aynı düzeni önceden kurduğu için
+ * geçiş daha kısa hissedilir ve başlık/geri tuşu hemen kullanılabilir olur.
+ */
+function PostDetailSkeleton() {
+  return (
+    <View style={styles.skeleton}>
+      <View style={styles.skeletonHead}>
+        <Skeleton height={42} width={42} radius={21} />
+        <View style={styles.skeletonHeadText}>
+          <Skeleton height={12} width="45%" radius={4} />
+          <Skeleton height={10} width="30%" radius={4} />
+        </View>
+      </View>
+      <View style={styles.skeletonBody}>
+        <Skeleton height={14} width="92%" radius={4} />
+        <Skeleton height={14} width="78%" radius={4} />
+      </View>
+      <Skeleton height={220} radius={18} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  loading: { paddingVertical: 40, alignItems: 'center' },
   empty: { paddingVertical: 40, alignItems: 'center', gap: 10 },
+  skeleton: { paddingTop: 8, gap: 12 },
+  skeletonHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  skeletonHeadText: { gap: 6 },
+  skeletonBody: { gap: 8 },
   commentCta: {
     marginTop: 12,
     borderWidth: StyleSheet.hairlineWidth,

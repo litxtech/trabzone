@@ -25,11 +25,41 @@ import {
 } from './district-credits.ts';
 import { NEWS_STYLE_RULES, isPageChromeHeavy, polishNewsText, stripSourceCredits } from '../_shared/news-style.ts';
 
-const DISTRICTS = [
+// Varsayılan şehir bağlamı: Trabzon. Diğer şehirlerin ilçe listesi çalışma
+// başlangıcında `ai_news_run_begin` yanıtındaki `city.districts` ile gelir.
+const TRABZON_DISTRICTS = [
   'Ortahisar', 'Akçaabat', 'Yomra', 'Arsin', 'Araklı', 'Sürmene', 'Of', 'Çaykara',
   'Dernekpazarı', 'Hayrat', 'Maçka', 'Düzköy', 'Vakfıkebir', 'Beşikdüzü', 'Çarşıbaşı',
   'Şalpazarı', 'Tonya', 'Köprübaşı',
 ];
+
+// Şehir başına etkin kategori listesi. Trabzon'a özgü kategoriler
+// (trabzonspor, ilçe listesi, fındık-çay) diğer şehirlere açılmaz;
+// onların gündemi 'sehir-gundem' altında toplanır.
+const TRABZON_CATEGORY_SLUGS = [
+  'son-dakika', 'trabzon-gundem', 'ilce-haberleri', 'trabzonspor', 'spor', 'belediye',
+  'valilik-kamu', 'ekonomi', 'is-dunyasi', 'emlak-sehircilik', 'ulasim', 'trafik',
+  'egitim', 'saglik', 'turizm', 'kultur-sanat', 'etkinlikler', 'cevre-doga', 'tarim',
+  'findik-cay', 'altyapi', 'elektrik-su-kesintisi', 'hava-doga-olaylari', 'yerel-yasam', 'diger',
+];
+
+const CITY_CATEGORY_SLUGS = [
+  'son-dakika', 'sehir-gundem', 'spor', 'belediye', 'valilik-kamu', 'ekonomi',
+  'is-dunyasi', 'ulasim', 'trafik', 'egitim', 'saglik', 'turizm', 'kultur-sanat',
+  'etkinlikler', 'cevre-doga', 'tarim', 'altyapi', 'elektrik-su-kesintisi',
+  'hava-doga-olaylari', 'yerel-yasam', 'diger',
+];
+
+function categorySlugsFor(citySlug: string): string[] {
+  return citySlug === 'trabzon' ? TRABZON_CATEGORY_SLUGS : CITY_CATEGORY_SLUGS;
+}
+
+function defaultCategoryFor(citySlug: string): string {
+  return citySlug === 'trabzon' ? 'trabzon-gundem' : 'sehir-gundem';
+}
+
+// İlçe fotoğraf arşivi (districtPhoto/DISTRICT_SLUGS) yalnızca Trabzon
+// içindir; diğer şehirlerde lisanslı görsel araması kullanılır.
 
 // Haber görselleri ilçenin kendi fotoğrafından seçilir. Dosyalar `posts`
 // kovasında `ai-news/districts/<slug>.jpg` altında tutulur.
@@ -66,12 +96,7 @@ function districtPhoto(district: string | null): {
   };
 }
 
-const CATEGORY_SLUGS = [
-  'son-dakika', 'trabzon-gundem', 'ilce-haberleri', 'trabzonspor', 'spor', 'belediye',
-  'valilik-kamu', 'ekonomi', 'is-dunyasi', 'emlak-sehircilik', 'ulasim', 'trafik',
-  'egitim', 'saglik', 'turizm', 'kultur-sanat', 'etkinlikler', 'cevre-doga', 'tarim',
-  'findik-cay', 'altyapi', 'elektrik-su-kesintisi', 'hava-doga-olaylari', 'yerel-yasam', 'diger',
-];
+const CATEGORY_SLUGS = TRABZON_CATEGORY_SLUGS;
 
 // Yüksek risk: otomatik yayın asla yapılmaz. Modelin "düşük risk" demesi bunu düşürmez.
 const RISK_C_TERMS = [
@@ -95,10 +120,6 @@ const RISK_B_TERMS = [
 ];
 
 type Json = Record<string, unknown>;
-
-// Görsel sağlayıcısı bir çalışma içinde yanıt vermezse her aday için
-// tekrar denenmez; bu, çalışma süresini ve hata gürültüsünü azaltır.
-const MEDIA_PROVIDER_FAILURES = new Set<string>();
 
 type Settings = {
   max_events_per_run: number;
@@ -206,8 +227,23 @@ async function loadEditorial(): Promise<EditorialSettings> {
 }
 
 
+type CityContext = {
+  id: string | null;
+  slug: string;
+  name: string;
+  districts: string[];
+};
+
+const DEFAULT_CITY: CityContext = {
+  id: null,
+  slug: 'trabzon',
+  name: 'Trabzon',
+  districts: TRABZON_DISTRICTS,
+};
+
 type RunContext = {
   runId: string | null;
+  city: CityContext;
   settings: Settings;
   editorial: EditorialSettings;
   budgetExhausted: boolean;
@@ -271,6 +307,7 @@ type EventInfo = {
 
 type BeginPayload = {
   run_id: string;
+  city?: { id?: string; slug?: string; name?: string; districts?: string[] } | null;
   settings: Settings;
   topics: Array<{ id: string; query: string; kind: string; priority: number }>;
   publisher: Json | null;
@@ -378,7 +415,7 @@ function salvageJsonFields(text: string): Json {
     const value = stringField(key);
     if (value !== null) out[key] = value;
   }
-  for (const key of ['trabzon_relevant']) {
+  for (const key of ['city_relevant', 'trabzon_relevant']) {
     const value = booleanField(key);
     if (value !== null) out[key] = value;
   }
@@ -770,104 +807,6 @@ async function fetchPage(ctx: RunContext, url: string): Promise<string> {
   ).slice(0, 40000);
 }
 
-/** JPEG APP1/COM segmentlerini (EXIF, yorum) kaldırır; konum bilgisi sızmaz. */
-function stripJpegMetadata(bytes: Uint8Array): Uint8Array {
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes;
-
-  const chunks: Uint8Array[] = [bytes.slice(0, 2)];
-  let offset = 2;
-
-  while (offset + 4 <= bytes.length) {
-    if (bytes[offset] !== 0xff) {
-      chunks.push(bytes.slice(offset));
-      break;
-    }
-    const marker = bytes[offset + 1];
-    // Tarama (SOS) sonrası entropy-coded veri: kalanı olduğu gibi kopyala.
-    if (marker === 0xda) {
-      chunks.push(bytes.slice(offset));
-      break;
-    }
-    if (marker === 0xff) {
-      offset += 1;
-      continue;
-    }
-    if (marker === 0xd9) {
-      chunks.push(bytes.slice(offset, offset + 2));
-      break;
-    }
-    const length = (bytes[offset + 2] << 8) | bytes[offset + 3];
-    if (length < 2) {
-      chunks.push(bytes.slice(offset));
-      break;
-    }
-    const end = offset + 2 + length;
-    if (end > bytes.length) {
-      chunks.push(bytes.slice(offset));
-      break;
-    }
-    const isMetadata = marker === 0xe1 || marker === 0xfe || marker === 0xed;
-    if (!isMetadata) chunks.push(bytes.slice(offset, end));
-    offset = end;
-  }
-
-  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const output = new Uint8Array(total);
-  let cursor = 0;
-  for (const chunk of chunks) {
-    output.set(chunk, cursor);
-    cursor += chunk.length;
-  }
-  return output;
-}
-
-function imageExtension(contentType: string, url: string): string {
-  if (contentType.includes('png')) return 'png';
-  if (contentType.includes('webp')) return 'webp';
-  if (/\.png(\?|$)/i.test(url)) return 'png';
-  if (/\.webp(\?|$)/i.test(url)) return 'webp';
-  return 'jpg';
-}
-
-async function uploadToPosts(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
-  const response = await fetch(`${supabaseUrl()}/storage/v1/object/posts/${path}`, {
-    method: 'POST',
-    headers: {
-      ...keyHeaders(serviceKey()),
-      'Content-Type': contentType,
-      'x-upsert': 'true',
-      'cache-control': 'public, max-age=31536000, immutable',
-    },
-    body: bytes,
-  });
-  if (!response.ok) {
-    throw new Error(`storage_upload_${response.status}: ${preview(await response.text())}`);
-  }
-}
-
-function sameSite(imageUrl: string, sourceDomain: string): boolean {
-  try {
-    const host = new URL(imageUrl).hostname.toLowerCase().replace(/^www\./, '');
-    const domain = sourceDomain.toLowerCase().replace(/^www\./, '');
-    return host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`);
-  } catch {
-    return false;
-  }
-}
-
-function extractOgImage(html: string): string | null {
-  const patterns = [
-    /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i,
-    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
-    /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
-  ];
-  for (const pattern of patterns) {
-    const match = html.match(pattern);
-    if (match?.[1]) return match[1].trim();
-  }
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // Lisanslı gerçek fotoğraf arama (Openverse + Wikimedia Commons)
 // ---------------------------------------------------------------------------
@@ -1052,67 +991,6 @@ async function searchWikimediaCommons(query: string): Promise<LicensedPhoto[]> {
   return photos;
 }
 
-/**
- * Olayla ilişkisi ve lisansı doğrulanmış gerçek fotoğraf arar.
- * Eşleşme eşiği altındaki görseller kullanılmaz; uydurma görsel üretilmez.
- */
-async function findLicensedPhoto(
-  ctx: RunContext,
-  title: string,
-  district: string | null,
-  category: string,
-): Promise<LicensedPhoto | null> {
-  const queries = [
-    `${title} ${district ?? 'Trabzon'}`.slice(0, 120),
-    `${district ?? 'Trabzon'} ${category.replace(/-/g, ' ')}`,
-    `${district ?? 'Trabzon'} Trabzon`,
-  ];
-
-  for (const query of queries) {
-    // Sağlayıcılar paralel denenir; biri yanıt vermezse diğeri devam eder.
-    const providers = [searchOpenverse, searchWikimediaCommons].filter(
-      (provider) => !MEDIA_PROVIDER_FAILURES.has(provider.name),
-    );
-    const settled = await Promise.allSettled(providers.map((provider) => provider(query)));
-
-    const collected: LicensedPhoto[] = [];
-    settled.forEach((outcome, index) => {
-      if (outcome.status === 'fulfilled') {
-        collected.push(...outcome.value);
-      } else {
-        // Aynı sağlayıcı için her adayda tekrar tekrar hata kaydetme.
-        const name = providers[index]?.name ?? 'media_provider';
-        if (!MEDIA_PROVIDER_FAILURES.has(name)) {
-          MEDIA_PROVIDER_FAILURES.add(name);
-          void logError(ctx, 'media', 'media_search_failed', String(outcome.reason), { query });
-        }
-      }
-    });
-
-    const scored = collected
-      .map((photo) => ({
-        ...photo,
-        matchScore: photoMatchScore(title, district, `${photo.description} ${photo.credit}`),
-      }))
-      .filter((photo) => {
-        // Yalnızca ilçe adının geçmesi yetmez: görsel açıklamasında olay
-        // başlığından en az bir ayırt edici kelime bulunmalıdır. Aksi halde
-        // eski veya başka olaya ait fotoğraf yanıltıcı biçimde kullanılabilir.
-        const haystack = `${photo.description} ${photo.credit}`.toLocaleLowerCase('tr-TR');
-        const titleHits = photoTokens(title).filter((token) => haystack.includes(token)).length;
-        return titleHits >= 1 && photo.matchScore >= Math.max(0.75, ctx.settings.min_media_match);
-      })
-      .sort((a, b) => b.matchScore - a.matchScore);
-
-    if (scored.length > 0) {
-      return scored[0];
-    }
-  }
-
-  return null;
-}
-
-
 // ---------------------------------------------------------------------------
 // Sınıflandırma yardımcıları
 // ---------------------------------------------------------------------------
@@ -1142,29 +1020,38 @@ function maxRisk(a: string, b: string): 'A' | 'B' | 'C' {
   return order[riskA] >= order[riskB] ? riskA : riskB;
 }
 
-function normalizeDistrict(value: unknown): string | null {
+function normalizeDistrict(value: unknown, districts: string[]): string | null {
   const text = asString(value).toLocaleLowerCase('tr-TR');
   if (!text) return null;
-  const found = DISTRICTS.find(
+  const found = districts.find(
     (district) => district.toLocaleLowerCase('tr-TR') === text,
   );
   if (found) return found;
-  return DISTRICTS.find((district) => text.includes(district.toLocaleLowerCase('tr-TR'))) ?? null;
+  return districts.find((district) => text.includes(district.toLocaleLowerCase('tr-TR'))) ?? null;
 }
 
-function normalizeCategory(value: unknown, text: string): string {
+function normalizeCategory(value: unknown, text: string, citySlug: string): string {
   const slug = asString(value).toLocaleLowerCase('tr-TR');
-  if (CATEGORY_SLUGS.includes(slug)) return slug;
+  const allowed = categorySlugsFor(citySlug);
+  if (allowed.includes(slug)) return slug;
+  // Trabzon'a özgü kategoriler başka şehirlerde geçerli değildir.
+  if (slug === 'trabzon-gundem') return defaultCategoryFor(citySlug);
+  if (slug === 'trabzonspor' || slug === 'ilce-haberleri' || slug === 'findik-cay') {
+    return citySlug === 'trabzon' ? slug : defaultCategoryFor(citySlug);
+  }
 
   const lower = text.toLocaleLowerCase('tr-TR');
-  if (lower.includes('trabzonspor')) return 'trabzonspor';
+  if (citySlug === 'trabzon' && lower.includes('trabzonspor')) return 'trabzonspor';
+  if (lower.includes('spor')) return 'spor';
   if (lower.includes('belediye')) return 'belediye';
   if (lower.includes('valilik') || lower.includes('kaymakam')) return 'valilik-kamu';
   if (lower.includes('kesinti')) return 'elektrik-su-kesintisi';
-  if (lower.includes('fındık') || lower.includes('çay')) return 'findik-cay';
-  if (lower.includes('turizm') || lower.includes('uzungöl')) return 'turizm';
+  if (lower.includes('fındık') || lower.includes('çay')) {
+    return citySlug === 'trabzon' ? 'findik-cay' : 'tarim';
+  }
+  if (lower.includes('turizm')) return 'turizm';
   if (lower.includes('etkinlik') || lower.includes('festival')) return 'etkinlikler';
-  return 'trabzon-gundem';
+  return defaultCategoryFor(citySlug);
 }
 
 function heuristicQuality(input: { title: string; spot: string; body: string }): number {
@@ -1200,6 +1087,49 @@ async function loadSources(): Promise<Map<string, Source>> {
   return map;
 }
 
+/**
+ * Şehir bağlamını veritabanından yükler (şehir + ilçe adları). Bilinmeyen
+ * slug'da Trabzon varsayılanına düşer; DB erişilemezse de aynı şekilde.
+ */
+async function loadCityContext(citySlug: string): Promise<CityContext> {
+  const slug = (citySlug || 'trabzon').toLocaleLowerCase('tr-TR');
+  try {
+    const cities = await svcSelect<{ id: string; slug: string; name: string }>(
+      'cities',
+      `select=id,slug,name&slug=eq.${encodeURIComponent(slug)}&limit=1`,
+    );
+    const city = cities[0];
+    if (!city) return { ...DEFAULT_CITY };
+    const districts = await svcSelect<{ name: string }>(
+      'districts',
+      `select=name&city_id=eq.${city.id}&order=name`,
+    );
+    const names = districts.map((d) => d.name).filter(Boolean);
+    return {
+      id: city.id,
+      slug: city.slug,
+      name: city.name,
+      districts: names.length > 0 ? names : [...TRABZON_DISTRICTS],
+    };
+  } catch {
+    return { ...DEFAULT_CITY };
+  }
+}
+
+function cityFromBegin(begin: BeginPayload): CityContext {
+  const raw = begin.city;
+  const slug = asString(raw?.slug, 'trabzon').toLocaleLowerCase('tr-TR');
+  if (slug === 'trabzon' && (!raw || !raw.name)) return { ...DEFAULT_CITY };
+  return {
+    id: asString(raw?.id) || null,
+    slug,
+    name: asString(raw?.name, slug === 'trabzon' ? 'Trabzon' : slug),
+    districts: asStringArray(raw?.districts, 60).length > 0
+      ? asStringArray(raw?.districts, 60)
+      : [...TRABZON_DISTRICTS],
+  };
+}
+
 async function readSettings(): Promise<Json> {
   const rows = await svcSelect<Json>('ai_news_settings', 'select=*&id=eq.true');
   return rows[0] ?? {};
@@ -1230,6 +1160,8 @@ async function classifyCandidate(
     candidate.content.slice(0, 6000),
   ].join('\n');
 
+  const city = ctx.city;
+  const categorySlugs = categorySlugsFor(city.slug);
   const prompt = `Aşağıdaki internet sonucunu Trabzone yerel haber editörü gibi değerlendir.
 
 BASLIK: ${candidate.title}
@@ -1239,20 +1171,21 @@ METIN:
 ${sourceText.slice(0, 7000)}
 
 Kurallar:
-- Yalnızca Trabzon ili veya 18 ilçesini doğrudan ilgilendiren gelişmeleri ilgili say.
-- Başlıkta Trabzon veya bir ilçe adı geçiyorsa ilgili kabul et; metin kısa veya video sayfası diye ilgisiz sayma.
-- Türkiye geneli, başka şehir veya magazin içeriğini ilgisiz say.
+- Yalnızca ${city.name} ili veya ilçelerini doğrudan ilgilendiren gelişmeleri ilgili say.
+- Başlıkta ${city.name} veya bir ilçe adı geçiyorsa ilgili kabul et; metin kısa veya video sayfası diye ilgisiz sayma.
+- Türkiye geneli, başka şehir veya magazin içeriğini ilgisiz say. Aynı haberi başka bir şehir için üretme; şehir bağı kanıtsızsa ilgisiz say.
 - Uydurma bilgi ekleme; metinde olmayan tarih/yer/kurum yazma.
 - risk_level: A = düşük riskli resmî duyuru/etkinlik/hizmet; B = orta risk, doğrulanması güç veya ticari iddia; C = ölüm, yaralanma, suç, soruşturma, çocuk, kişisel veri, siyaset, seçim, afet, sağlık iddiası, itibar zedeleyici içerik.
-- district yalnızca metinden doğrulanabiliyorsa yaz; yoksa null. İlçeler: ${DISTRICTS.join(', ')}.
+- district yalnızca metinden doğrulanabiliyorsa yaz; yoksa null. İlçeler: ${city.districts.join(', ')}.
 - event_date: Olayın gerçekleştiği tarih. Metinde açık tarih varsa YYYY-MM-DD yaz. "Bugün", "dün", "bu akşam" gibi ifadeler varsa YAYIN TARIHI'ne göre çöz. Hiçbir tarih bilgisi yoksa null.
-- category_slug şunlardan biri olmalı: ${CATEGORY_SLUGS.join(', ')}.
+- category_slug şunlardan biri olmalı: ${categorySlugs.join(', ')}.
 - normalized_title: aynı olayı farklı sitelerde eşleştirmek için 8-14 kelimelik, özel isimleri koruyan başlık.
 - summary: en fazla 350 karakter, 2-3 cümle, yalnızca doğrulanabilir bilgi.
 - facts: en fazla 5 kısa madde.
+- content_kind: "news" = haber değeri taşıyan gelişme; "announcement" = duyuru, ilan, ihale veya etkinlik duyurusu; "listing" = ilan/reklam/alışveriş içeriği; "other" = haber olmayan diğer içerik. İlan ve duyurular haber değildir; ${city.name} ile ilgiliyseler relevant say ama content_kind'i doğru işaretle. Olayın gerçekleştiği tarihi (event_date) haberin yayım tarihinden ayır; eski bir olayı yeni gelişme gibi sunma.
 
 Yanıtı yalnızca şu JSON olarak ver:
-{"trabzon_relevant":true,"category_slug":"...","district":null,"event_date":null,"risk_level":"A","normalized_title":"...","summary":"...","facts":["..."],"institutions":["..."],"confidence":0.8}`;
+{"city_relevant":true,"category_slug":"...","district":null,"event_date":null,"risk_level":"A","normalized_title":"...","summary":"...","facts":["..."],"institutions":["..."],"content_kind":"news","confidence":0.8}`;
 
   const raw = await chat(ctx, {
     model: ctx.settings.fast_model,
@@ -1270,20 +1203,23 @@ Yanıtı yalnızca şu JSON olarak ver:
     });
   }
 
-  if (parsed.trabzon_relevant !== true) {
-    // Model ilgisiz dediyse başlıkta açık Trabzon/ilçe kanıtı yoksa ele.
-    const titleHasTrabzon = /trabzon/i.test(candidate.title)
-      || DISTRICTS.some((district) =>
-        candidate.title.toLocaleLowerCase('tr-TR').includes(district.toLocaleLowerCase('tr-TR')),
+  const cityRelevant = parsed.city_relevant === true || parsed.trabzon_relevant === true;
+  if (!cityRelevant) {
+    // Model ilgisiz dediyse başlıkta açık şehir/ilçe kanıtı yoksa ele.
+    const foldedTitle = candidate.title.toLocaleLowerCase('tr-TR');
+    const foldedCity = city.name.toLocaleLowerCase('tr-TR');
+    const titleHasCity = foldedTitle.includes(foldedCity)
+      || city.districts.some((district) =>
+        foldedTitle.includes(district.toLocaleLowerCase('tr-TR')),
       );
-    if (!titleHasTrabzon) return null;
+    if (!titleHasCity) return null;
 
     // İçerik ince (video/galeri) olduğunda model yanılabilir: risk en az B,
     // güven düşük işaretlenir ve doğrulama yine kaynak ister.
-    await logError(ctx, 'classify', 'classify_title_fallback', 'Başlıkta Trabzon kanıtı var', {
+    await logError(ctx, 'classify', 'classify_title_fallback', `Başlıkta ${city.name} kanıtı var`, {
       url: candidate.url,
     });
-    parsed.trabzon_relevant = true;
+    parsed.city_relevant = true;
     parsed.risk_level = maxRisk(asString(parsed.risk_level, 'B'), 'B');
     parsed.confidence = Math.min(asNumber(parsed.confidence, 0.4), 0.45);
   }
@@ -1294,19 +1230,31 @@ Yanıtı yalnızca şu JSON olarak ver:
   // Tam sayfa metni site menüsü/başka haber başlıkları içerdiği için
   // gereksiz yere C sınıfına yükseltiyordu.
   const focusText = `${candidate.title}\n${candidate.summary ?? ''}\n${candidate.snippet ?? ''}`;
-  const risk = maxRisk(
+  const declaredRisk = maxRisk(
     asString(parsed.risk_level, 'B'),
     keywordRisk(focusText),
   );
-  const category = normalizeCategory(parsed.category_slug, sourceText);
-  const district = normalizeDistrict(parsed.district);
+  const category = normalizeCategory(parsed.category_slug, sourceText, city.slug);
+  const district = normalizeDistrict(parsed.district, city.districts);
   const eventDate = /^\d{4}-\d{2}-\d{2}$/.test(asString(parsed.event_date))
     ? asString(parsed.event_date)
     : null;
 
+  // İlan, duyuru ve haber niteliği taşımayan içerikler otomatik yayınlanmaz;
+  // en az B riskine çekilip editör kuyruğuna gider.
+  const contentKind = asString(parsed.content_kind, 'news').toLocaleLowerCase('tr-TR');
+  const newsWorthy = contentKind === '' || contentKind === 'news' || contentKind === 'haber';
+  const risk = newsWorthy ? declaredRisk : maxRisk(declaredRisk, 'B');
+  if (!newsWorthy) {
+    await logError(ctx, 'classify', 'non_news_content', `content_kind=${contentKind}`, {
+      url: candidate.url,
+    });
+  }
+
   const { data, error } = await svc<EventInfo>('ai_news_event_upsert', {
     p_payload: {
       result_id: candidate.id,
+      city_slug: city.slug,
       title: normalizedTitle,
       category_slug: category,
       district,
@@ -1352,7 +1300,7 @@ async function gatherEvidence(
   officialDomain: string | null,
 ): Promise<{ items: EvidenceItem[] }> {
   // DeepSeek arama ucu sorgu uzunluğunu 128 karakterle sınırlar.
-  const query = `${title}${district ? ` ${district}` : ''} Trabzon`.slice(0, 120);
+  const query = `${title}${district ? ` ${district}` : ''} ${ctx.city.name}`.slice(0, 120);
   const items: EvidenceItem[] = [];
 
   try {
@@ -1451,6 +1399,12 @@ const NEWS_STOPWORDS = new Set([
   'trabzon',
   'trabzonun',
   'trabzonda',
+  'rize',
+  'giresun',
+  'ordu',
+  'artvin',
+  'gumushane',
+  'gümüşhane',
   'haber',
   'haberi',
   'haberleri',
@@ -1546,8 +1500,10 @@ async function verifyEvent(
   const prompt = `Aşağıdaki olayı yalnızca verilen kaynak metinlerine dayanarak doğrula.
 
 OLAY: ${candidate.title}
+SEHIR: ${ctx.city.name}
 ILCE: ${classification.district ?? 'belirtilmemiş'}
-TARIH: ${classification.eventDate ?? 'belirtilmemiş'}
+OLAYIN GECTIGI TARIH: ${classification.eventDate ?? 'belirtilmemiş'}
+HABERIN YAYIM TARIHI: ${candidate.published_at ?? 'belirtilmemiş'}
 ANA KAYNAK: ${candidate.source_domain} (${candidate.source_kind})
 ANA METIN:
 ${candidate.content.slice(0, 5000) || candidate.summary || candidate.snippet}
@@ -1561,13 +1517,14 @@ Kurallar:
 - Her bağımsız kaynak, aynı olayın failini/konusunu ve eylemini açıkça anlatmalıdır. Yalnızca ilçe veya şehir adının geçtiği, olaydan bahsetmeyen sayfa kanıt sayılmaz.
 - Ana kaynak ile bağımsız kaynaklar aynı olayı anlatmıyorsa supported=false yaz.
 - Tarih, yer, kurum ve olayın ne olduğu tutarlı mı kontrol et.
+- OLAYIN GECTIGI TARIH ile HABERIN YAYIM TARIHI aynı şey değildir. Olay günler, haftalar veya aylar önce gerçekleşmişken haber yeni bir gelişme gibi sunuluyorsa freshness_ok=false yaz. Yayın tarihi ile olay tarihinin karıştırıldığı veya eski bir olayin güncelmiş gibi verildiği metinleri işaretle.
 - Çelişki varsa conflicts listesine yaz.
 - risk_level: A = resmî/rutin duyuru, kamu hizmeti, etkinlik, spor müsabakası programı/sonuçları, turizm-tarım-ekonomi gelişmesi gibi hassas unsuru olmayan haberler. B = doğrulanması güç, ticari iddia veya çelişkili veri. C = ölüm, yaralanma, suç, soruşturma, çocuk, kişisel veri, siyaset, seçim, afet, ciddi sağlık iddiası, itibar zedeleyici içerik.
 - Kaynaklar olayı destekliyorsa ve hassas unsur yoksa risk_level A olmalı; gerçek bir şüphe varsa B yaz.
-- Trabzon bağlantısı metinden doğrulanmıyorsa trabzon_link false olsun.
+- ${ctx.city.name} bağlantısı metinden doğrulanmıyorsa city_link false olsun.
 
 Yanıtı yalnızca şu JSON olarak ver:
-{"supported":true,"conflicts":[],"date_ok":true,"location_ok":true,"trabzon_link":true,"risk_level":"A","sensitive_flags":[],"notes":"kısa gerekçe"}`;
+{"supported":true,"conflicts":[],"date_ok":true,"location_ok":true,"city_link":true,"freshness_ok":true,"risk_level":"A","sensitive_flags":[],"notes":"kısa gerekçe"}`;
 
   let judged: Json = {};
   try {
@@ -1587,6 +1544,7 @@ Yanıtı yalnızca şu JSON olarak ver:
   const conflicts = asStringArray(judged.conflicts, 10);
   const supported = judged.supported === true;
   const dateOk = judged.date_ok !== false;
+  const freshnessOk = judged.freshness_ok !== false;
   const sensitiveFlags = asStringArray(judged.sensitive_flags, 10);
   const independentDomains = independentDomainCount([
     {
@@ -1600,7 +1558,8 @@ Yanıtı yalnızca şu JSON olarak ver:
   ]);
   // Resmî birincil kaynak yoksa en az 3 gerçekten bağımsız güvenilir kaynak
   // gerekir. Aynı ajans metnini kopyalayan siteler sayılmaz.
-  const trabzonLink = judged.trabzon_link !== false && (official || independentDomains >= 3);
+  const cityLink = (judged.city_link !== false && judged.trabzon_link !== false)
+    && (official || independentDomains >= 3);
   // Risk yükseltmesi yalnızca başlık/özet ve doğrulayıcının hassas
   // işaretleri üzerinden yapılır; tam sayfa metni yanlış pozitif üretiyor.
   const focusText = `${candidate.title}\n${candidate.summary ?? ''}\n${candidate.snippet ?? ''}`;
@@ -1608,7 +1567,7 @@ Yanıtı yalnızca şu JSON olarak ver:
     maxRisk(classification.risk, asString(judged.risk_level, 'B')),
     maxRisk(keywordRisk(focusText), sensitiveFlags.length > 0 ? 'C' : 'A'),
   );
-  const passed = supported && conflicts.length === 0 && dateOk && trabzonLink && risk === 'A';
+  const passed = supported && conflicts.length === 0 && dateOk && freshnessOk && cityLink && risk === 'A';
 
   const { data } = await svc<{
     status: string;
@@ -1621,8 +1580,9 @@ Yanıtı yalnızca şu JSON olarak ver:
       checks: {
         supported,
         date_ok: dateOk,
+        freshness_ok: freshnessOk,
         location_ok: judged.location_ok !== false,
-        trabzon_link: trabzonLink,
+        city_link: cityLink,
         sensitive_flags: sensitiveFlags,
         notes: asString(judged.notes).slice(0, 600),
         independent_evidence: independentDomains,
@@ -1780,13 +1740,15 @@ Denetim kuralları:
 - Kaynaklarda olmayan ya da kaynaktan çıkarılamayacak cümleleri unsupported_claims listesine yaz.
 - Yalnızca kaynakta tırnak içinde verilmiş sözler doğrudan alıntı sayılır.
 - Aynı cümle veya aynı bilgi gereksiz yere tekrar ediyor mu?
+- Yayın tarihi ile olayın gerçekleştiği tarih karıştırılmış mı? Günler, haftalar veya aylar önce yaşanmış bir olay güncel bir gelişme gibi mi sunulmuş? Öyleyse freshness_ok=false.
+- Başlıkta yanıtı metinde olmayan merak unsuru, abartı veya tıklama tuzağı (clickbait) var mı? Varsa clickbait_ok=false.
 - Başlık gövdeyle uyumlu mu, abartı var mı?
 - Tarih, yer ve kurum adları tutarlı mı?
 - Kaynaklar birbiriyle çelişiyor mu?
 - Yazım/dil hatası varsa not et ama olgu uydurma.
 
 Yanıtı yalnızca şu JSON olarak ver:
-{"unsupported_claims":[],"conflicts":[],"quotes_ok":true,"title_ok":true,"date_ok":true,"location_ok":true,"names_ok":true,"repetition_ok":true,"writing_issues":[],"notes":"kısa gerekçe"}`;
+{"unsupported_claims":[],"conflicts":[],"quotes_ok":true,"title_ok":true,"date_ok":true,"location_ok":true,"names_ok":true,"repetition_ok":true,"freshness_ok":true,"clickbait_ok":true,"writing_issues":[],"notes":"kısa gerekçe"}`;
 
   let judged: Json = {};
   try {
@@ -1818,6 +1780,8 @@ Yanıtı yalnızca şu JSON olarak ver:
   const locationOk = judged.location_ok !== false;
   const namesOk = judged.names_ok !== false;
   const repetitionOk = judged.repetition_ok !== false;
+  const freshnessOk = judged.freshness_ok !== false;
+  const clickbaitOk = judged.clickbait_ok !== false;
 
   let quality = 1;
   quality -= Math.min(unsupported.length, 6) * 0.12;
@@ -1828,6 +1792,8 @@ Yanıtı yalnızca şu JSON olarak ver:
   if (!locationOk) quality -= 0.1;
   if (!namesOk) quality -= 0.15;
   if (!repetitionOk) quality -= 0.1;
+  if (!freshnessOk) quality -= 0.15;
+  if (!clickbaitOk) quality -= 0.15;
 
   return {
     checks: {
@@ -1841,6 +1807,8 @@ Yanıtı yalnızca şu JSON olarak ver:
       location_ok: locationOk,
       names_ok: namesOk,
       repetition_ok: repetitionOk,
+      freshness_ok: freshnessOk,
+      clickbait_ok: clickbaitOk,
       writing_issues: asStringArray(judged.writing_issues, 10),
       notes: asString(judged.notes).slice(0, 600),
       checked_at: new Date().toISOString(),
@@ -1997,10 +1965,10 @@ async function writeDraft(
       })),
   ];
 
-  const prompt = `Doğrulanmış bir Trabzon haberi için özgün Türkçe haber metni yaz.
+  const prompt = `Doğrulanmış bir ${ctx.city.name} haberi için özgün Türkçe haber metni yaz.
 
 OLAY: ${candidate.title}
-TRABZON BAĞLAMI: ${classification.district ?? 'Trabzon geneli'}
+ŞEHİR BAĞLAMI: ${ctx.city.name} — ${classification.district ?? `${ctx.city.name} geneli`}
 OLAY TARIHI: ${classification.eventDate ?? 'belirtilmemiş'}
 KATEGORI: ${classification.category}
 ANA METIN:
@@ -2263,124 +2231,54 @@ async function saveDistrictPhoto(
   return false;
 }
 
+/**
+ * Tek görsel politikası: haber başına depoya yeni dosya indirilmez/yüklenmez.
+ * Trabzon haberleri ilçenin hazır fotoğrafını, diğer durumlar ve yedek olarak
+ * Trabzone'ın kendi kategori kartını (`ai-news/_shared/card.png`) kullanır.
+ * İkisi de `posts` kovasında önceden mevcut dosyalardır.
+ */
+async function saveSharedCard(ctx: RunContext, eventId: string): Promise<boolean> {
+  try {
+    const saved = await svc<{ status: string }>('ai_news_media_save', {
+      p_event_id: eventId,
+      p_payload: {
+        storage_path: 'ai-news/_shared/card.png',
+        source_url: 'https://trabzoneapp.com',
+        creator: 'Trabzone',
+        credit: 'Trabzone',
+        attribution: 'Trabzone',
+        license_code: 'category_artwork',
+        is_placeholder: true,
+        event_match_score: 1,
+        mime_type: 'image/png',
+        width: 1280,
+        height: 720,
+        alt_text: 'Trabzone Haber kategori görseli',
+      },
+    });
+
+    if (saved.error) {
+      await logError(ctx, 'media', 'shared_card_save_failed', saved.error, { eventId });
+      return false;
+    }
+    return saved.data?.status === 'approved';
+  } catch (error) {
+    await logError(ctx, 'media', 'shared_card_failed', String(error), { eventId });
+    return false;
+  }
+}
+
 async function resolveMedia(
   ctx: RunContext,
   eventId: string,
-  title: string,
-  category: string,
   district: string | null,
-  candidate: Candidate,
-  sourceInfo: Source | undefined,
 ): Promise<void> {
-  // 1) İlçenin kendi fotoğrafı: her haberde o ilçeyi temsil eden gerçek görsel.
-  if (await saveDistrictPhoto(ctx, eventId, district)) return;
+  // 1) Trabzon haberleri: ilçenin kendi fotoğrafı (depoda hazır, lisanslı).
+  if (ctx.city.slug === 'trabzon' && await saveDistrictPhoto(ctx, eventId, district)) return;
 
-  // 2) Resmî kaynağın yazılı izinli görseli.
-  if (
-    sourceInfo &&
-    sourceInfo.kind === 'official' &&
-    sourceInfo.media_license_code === 'official_press_permission' &&
-    sourceInfo.license_reference
-  ) {
-    try {
-      const page = await fetch(candidate.url, {
-        headers: { 'User-Agent': 'TrabzoneNewsBot/1.0 (+https://trabzone.app)' },
-      });
-      if (page.ok) {
-        const html = await page.text();
-        const imageUrl = extractOgImage(html);
-        if (imageUrl && sameSite(imageUrl, sourceInfo.domain)) {
-          const image = await fetch(imageUrl, {
-            headers: { 'User-Agent': 'TrabzoneNewsBot/1.0 (+https://trabzone.app)' },
-            redirect: 'follow',
-          });
-          const contentType = image.headers.get('content-type') ?? 'image/jpeg';
-          if (image.ok && contentType.startsWith('image/')) {
-            const rawBytes = new Uint8Array(await image.arrayBuffer());
-            if (rawBytes.byteLength >= 15_000) {
-              const bytes = contentType.includes('jpeg')
-                ? stripJpegMetadata(rawBytes)
-                : rawBytes;
-              const ext = imageExtension(contentType, imageUrl);
-              const path = `ai-news/${eventId}/${Date.now()}-official.${ext}`;
-              await uploadToPosts(path, bytes, contentType.split(';')[0]);
-
-              const saved = await svc<{ status: string }>('ai_news_media_save', {
-                p_event_id: eventId,
-                p_payload: {
-                  storage_path: path,
-                  source_url: imageUrl,
-                  creator: sourceInfo.name,
-                  credit: sourceInfo.attribution_text ?? sourceInfo.name,
-                  attribution: sourceInfo.attribution_text ?? sourceInfo.name,
-                  license_code: 'official_press_permission',
-                  license_reference: sourceInfo.license_reference,
-                  is_placeholder: false,
-                  event_match_score: 0.92,
-                  mime_type: contentType.split(';')[0],
-                  alt_text: title.slice(0, 280),
-                },
-              });
-
-              if (saved.data?.status === 'approved') return;
-            }
-          }
-        }
-      }
-    } catch (error) {
-      await logError(ctx, 'media', 'official_photo_failed', String(error), {
-        eventId,
-        source: sourceInfo.domain,
-      });
-    }
-  }
-
-  // 3) Lisansı ve olay ilişkisi doğrulanmış gerçek fotoğraf (Openverse / Wikimedia).
-  try {
-    const photo = await findLicensedPhoto(ctx, title, district, category);
-    if (photo) {
-      const image = await fetch(photo.imageUrl, {
-        headers: { 'User-Agent': 'TrabzoneNewsBot/1.0 (+https://trabzone.app)' },
-        redirect: 'follow',
-      });
-      const contentType = image.headers.get('content-type') ?? 'image/jpeg';
-      if (image.ok && contentType.startsWith('image/')) {
-        const rawBytes = new Uint8Array(await image.arrayBuffer());
-        if (rawBytes.byteLength >= 15_000) {
-          const bytes = contentType.includes('jpeg') ? stripJpegMetadata(rawBytes) : rawBytes;
-          const ext = imageExtension(contentType, photo.imageUrl);
-          const path = `ai-news/${eventId}/${Date.now()}-licensed.${ext}`;
-          await uploadToPosts(path, bytes, contentType.split(';')[0]);
-
-          const saved = await svc<{ status: string }>('ai_news_media_save', {
-            p_event_id: eventId,
-            p_payload: {
-              storage_path: path,
-              source_url: photo.pageUrl,
-              creator: photo.creator,
-              credit: photo.credit,
-              attribution: photo.credit,
-              license_code: photo.licenseCode,
-              license_reference: photo.licenseReference,
-              is_placeholder: false,
-              event_match_score: photo.matchScore,
-              width: photo.width || null,
-              height: photo.height || null,
-              mime_type: contentType.split(';')[0],
-              alt_text: title.slice(0, 280),
-            },
-          });
-          if (saved.data?.status === 'approved') return;
-        }
-      }
-    }
-  } catch (error) {
-    await logError(ctx, 'media', 'licensed_photo_failed', String(error), { eventId });
-  }
-
-  // 4) Son çare: Trabzon merkezini temsil eden ilçe fotoğrafı.
-  // Kategori tasarımı veya yapay zekâ görseli hiçbir zaman kullanılmaz.
-  await saveDistrictPhoto(ctx, eventId, null);
+  // 2) Yedek / diğer şehirler: Trabzone kategori kartı. Olay fotoğrafı
+  // iddiası taşımaz; kategori_artwork lisansıyla işaretlenir.
+  await saveSharedCard(ctx, eventId);
 }
 
 async function processCandidate(
@@ -2407,7 +2305,7 @@ async function processCandidate(
     await svc('ai_news_result_mark', {
       p_result_id: candidate.id,
       p_status: 'ignored',
-      p_reason: 'not_trabzon',
+      p_reason: 'not_city_relevant',
     });
     ctx.stats.ignored_results += 1;
     return;
@@ -2422,6 +2320,27 @@ async function processCandidate(
   }
 
   const sourceInfo = sources.get(candidate.source_domain.toLowerCase());
+
+  // Olay tarihi haberin yayım tarihinden belirgin biçimde eskiyse olay
+  // "eski gelişme" sayılır; otomatik yayın için en az B riskine çekilir ve
+  // editör kuyruğuna gider.
+  if (classification.eventDate && candidate.published_at) {
+    const eventMs = Date.parse(`${classification.eventDate}T00:00:00Z`);
+    const publishedMs = Date.parse(candidate.published_at);
+    if (
+      Number.isFinite(eventMs) &&
+      Number.isFinite(publishedMs) &&
+      publishedMs - eventMs > 21 * 86_400_000
+    ) {
+      classification.risk = maxRisk(classification.risk, 'B');
+      await logError(ctx, 'verify', 'stale_event_date', 'Olay tarihi yayım tarihinden eski', {
+        eventId: classification.event.event_id,
+        event_date: classification.eventDate,
+        published_at: candidate.published_at,
+      });
+    }
+  }
+
   const verification = await verifyEvent(
     ctx,
     classification.event.event_id,
@@ -2442,15 +2361,7 @@ async function processCandidate(
       sourceInfo,
     );
     if (reviewDraft.draftId) {
-      await resolveMedia(
-        ctx,
-        classification.event.event_id,
-        candidate.title,
-        classification.category,
-        classification.district,
-        candidate,
-        sourceInfo,
-      );
+      await resolveMedia(ctx, classification.event.event_id, classification.district);
     }
     await svc('ai_news_finalize', {
       p_event_id: classification.event.event_id,
@@ -2477,15 +2388,7 @@ async function processCandidate(
     return;
   }
 
-  await resolveMedia(
-    ctx,
-    classification.event.event_id,
-    candidate.title,
-    classification.category,
-    classification.district,
-    candidate,
-    sourceInfo,
-  );
+  await resolveMedia(ctx, classification.event.event_id, classification.district);
 
   const finalized = await svc<{ action: string; reasons: unknown }>('ai_news_finalize', {
     p_event_id: classification.event.event_id,
@@ -2517,7 +2420,10 @@ async function recoverQueuedDrafts(
     summary_text: string | null;
   };
 
-  const { data } = await svc<RecoveryItem[]>('ai_news_events_needing_draft', { p_limit: 2 });
+  const { data } = await svc<RecoveryItem[]>('ai_news_events_needing_draft', {
+    p_limit: 2,
+    p_city_slug: ctx.city.slug,
+  });
   for (const item of data ?? []) {
     if (ctx.budgetExhausted) break;
     await svc('ai_news_run_heartbeat', { p_run_id: ctx.runId });
@@ -2560,15 +2466,7 @@ async function recoverQueuedDrafts(
         sources.get(item.source_domain?.toLowerCase() ?? ''),
       );
       if (draft.draftId) {
-        await resolveMedia(
-          ctx,
-          item.event_id,
-          item.title,
-          classification.category,
-          classification.district,
-          candidate,
-          sources.get(item.source_domain?.toLowerCase() ?? ''),
-        );
+        await resolveMedia(ctx, item.event_id, classification.district);
       }
     } catch (error) {
       await logError(ctx, 'draft', 'draft_recovery_failed', String(error), {
@@ -2827,6 +2725,18 @@ async function assist(
   const eventId = asString(payload.event_id);
   if (!eventId) throw new Error('event_id_required');
 
+  // Olayın şehrine göre bağlamı ayarla; admin araçları şehir fark etmez.
+  try {
+    const eventRows = await svcSelect<{ city_slug: string | null }>(
+      'ai_news_events',
+      `select=city_slug&id=eq.${encodeURIComponent(eventId)}&limit=1`,
+    );
+    const slug = asString(eventRows[0]?.city_slug, 'trabzon');
+    if (slug !== ctx.city.slug) ctx.city = await loadCityContext(slug);
+  } catch {
+    // Şehir çözülemezse mevcut bağlam korunur.
+  }
+
   const { data: review, error } = await rpcAs<Json>('admin_ai_news_review_get', {
     p_event_id: eventId,
   }, jwt);
@@ -2886,29 +2796,7 @@ Aynı JSON alanlarını döndür:
   }
 
   if (action === 'find_photo') {
-    const sources = await loadSources();
-    const candidate: Candidate = {
-      id: 0,
-      title: asString(draft.title) || asString(event.title),
-      url: asString(evidence[0]?.url),
-      source_domain: asString(evidence[0]?.domain),
-      source_kind: asString(evidence[0]?.kind, 'unknown'),
-      snippet: '',
-      summary: '',
-      content: '',
-      published_at: null,
-      query: null,
-    };
-    const sourceInfo = sources.get(candidate.source_domain.toLowerCase());
-    await resolveMedia(
-      ctx,
-      eventId,
-      candidate.title,
-      asString(event.category_slug),
-      asString(event.district) || null,
-      candidate,
-      sourceInfo,
-    );
+    await resolveMedia(ctx, eventId, asString(event.district) || null);
     const media = await svcSelect<{
       license_code: string;
       is_placeholder: boolean;
@@ -3162,8 +3050,8 @@ async function enrichSourcePost(
 Trabzone Haber için özgün ve profesyonel bir haber metnine dönüştür.
 
 BAŞLIK: ${originalTitle}
-İLÇE: ${district ?? 'Trabzon'}
-KATEGORİ: ${asString(item.category_slug, 'trabzon-gundem')}
+İLÇE: ${district ?? ctx.city.name}
+KATEGORİ: ${asString(item.category_slug, defaultCategoryFor(ctx.city.slug))}
 HEDEF BİÇİM: ${format} (${target.min}-${target.max} kelime)
 
 KAYNAK METİNLERİ:
@@ -3233,7 +3121,9 @@ Yanıt: {"title":"...","subtitle":"...","summary":"...","spot":"...","lead":"...
     review.unsupported.length > 0 ||
     review.conflicts.length > 0 ||
     review.checks.quotes_ok === false ||
-    review.checks.names_ok === false
+    review.checks.names_ok === false ||
+    review.checks.freshness_ok === false ||
+    review.checks.clickbait_ok === false
   ) {
     return {
       ok: false,
@@ -3381,7 +3271,7 @@ async function bootstrapPublisher(bearer: string, isAdmin: boolean): Promise<Jso
         last_name: 'Haber',
         is_verified: true,
         account_status: 'active',
-        bio: 'Trabzone’un resmî haber hesabı. Trabzon ve 18 ilçesinden güncel gelişmeler, resmî duyurular ve yerel yaşam haberleri.',
+        bio: 'Trabzone’un resmî haber hesabı. Karadeniz şehirlerinden güncel gelişmeler, resmî duyurular ve yerel yaşam haberleri.',
       }),
     },
   );
@@ -3530,7 +3420,10 @@ Deno.serve(async (req: Request) => {
     try {
       const { data: begin, error } = await svc<BeginPayload & { skipped?: string; reason?: string }>(
         'ai_news_run_begin',
-        { p_trigger: asString(body.trigger, 'cron') },
+        {
+          p_trigger: asString(body.trigger, 'cron'),
+          p_city_slug: asString(body.city_slug, 'trabzon'),
+        },
       );
       if (error) throw new Error(error);
 
@@ -3546,6 +3439,7 @@ Deno.serve(async (req: Request) => {
       const settings = begin.settings;
       ctx = {
         runId,
+        city: cityFromBegin(begin),
         settings: {
           max_events_per_run: clamp(asNumber(settings.max_events_per_run, 2), 1, 5),
           max_article_age_hours: asNumber(settings.max_article_age_hours, 72),
@@ -3608,6 +3502,7 @@ Deno.serve(async (req: Request) => {
         p_run_id: runId,
         p_stats: {
           ...ctx.stats,
+          city: ctx.city.slug,
           duration_ms: Date.now() - started,
           publish_ready: publishReady,
           budget: (await svc('ai_news_budget_status')).data,
@@ -3651,6 +3546,7 @@ Deno.serve(async (req: Request) => {
 
     const ctx: RunContext = {
       runId: null,
+      city: { ...DEFAULT_CITY },
       settings: {
         max_events_per_run: 2,
         max_article_age_hours: asNumber(settings.max_article_age_hours, 72),
@@ -3709,6 +3605,7 @@ Deno.serve(async (req: Request) => {
     const editorial = await loadEditorial();
     const ctx: RunContext = {
       runId: null,
+      city: { ...DEFAULT_CITY },
       settings: {
         max_events_per_run: 1,
         max_article_age_hours: asNumber(settings.max_article_age_hours, 72),

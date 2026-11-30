@@ -92,6 +92,8 @@ export type PlaceMarker = {
   neighborhood: string | null;
   district_id: number | null;
   neighborhood_id: number | null;
+  /** Mekândaki görünür aktif check-in sayısı (places_map'ten gelir). */
+  active_now?: number;
 };
 
 export type RealEstateMarker = {

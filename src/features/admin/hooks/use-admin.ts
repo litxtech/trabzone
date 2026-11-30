@@ -84,6 +84,15 @@ export function useAdminUser(userId: string | null | undefined) {
   });
 }
 
+export function useAdminUserSessions(userId: string | null | undefined) {
+  return useQuery({
+    queryKey: [...adminKeys.user(userId ?? 'none'), 'sessions'],
+    queryFn: async () => unwrap(await admin.fetchUserSessions(userId as string)),
+    enabled: Boolean(userId),
+    staleTime: 30_000,
+  });
+}
+
 export function useAdminUserAction() {
   const client = useQueryClient();
   return useMutation({
@@ -666,6 +675,39 @@ export function useSupportTemplateSave() {
     mutationFn: async (input: Parameters<typeof admin.saveSupportTemplate>[0]) =>
       unwrap(await admin.saveSupportTemplate(input)),
     onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.supportTemplates }),
+  });
+}
+
+export function useFoundersOverview() {
+  return useQuery({
+    queryKey: adminKeys.founders,
+    queryFn: async () => unwrap(await admin.fetchFoundersOverview()),
+    staleTime: 30_000,
+  });
+}
+
+export function useFounderAction() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (input:
+      | { kind: 'badge'; userId: string; active: boolean; reason: string }
+      | { kind: 'revoke'; userId: string; reason: string }
+      | { kind: 'transfer'; fromUserId: string; toUserId: string; reason: string }
+      | { kind: 'assign'; userId: string; reason: string }) => {
+      switch (input.kind) {
+        case 'badge':
+          return unwrap(await admin.founderSetBadge(input.userId, input.active, input.reason));
+        case 'revoke':
+          return unwrap(await admin.founderRevoke(input.userId, input.reason));
+        case 'transfer':
+          return unwrap(
+            await admin.founderTransfer(input.fromUserId, input.toUserId, input.reason),
+          );
+        case 'assign':
+          return unwrap(await admin.founderAssign(input.userId, input.reason));
+      }
+    },
+    onSuccess: () => void client.invalidateQueries({ queryKey: adminKeys.founders }),
   });
 }
 

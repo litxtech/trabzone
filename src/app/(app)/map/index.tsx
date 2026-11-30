@@ -1,8 +1,15 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, ActivityIndicator, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import {
+  Alert,
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Button } from '@/components/ui';
@@ -10,6 +17,12 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from '@/utils/router';
 import { haptics } from '@/utils/haptics';
 
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
+import { useHistoryAtlas } from '@/features/history/hooks/use-history';
+import { HistoryCapitalSheet } from '@/features/history/components/HistoryCapitalSheet';
+import { HistoryPeriodBar } from '@/features/history/components/HistoryPeriodBar';
+import { HISTORY_GOLD } from '@/features/history/constants';
+import type { HistoryCity } from '@/features/history/types';
 import { MapFloatingControls, MapModeChips, type MapControlKey } from '@/features/map/components/MapChrome';
 import { MapCanvas } from '@/features/map/components/MapCanvas';
 import { MapDiscoveryPanel, type PanelState } from '@/features/map/components/MapDiscoveryPanel';
@@ -21,7 +34,15 @@ import { MapPrivacySheet, type StartShareInput } from '@/features/map/components
 import { MapQuickSheet } from '@/features/map/components/MapQuickSheet';
 import { MapSearchSheet } from '@/features/map/components/MapSearchSheet';
 import type { MapFocus } from '@/features/map/components/map-canvas-types';
-import { MAP_DEFAULT_CAMERA, MAP_DENSITY_POINT_LIMIT, MAP_LAYER_LIST, type QuickActionKey } from '@/features/map/constants';
+import {
+  MAP_CLUSTER_MAX_ZOOM,
+  MAP_DEFAULT_CAMERA,
+  MAP_DENSITY_POINT_LIMIT,
+  MAP_LAYER_LIST,
+  MAP_MAX_ZOOM,
+  MAP_MIN_ZOOM,
+  type QuickActionKey,
+} from '@/features/map/constants';
 import {
   useAddSavedPlace,
   useDeleteSavedPlace,
@@ -83,6 +104,7 @@ export default function MapScreen() {
     zoom?: string;
     label?: string;
     directions?: string;
+    history?: string;
   }>();
   const prefsQuery = useMapPreferences();
 
@@ -116,6 +138,15 @@ export default function MapScreen() {
     return value === '1' || value === 'true';
   }, [params.directions]);
 
+  // `/atlas` detayından "Haritada göster" ile gelindiyse tarihî katman
+  // otomatik açılır; aksi halde başkent simgeleri katman kapalıyken görünmez.
+  // Yönetici `map.history_atlas` bayrağını kapattıysa bağlantı da yok sayılır.
+  const historyEnabled = useFeature('map.history_atlas');
+  const openHistory = useMemo(() => {
+    const value = Array.isArray(params.history) ? params.history[0] : params.history;
+    return historyEnabled && (value === '1' || value === 'true');
+  }, [params.history, historyEnabled]);
+
   if (prefsQuery.isLoading) {
     return <MapPlaceholder onBack={() => router.back()} message="Harita tercihleri yükleniyor" loading />;
   }
@@ -137,6 +168,7 @@ export default function MapScreen() {
         topInset={insets.top}
         deepLink={deepLink}
         wantsDirections={wantsDirections}
+        openHistory={openHistory}
       />
     </View>
   );
@@ -194,12 +226,15 @@ function MapExperience({
   topInset,
   deepLink,
   wantsDirections,
+  openHistory,
 }: {
   prefs: MapPreferences;
   topInset: number;
   deepLink: MapPoint | null;
   /** Bağlantı `directions=1` ile geldiyse rota otomatik hesaplanır. */
   wantsDirections: boolean;
+  /** Bağlantı `history=1` ile geldiyse Türk Tarih Atlası katmanı açılır. */
+  openHistory: boolean;
 }) {
   const { theme } = useTheme();
   const router = useRouter();
@@ -245,18 +280,40 @@ function MapExperience({
     return MAP_DEFAULT_CAMERA;
   }, [prefs.lastView.lat, prefs.lastView.lng, prefs.lastView.zoom]);
 
+  // Derin bağlantı `zoom` parametresini taşır; yoksa 15 kullanılır.
+  const deepLinkZoom = useMemo(() => {
+    const value = deepLink?.meta?.zoom;
+    return typeof value === 'number' && Number.isFinite(value)
+      ? Math.min(Math.max(value, MAP_MIN_ZOOM), MAP_MAX_ZOOM)
+      : 15;
+  }, [deepLink]);
+
   const [camera, setCamera] = useState<MapCamera>(
-    deepLink ? { lat: deepLink.lat, lng: deepLink.lng, zoom: 15 } : restoredCamera,
+    deepLink ? { lat: deepLink.lat, lng: deepLink.lng, zoom: deepLinkZoom } : restoredCamera,
   );
   const [settledCamera, setSettledCamera] = useState<MapCamera>(
-    deepLink ? { lat: deepLink.lat, lng: deepLink.lng, zoom: 15 } : restoredCamera,
+    deepLink ? { lat: deepLink.lat, lng: deepLink.lng, zoom: deepLinkZoom } : restoredCamera,
   );
   const [focus, setFocus] = useState<MapFocus | null>(
-    deepLink ? { camera: { lat: deepLink.lat, lng: deepLink.lng, zoom: 15 }, nonce: 1 } : null,
+    deepLink ? { camera: { lat: deepLink.lat, lng: deepLink.lng, zoom: deepLinkZoom }, nonce: 1 } : null,
   );
   const [mode, setMode] = useState<MapMode>(prefs.activeMode);
-  const [layers, setLayers] = useState<Record<MapLayerKey, boolean>>({ ...DEFAULT_LAYERS, ...prefs.layers });
+  const [layers, setLayers] = useState<Record<MapLayerKey, boolean>>({
+    ...DEFAULT_LAYERS,
+    ...prefs.layers,
+    ...(openHistory ? { history: true } : {}),
+  });
   const [density, setDensity] = useState<MapDensity>(prefs.density);
+
+  // Atlas bağlantısıyla açılan tarihî katman tercihi de hatırlanır.
+  const historyPrimed = useRef(false);
+  useEffect(() => {
+    if (!openHistory || historyPrimed.current) {
+      return;
+    }
+    historyPrimed.current = true;
+    savePrefsNow({ layers: { ...layers, history: true } });
+  }, [layers, openHistory, savePrefsNow]);
   const [panel, setPanel] = useState<PanelState>(deepLink ? 'half' : 'compact');
   const [sheet, setSheet] = useState<SheetKey>(prefs.onboardingDone ? null : 'onboarding');
   const [selected, setSelected] = useState<MapPoint | null>(deepLink);
@@ -268,6 +325,9 @@ function MapExperience({
   const [banner, setBanner] = useState<string | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
   const [routeBusy, setRouteBusy] = useState(false);
+  // Türk Tarih Atlası katmanı: dönem filtresi ve seçili şehir kartı.
+  const [historyPeriod, setHistoryPeriod] = useState<string | null>(null);
+  const [historyCity, setHistoryCity] = useState<HistoryCity | null>(null);
   // Aynı niyet için izin istemi ve ağ isteği bir kez çalışır; ekran yeniden
   // çizildiğinde güzergâh tekrar tekrar hesaplanmaz.
   const directionsStarted = useRef(false);
@@ -279,6 +339,37 @@ function MapExperience({
   useEffect(() => {
     cameraRef.current = camera;
   }, [camera]);
+
+  // Açılış konumu: konum izni varsa cihaz konumuna, yoksa Trabzon'a
+  // (MAP_DEFAULT_CAMERA) bakılır. Yalnızca ilk açılışta bir kez yapılır;
+  // kullanıcı haritayı kaydırdıktan sonra konum güncellemesi kamerayı
+  // geri sıçratmaz. Derin bağlantı her zaman önceliklidir.
+  const centeredOnUser = useRef(false);
+  useEffect(() => {
+    if (deepLink || centeredOnUser.current) {
+      return;
+    }
+    if (location.status !== 'granted' || !location.point) {
+      return;
+    }
+    centeredOnUser.current = true;
+    const target: MapCamera = {
+      lat: location.point.lat,
+      lng: location.point.lng,
+      zoom: 14,
+    };
+    // Konum arka planda çözülür; kamera hareketi etkileşimler bittikten
+    // sonra yapılır (açılış animasyonuyla çakışmaz).
+    const task = requestIdleCallback(
+      () => {
+        setCamera(target);
+        setSettledCamera(target);
+        setFocus((current) => ({ camera: target, nonce: (current?.nonce ?? 0) + 1 }));
+      },
+      { timeout: 500 },
+    );
+    return () => cancelIdleCallback(task);
+  }, [deepLink, location.point, location.status]);
 
   useEffect(() => {
     return () => {
@@ -337,11 +428,72 @@ function MapExperience({
     enabled: Boolean(prefs),
   });
 
+  // Tarihî başkentler istemci tarafındaki statik atlas verisinden gelir;
+  // harita kamerası/yarıçapı bunları etkilemez, kümeleme ortak çalışır.
+  // Yönetici panelindeki `map.history_atlas` bayrağı katmanı canlı kapatabilir.
+  const historyEnabled = useFeature('map.history_atlas');
+  const historyOn = layers.history === true && historyEnabled;
+  const historyQuery = useHistoryAtlas(historyOn || historyCity != null);
+
+  // Atlas detayından gelen bağlantı koordinatı bir başkentse harita açılır
+  // açılmaz şehir kartı da gösterilir (generic "yer" kartı yerine). Effect
+  // yerine render sırası state ayarı: harita verisi gelince tek seferlik.
+  const [historyAutoKey, setHistoryAutoKey] = useState<string | null>(null);
+  if (
+    openHistory &&
+    deepLink &&
+    !historyCity &&
+    historyQuery.data &&
+    historyAutoKey !== deepLink.id
+  ) {
+    setHistoryAutoKey(deepLink.id);
+    const city = historyQuery.data.cities.find(
+      (item) =>
+        Math.abs(item.lat - deepLink.lat) < 0.05 && Math.abs(item.lng - deepLink.lng) < 0.05,
+    );
+    if (city) {
+      setHistoryCity(city);
+    }
+  }
+
+  const capitalPoints = useMemo<MapPoint[]>(() => {
+    if (!historyOn) {
+      return [];
+    }
+    const cities = historyQuery.data?.cities ?? [];
+    return cities
+      .filter(
+        (city) =>
+          !historyPeriod ||
+          city.capitals.some((link) => link.period === historyPeriod),
+      )
+      .map((city) => ({
+        id: `hist:${city.slug}`,
+        kind: 'capital' as const,
+        lat: city.lat,
+        lng: city.lng,
+        title: city.name,
+        subtitle: city.capitals
+          .map((link) => link.state_name)
+          .filter((value, index, all) => all.indexOf(value) === index)
+          .slice(0, 2)
+          .join(' · '),
+        color: HISTORY_GOLD,
+        meta: { citySlug: city.slug },
+      }));
+  }, [historyOn, historyPeriod, historyQuery.data]);
+
   const points = useMemo(() => {
-    const raw = explore.data?.points ?? [];
-    const clustered = clusterPoints(raw, camera.zoom);
-    return clustered.slice(0, MAP_DENSITY_POINT_LIMIT[density]);
-  }, [camera.zoom, density, explore.data?.points]);
+    // Sosyal ve tarihî katmanlar ayrı kümelenir: yoğunluk limiti yalnızca
+    // keşif noktalarını kısar; 38 başkent işareti asla listenin sonuna
+    // düşüp kesilmez.
+    const social = clusterPoints(explore.data?.points ?? [], camera.zoom).slice(
+      0,
+      MAP_DENSITY_POINT_LIMIT[density],
+    );
+    const capitals = clusterPoints(capitalPoints, camera.zoom);
+    return [...social, ...capitals];
+  }, [camera.zoom, capitalPoints, density, explore.data?.points]);
 
   const markers = useMemo(() => {
     if (searchedPin && !points.some((point) => point.id === searchedPin.id)) {
@@ -627,7 +779,7 @@ function MapExperience({
       ? 'Hayalet modu'
       : prefs.visibility === 'selected'
         ? 'Seçili kişiler'
-        : 'Arkadaşlar';
+        : 'Bağlantılar';
 
   return (
     <View style={styles.root}>
@@ -642,11 +794,36 @@ function MapExperience({
           dark={theme.scheme === 'dark'}
           onMarkerPress={(point) => {
             haptics.tap();
+            // Tarihî başkent simgesi → şehir bilgi kartı.
+            if (point.kind === 'capital') {
+              const slug = point.meta?.citySlug as string | undefined;
+              const city = historyQuery.data?.cities.find((item) => item.slug === slug);
+              if (city) {
+                setHistoryCity(city);
+                return;
+              }
+            }
+            // Başkent içeren kümeye dokunmak üyeleri göstermek için yakınlaşır.
+            if (point.kind === 'cluster') {
+              const kinds = (point.meta?.kinds as string[] | undefined) ?? [];
+              if (kinds.includes('capital')) {
+                moveCamera({
+                  lat: point.lat,
+                  lng: point.lng,
+                  zoom: Math.min(Math.max(camera.zoom + 2, 12), MAP_CLUSTER_MAX_ZOOM),
+                });
+                return;
+              }
+            }
             setSelected(point);
             setPanel((current) => (current === 'compact' ? 'half' : current));
           }}
           onCameraChange={handleCameraChange}
-          onMapPress={(point) => {
+          onMapPress={() => setSelected(null)}
+          // Pin bırakma bilinçli bir hareket ister: basılı tutma. Yanlışlıkla
+          // dokunuşlar artık yalnızca seçimi kapatır, haritaya pin düşürmez.
+          onMapLongPress={(point) => {
+            haptics.tap();
             const id = `tap:${point.lat.toFixed(4)}:${point.lng.toFixed(4)}`;
             const pin: MapPoint = {
               id,
@@ -720,6 +897,32 @@ function MapExperience({
               Trabzon · {radiusForZoom(camera.zoom)} km yarıçap
             </AppText>
           </View>
+
+          {historyEnabled ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Türk Tarih Atlası"
+            hitSlop={6}
+            onPress={() => {
+              haptics.tap();
+              router.push('/atlas' as never);
+            }}
+            style={[
+              styles.iconButton,
+              theme.shadows.sm,
+              {
+                backgroundColor: layers.history ? `${HISTORY_GOLD}26` : theme.colors.surface,
+                borderColor: layers.history ? HISTORY_GOLD : theme.colors.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name="sparkles-outline"
+              size={19}
+              color={layers.history ? HISTORY_GOLD : theme.colors.text}
+            />
+          </Pressable>
+          ) : null}
 
           <Pressable
             accessibilityRole="button"
@@ -808,6 +1011,10 @@ function MapExperience({
 
         <MapModeChips mode={mode} onChange={handleMode} />
 
+        {historyOn ? (
+          <HistoryPeriodBar period={historyPeriod} onChange={setHistoryPeriod} />
+        ) : null}
+
         {routeBusy || routeInfo ? (
           <View
             style={[
@@ -871,7 +1078,14 @@ function MapExperience({
         onSelectPoint={(point) => {
           setSelected(point);
           setSearchedPin(null);
+          // Listeden/avatar şeridinden seçimde harita da işarete gider.
+          moveCamera({
+            lat: point.lat,
+            lng: point.lng,
+            zoom: Math.max(camera.zoom, 14),
+          });
         }}
+        onLocate={() => void handleLocate()}
         onClearSelection={() => setSelected(null)}
         onZoomIn={() => {
           if (!selected) {
@@ -883,6 +1097,7 @@ function MapExperience({
         mode={mode}
         radiusKm={radiusForZoom(settledCamera.zoom)}
         updatedAt={explore.data?.generatedAt ?? null}
+        center={settledCamera}
       />
 
       {sheet === 'layers' ? (
@@ -892,6 +1107,7 @@ function MapExperience({
           layers={layers}
           density={density}
           onToggle={handleToggleLayer}
+          hiddenLayers={historyEnabled ? undefined : ['history']}
           onDensity={(next) => {
             setDensity(next);
             savePrefs.mutate({ density: next });
@@ -974,6 +1190,17 @@ function MapExperience({
           onStopShare={() => stopShare.mutate()}
           onOpenSearch={() => setSheet('search')}
           onOpenSafety={() => setSheet('privacy')}
+        />
+      ) : null}
+
+      {historyCity ? (
+        <HistoryCapitalSheet
+          visible
+          city={historyCity}
+          onClose={() => setHistoryCity(null)}
+          onShowOnMap={(city) =>
+            moveCamera({ lat: city.lat, lng: city.lng, zoom: 9 })
+          }
         />
       ) : null}
 

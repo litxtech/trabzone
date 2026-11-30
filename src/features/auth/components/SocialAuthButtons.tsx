@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@/utils/router';
 import { useCallback, useState } from 'react';
@@ -6,7 +6,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-nat
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/ui';
-import { finishSignUpFromMetadata } from '@/features/auth/signup-completion';
+import { finishSocialSignUp } from '@/features/auth/social-signup';
 import { prefetchPostLoginData } from '@/features/auth/post-login-prefetch';
 import { socialAvailability } from '@/features/auth/social-availability';
 import {
@@ -86,12 +86,11 @@ export function SocialAuthButtons({ onError, showInlineError = true }: Props) {
         const completed = profile.ok && profile.data?.onboarding_completed;
         haptics.success();
         if (!completed) {
-          // Kayıt sırasında verilen bilgiler duruyorsa profil tamamlama ekranı
-          // yeniden gösterilmez; profil doğrudan tamamlanır. Yukarıda çekilen
-          // veriler tekrar sorulmaz (fazladan gidiş-dönüş yok).
-          const destination = await finishSignUpFromMetadata({
-            profile,
-            pending: pendingResult,
+          // Sağlayıcıdan gelen ad-soyad yeterliyse profil kayıt ekranı
+          // gösterilmeden tamamlanır; kullanıcı doğrudan akışa girer.
+          const destination = await finishSocialSignUp({
+            prefetch: { profile, pending: pendingResult },
+            queryClient,
           });
           router.replace(destination);
           return;
@@ -112,9 +111,10 @@ export function SocialAuthButtons({ onError, showInlineError = true }: Props) {
 
   const disabled = pending !== null;
 
-  // Her sağlayıcı bu platformda açılabiliyorsa gösterilir. Apple iOS'ta native
-  // oturumla, Android'de web yetkilendirmesiyle; Google ise native seçici veya
-  // tarayıcı tabanlı PKCE akışıyla çalışır.
+  // Her sağlayıcı bu platformda açılabiliyorsa gösterilir. Native uygulamada
+  // Apple iOS'ta native oturumla, Android'de uygulama içi WebView kartıyla;
+  // Google ise native seçici veya uygulama içi kartla çalışır. Web'de akış
+  // sağlayıcı sayfasından geçip `/auth/callback` rotasına döner.
   const availability = socialAvailability();
 
   if (!availability.any) {

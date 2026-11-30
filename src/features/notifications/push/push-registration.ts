@@ -280,6 +280,42 @@ export async function refreshPushRegistration(): Promise<void> {
   }
 }
 
+const PERMISSION_PROMPTED_KEY = 'trabzone.push.permissionPrompted';
+
+/**
+ * İlk oturum açılışında bildirim izni ister — en fazla bir kez.
+ *
+ * Kullanıcı daha önce izin penceresini gördüyse (kabul veya ret) tekrar
+ * sorulmaz; `canAskAgain=false` olan "reddedildi" durumunda da sistem
+ * penceresi açılamayacağı için doğrudan kayıt tazelemesine düşülür.
+ * Web'de ve modülsüz ortamlarda sessizce çıkılır.
+ */
+export async function maybePromptPushPermission(): Promise<void> {
+  const Notifications = notificationsModule();
+  if (!Notifications || Platform.OS === 'web') return;
+  try {
+    const settings = await Notifications.getPermissionsAsync();
+    if (isGranted(Notifications, settings)) {
+      await refreshPushRegistration();
+      return;
+    }
+    if (!settings.canAskAgain) {
+      // Kalıcı ret: sistem penceresi gösterilemez, sessiz tazeleme yeterli.
+      await refreshPushRegistration();
+      return;
+    }
+    const prompted = await AsyncStorage.getItem(PERMISSION_PROMPTED_KEY);
+    if (prompted) {
+      await refreshPushRegistration();
+      return;
+    }
+    await AsyncStorage.setItem(PERMISSION_PROMPTED_KEY, '1');
+    await registerForPush({ prompt: true });
+  } catch {
+    // İzin akışı hiçbir zaman oturum başlatmayı bloklamaz.
+  }
+}
+
 export async function unregisterPush(): Promise<void> {
   const Notifications = notificationsModule();
   if (!Notifications) return;

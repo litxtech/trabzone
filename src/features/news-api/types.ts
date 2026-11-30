@@ -328,6 +328,29 @@ export type NewsItemDetail = NewsItem & {
   } | null;
 };
 
+export type NewsClickStatTotal = {
+  connection_id: string | null;
+  connection_name: string | null;
+  clicks: number;
+  app_clicks: number;
+  web_clicks: number;
+};
+
+export type NewsClickTopItem = {
+  item_id: string | null;
+  title: string | null;
+  connection_name: string | null;
+  clicks: number;
+  last_click_at: string | null;
+};
+
+export type NewsClickStats = {
+  days: number;
+  totals: NewsClickStatTotal[];
+  top_items: NewsClickTopItem[];
+  daily: { day: string; clicks: number }[];
+};
+
 export type NewsDeletionCounts = {
   items_total: number;
   items_published: number;

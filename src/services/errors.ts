@@ -17,6 +17,7 @@ export type AppErrorCode =
   | 'ticket_closed'
   | 'oauth_cancelled'
   | 'oauth_unavailable'
+  | 'subscription_required'
   | 'cancelled'
   | 'unknown';
 
@@ -42,6 +43,8 @@ const MESSAGES: Record<AppErrorCode, string> = {
   ticket_closed: 'Bu talep kapatılmış. Yeni bir talep oluşturabilirsin.',
   oauth_cancelled: 'Giriş iptal edildi.',
   oauth_unavailable: 'Sosyal giriş henüz yapılandırılmadı. E-posta ile devam edebilirsin.',
+  subscription_required:
+    'Bu özellik için Trabzone Destekçisi üyeliği gerekiyor. 14 günlük ücretsiz denemen veya aylık üyeliğinle devam edebilirsin.',
   cancelled: 'İşlem iptal edildi.',
   unknown: 'Bir şeyler ters gitti. Tekrar dene.',
 };

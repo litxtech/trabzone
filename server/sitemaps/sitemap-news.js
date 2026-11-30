@@ -83,18 +83,25 @@ module.exports = async function handler(req, res) {
 
   try {
     const rows = await collect();
-    const indexUrl = `  <url>
-    <loc>${escapeXml(`${SITE}/haber`)}</loc>
+
+    // Şehir bazlı haber dizinleri: yalnızca gerçek içeriği olan şehirler
+    // (/haber eski adresi canonical olarak /trabzon/haberler'e işaret eder).
+    const cityRows = await rpc('ai_news_city_news_counts', {});
+    const cityIndexUrls = (Array.isArray(cityRows) ? cityRows : [])
+      .filter((row) => row?.city_slug && Number(row.total) > 0)
+      .map((row) => `  <url>
+    <loc>${escapeXml(`${SITE}/${row.city_slug}/haberler`)}</loc>
     <changefreq>hourly</changefreq>
     <priority>0.8</priority>
-  </url>`;
+  </url>`)
+      .join('\n');
 
     const urls = rows.map(urlEntry).join('\n');
 
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
-${indexUrl}
+${cityIndexUrls}
 ${urls}
 </urlset>
 `;

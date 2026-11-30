@@ -1,10 +1,11 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Card, Skeleton } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
+import { env } from '@/config/env';
 import { PolicyBody } from '@/features/safety/components/PolicyBody';
 import { SafetyHeader } from '@/features/safety/components/SafetyHeader';
 import {
@@ -19,6 +20,13 @@ import { useAuthStatus } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
+
+/**
+ * Mağaza incelemesinde "yayımlanmış güvenlik standartları" olarak verilen
+ * kalıcı adres. Sayfa kendi bağlantısını da gösterir; böylece bağlantının
+ * değiştirilebilir bir belgeye (ör. doküman/PDF) işaret etmediği açıktır.
+ */
+const POLICY_PUBLIC_URL = `${env.appUrl.replace(/\/+$/, '')}/child-safety`;
 
 /**
  * Cocuk Guvenligi Politikasi.
@@ -44,7 +52,7 @@ export default function ChildSafetyPolicyScreen() {
   return (
     <Screen edges={['top', 'left', 'right']} scroll padded>
       <SafetyHeader
-        title="Çocuk Güvenliği Politikası"
+        title="Çocuk Koruma Politikası"
         subtitle={
           policy ? `Sürüm ${policy.version} · ${formatDateTr(policy.effective_at ?? policy.published_at)}` : 'Yükleniyor…'
         }
@@ -226,6 +234,40 @@ export default function ChildSafetyPolicyScreen() {
         </View>
       ) : null}
 
+      <View style={styles.section}>
+        <AppText variant="h3">İletişim ve resmi bildirim</AppText>
+        <Card tone="muted" elevated={false} style={styles.contactCard}>
+          <View style={styles.contactRow}>
+            <AppText variant="caption" color="textSecondary">
+              Çocuk güvenliği iletişim sorumlusu
+            </AppText>
+            <AppText variant="bodyStrong" selectable>
+              {SUPPORT_EMAIL}
+            </AppText>
+          </View>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <View style={styles.contactRow}>
+            <AppText variant="caption" color="textSecondary">
+              Yayımlanmış güvenlik standartlarının kalıcı adresi
+            </AppText>
+            <AppText variant="caption" color="primaryDeep" selectable>
+              {POLICY_PUBLIC_URL}
+            </AppText>
+          </View>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <View style={styles.contactRow}>
+            <AppText variant="caption" color="textSecondary">
+              Resmi bildirim
+            </AppText>
+            <AppText variant="caption" color="textSecondary">
+              Doğrulanan çocuk istismarı vakalarında içerik kaldırılır, delil hukuka uygun şekilde
+              korunur ve kolluk kuvvetleri, savcılık ile Aile ve Sosyal Hizmetler Bakanlığı&apos;nın
+              ilgili birimlerine bildirim yapılır.
+            </AppText>
+          </View>
+        </Card>
+      </View>
+
       <Card style={styles.contact}>
         <AppText variant="title">Bir durumu bildirmek istiyorum</AppText>
         <AppText variant="caption" color="textSecondary">
@@ -285,5 +327,8 @@ const styles = StyleSheet.create({
   faq: { padding: 12, gap: 7, borderWidth: 1 },
   faqHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   contact: { gap: 10, marginTop: 22 },
+  contactCard: { gap: 10 },
+  contactRow: { gap: 3 },
+  divider: { height: StyleSheet.hairlineWidth, marginVertical: 2 },
   footer: { marginTop: 20, lineHeight: 17 },
 });

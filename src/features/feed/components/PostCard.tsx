@@ -1,8 +1,9 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from '@/utils/router';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useMemo, useState, type ComponentType } from 'react';
 import { Alert, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ActionSheet, AppImage, AppText, Avatar } from '@/components/ui';
@@ -11,14 +12,18 @@ import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { publicMediaUrl, removeMedia } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { ChildProtectedBadge } from '@/features/safety/components/ChildProtectedBadge';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { useBlockedUserIds } from '@/features/profile/hooks/use-relations';
+import { prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { ViewCount } from '@/features/views/components/ViewCount';
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
 import { liveNewsShareLink, postShareLink, shareSnippet } from '@/features/share/links';
 import { didShare, shareContent } from '@/features/share/share-action';
 import { newsCategoryPalette, newsFormatLabel } from '@/features/news/category-theme';
 import { NewsImageFrame } from '@/features/news/components/NewsImageFrame';
+import { prefetchNews } from '@/features/news/prefetch';
 import { useDeleteLiveNews } from '@/features/live-news/hooks/use-live-news';
 import {
   categoryLabel,
@@ -31,14 +36,32 @@ import {
   useTogglePostLike,
   useTogglePostSave,
 } from '../hooks/use-feed';
-import type { FeedPost, PostMedia, PostNewsMeta } from '../services/feed-service';
+import type { FeedPost, PostMedia } from '../services/feed-service';
+import { PostLikersSheet } from './PostLikersSheet';
+import { previewText, resolveNewsMeta } from '../utils/post-news-meta';
+import { prefetchPostDetail } from '../utils/prefetch-post';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { formatRelativeTr } from '@/utils/date';
 import { afterSheetDismiss } from '@/utils/sheet';
 
-import { CommentsSheet } from './CommentsSheet';
-import { MediaViewer } from './MediaViewer';
+/**
+ * Yorum kartı ve tam ekran medya görüntüleyici yalnızca kullanıcı dokunduğunda
+ * yüklenir. Önceden ikisi de kartla birlikte değerlendiriliyordu; akışta onlarca
+ * kart ve detay ilk açılışı bu modüllerin (FlashList + jest/marketplace viewer)
+ * yüklenmesini bekliyordu.
+ */
+const LazyCommentsSheet = lazy(() =>
+  import('./CommentsSheet').then((module) => ({ default: module.CommentsSheet })),
+);
+/** Dokunma anında modülleri ısıtır: açılışta ek değerlendirme gecikmesi olmaz. */
+function preloadCommentsSheet() {
+  void import('./CommentsSheet');
+}
+
+function preloadMediaViewer() {
+  void import('./MediaViewer').catch(() => {});
+}
 
 function VideoSurface({ uri, compact }: { uri: string; compact?: boolean }) {
   const player = useVideoPlayer(uri, (instance) => {
@@ -78,46 +101,6 @@ function stripSourceLines(body: string | null): string | null {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   return kept.length > 0 ? kept : body;
-}
-
-/**
- * Haber gönderileri için birleşik meta. AI haberleri `news` alanında,
- * kaynak haberleri ise yeni `source` alanında aynı okuma alanlarını taşır.
- */
-function resolveNewsMeta(post: FeedPost): PostNewsMeta | null {
-  if (post.news?.title) return post.news;
-  const source = post.source;
-  if (!source?.title) return null;
-  return {
-    post_id: post.id,
-    kind: 'source',
-    slug: source.slug ?? null,
-    title: source.title,
-    subtitle: source.subtitle ?? null,
-    spot: source.spot ?? null,
-    lead: source.lead ?? null,
-    preview: source.preview ?? null,
-    body_format: source.body_format ?? 'short',
-    word_count: source.word_count ?? null,
-    preview_lines: source.preview_lines ?? null,
-    category_slug: source.category_slug ?? null,
-    category_name: source.category_name ?? null,
-    district: source.district ?? post.city ?? null,
-    published_at: source.published_at ?? post.created_at,
-    updated_at: source.updated_at ?? post.updated_at,
-    ai_generated: Boolean(source.ai_generated),
-    source_count: source.source_count ?? 1,
-  };
-}
-
-function previewText(meta: PostNewsMeta): string | null {
-  const text = meta.preview ?? meta.lead ?? null;
-  if (!text) return null;
-  const clean = text
-    .replace(/^#{1,3}\s+/gm, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return clean.length > 0 ? clean : null;
 }
 
 /** Görselin doğal oranını koruyan haber medyası; metin görselleri kırpılmaz. */
@@ -167,6 +150,7 @@ function NewsMediaBlock({
       accessibilityRole="imagebutton"
       accessibilityLabel="Haber görselini tam ekran aç"
       onPress={() => onOpen(0)}
+      onPressIn={preloadMediaViewer}
       style={({ pressed }) => [styles.newsMediaWrap, { opacity: pressed ? 0.94 : 1 }]}
     >
       {item.media_type === 'video' ? (
@@ -185,7 +169,6 @@ function NewsMediaBlock({
             <VideoThumbnail
               posterUri={posterUri}
               durationMs={item.duration_ms}
-              qualityLabel="1080p"
               style={StyleSheet.absoluteFill}
             />
           ) : (
@@ -249,6 +232,13 @@ function PostMediaBlock({
 }) {
   const { theme } = useTheme();
   const { width: windowWidth, height: viewportHeight } = useWindowDimensions();
+  // Tek dokunuş tam ekran görüntüleyiciyi açar (Instagram davranışı).
+  const handleMediaTap = useCallback(
+    (index: number) => {
+      onOpen(index);
+    },
+    [onOpen],
+  );
   // Izgara hücresinin yüksekliği ölçülen genişlikten hesaplanır. Yüzde genişlik
   // (`width: '49%'`) ile `aspectRatio` birlikte kullanıldığında Yoga yüksekliği
   // 0'a indirebiliyor; bu da çoklu fotoğraflı gönderilerde görsellerin hiç
@@ -276,7 +266,8 @@ function PostMediaBlock({
       <Pressable
         accessibilityRole="imagebutton"
         accessibilityLabel="Medyayı tam ekran aç"
-        onPress={() => onOpen(0)}
+        onPress={() => handleMediaTap(0)}
+        onPressIn={preloadMediaViewer}
         style={({ pressed }) => [
           styles.singleMedia,
           {
@@ -294,7 +285,6 @@ function PostMediaBlock({
               <VideoThumbnail
                 posterUri={posterUri}
                 durationMs={item.duration_ms}
-                qualityLabel="1080p"
                 style={StyleSheet.absoluteFill}
               />
             ) : (
@@ -343,8 +333,9 @@ function PostMediaBlock({
           <Pressable
             key={item.id}
             accessibilityRole="imagebutton"
-            accessibilityLabel={`Medya ${index + 1}`}
-            onPress={() => onOpen(index)}
+            accessibilityLabel={`Medya ${index + 1}, tam ekran aç`}
+            onPress={() => handleMediaTap(index)}
+            onPressIn={preloadMediaViewer}
             style={({ pressed }) => [
               styles.gridCell,
               {
@@ -434,6 +425,7 @@ function LiveNewsMediaBlock({
       accessibilityRole="imagebutton"
       accessibilityLabel="Anlık gelişme medyasını tam ekran aç"
       onPress={() => onOpen(0)}
+      onPressIn={preloadMediaViewer}
       style={({ pressed }) => [
         styles.newsMedia,
         {
@@ -451,7 +443,6 @@ function LiveNewsMediaBlock({
             <VideoThumbnail
               posterUri={posterUri}
               durationMs={item.duration_ms}
-              qualityLabel="1080p"
               style={StyleSheet.absoluteFill}
             />
           ) : (
@@ -538,6 +529,8 @@ function ActionButton({
   active,
   tone = 'default',
   onPress,
+  onPressIn,
+  onLongPress,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   activeIcon?: React.ComponentProps<typeof Ionicons>['name'];
@@ -545,6 +538,10 @@ function ActionButton({
   active?: boolean;
   tone?: 'default' | 'primary' | 'danger';
   onPress: () => void;
+  /** Dokunuş başlarken ağır modülü ısıtmak için (yorum kartı, medya görüntüleyici). */
+  onPressIn?: () => void;
+  /** Basılı tutma — beğenenler listesi gibi ikincil aksiyonlar. */
+  onLongPress?: () => void;
 }) {
   const { theme } = useTheme();
   const color =
@@ -560,6 +557,8 @@ function ActionButton({
       accessibilityLabel={label}
       accessibilityState={{ selected: Boolean(active) }}
       onPress={onPress}
+      onPressIn={onPressIn}
+      onLongPress={onLongPress}
       hitSlop={6}
       style={({ pressed }) => [styles.action, { opacity: pressed ? 0.6 : 1 }]}
     >
@@ -591,6 +590,7 @@ export const PostCard = memo(function PostCard({
 }) {
   const { theme } = useTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { openReport } = useReportSheet();
   const { data: blockedIds } = useBlockedUserIds();
 
@@ -600,10 +600,35 @@ export const PostCard = memo(function PostCard({
   const remove = useDeletePost();
   const removeLiveNews = useDeleteLiveNews();
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [likersOpen, setLikersOpen] = useState(false);
+  // Ağır katmanlar ilk açılıştan sonra bağlı kalır: kapanış animasyonu kesilmez.
+  const [commentsReady, setCommentsReady] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  // lazy() reddedilen import'u önbelleğe alır (ölü tunnel/ağ = kalıcı çökme).
+  // Elle import(): hata kullanıcıya uyarı olarak düşer, sonraki dokunuş yeniden dener.
+  const [ViewerCmp, setViewerCmp] = useState<ComponentType<Record<string, unknown>> | null>(null);
+
+  const openViewer = useCallback((index: number) => {
+    setViewerIndex(index);
+    setViewerOpen(true);
+    if (!ViewerCmp) {
+      void import('./MediaViewer')
+        .then((module) => setViewerCmp(() => module.MediaViewer as ComponentType<Record<string, unknown>>))
+        .catch(() => {
+          setViewerOpen(false);
+          Alert.alert('Yüklenemedi', 'Bağlantı kurulamadı. Tekrar dene.');
+        });
+    }
+  }, [ViewerCmp]);
+
+  const openComments = useCallback(() => {
+    preloadCommentsSheet();
+    setCommentsReady(true);
+    setCommentsOpen(true);
+  }, []);
 
   const fullName = `${post.author_first_name ?? ''} ${post.author_last_name ?? ''}`.trim();
   const authorName = fullName || post.author_username;
@@ -627,6 +652,11 @@ export const PostCard = memo(function PostCard({
   const openProfile = useCallback(() => {
     router.push(`/profile/${post.author_username}` as never);
   }, [post.author_username, router]);
+  // Parmak avatar/isme değdiği anda profil başlığı istenir; ekran
+  // açıldığında skeleton yerine hazır veri boyanır.
+  const prefetchAuthorProfile = useCallback(() => {
+    prefetchProfileView(queryClient, post.author_username);
+  }, [post.author_username, queryClient]);
 
   const source = post.source ?? null;
   const liveNews = post.live_news ?? null;
@@ -639,6 +669,14 @@ export const PostCard = memo(function PostCard({
     haptics.tap();
     router.push(`/post/${post.id}` as never);
   }, [post.id, router]);
+  // Parmak karta değdiği anda haber gövdesi ve gönderi detayı istenir: yığın
+  // geçişi ve detay modülünün yüklenmesi ağ turuyla örtüşür, okuyucu dolu açılır.
+  const prefetchReader = useCallback(() => {
+    prefetchPostDetail(queryClient, post.id);
+    if (isNews) {
+      prefetchNews(post.id, queryClient);
+    }
+  }, [isNews, post.id, queryClient]);
   const copyNewsLink = useCallback(async () => {
     await Clipboard.setStringAsync(
       isLiveNews ? liveNewsShareLink(post.id) : postShareLink(post.id),
@@ -764,6 +802,7 @@ export const PostCard = memo(function PostCard({
           accessibilityRole="button"
           accessibilityLabel={`${authorName} profilini aç`}
           onPress={openProfile}
+          onPressIn={prefetchAuthorProfile}
           style={styles.headPerson}
         >
           <Avatar uri={avatarUrl} name={authorName} size={42} recycleKey={post.author_id} />
@@ -774,6 +813,13 @@ export const PostCard = memo(function PostCard({
               </AppText>
               {post.author_is_verified ? (
                 <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+              ) : null}
+              {post.author_is_founder ? (
+                <FounderBadge
+                  size={14}
+                  username={post.author_username}
+                  displayName={authorName}
+                />
               ) : null}
               {post.author_is_child_protected ? <ChildProtectedBadge /> : null}
             </View>
@@ -831,6 +877,7 @@ export const PostCard = memo(function PostCard({
           accessibilityRole={detail ? undefined : 'button'}
           accessibilityLabel={detail ? undefined : `${liveNews.title} — anlık gelişmeyi aç`}
           disabled={detail}
+          onPressIn={detail ? undefined : prefetchReader}
           onPress={detail ? undefined : openReader}
           style={styles.newsText}
         >
@@ -908,6 +955,7 @@ export const PostCard = memo(function PostCard({
           accessibilityRole={detail ? undefined : 'button'}
           accessibilityLabel={detail ? undefined : `${newsMeta.title} — haberi oku`}
           disabled={detail}
+          onPressIn={detail ? undefined : prefetchReader}
           onPress={detail ? undefined : openReader}
           style={styles.newsText}
         >
@@ -992,33 +1040,16 @@ export const PostCard = memo(function PostCard({
       ) : null}
 
       {isLiveNews ? (
-        <LiveNewsMediaBlock
-          media={post.media}
-          postId={post.id}
-          onOpen={(index) => {
-            setViewerIndex(index);
-            setViewerOpen(true);
-          }}
-        />
+        <LiveNewsMediaBlock media={post.media} postId={post.id} onOpen={openViewer} />
       ) : isNews ? (
         <NewsMediaBlock
           media={post.media}
           postId={post.id}
           preferContain={Boolean(source?.url)}
-          onOpen={(index) => {
-            setViewerIndex(index);
-            setViewerOpen(true);
-          }}
+          onOpen={openViewer}
         />
       ) : (
-        <PostMediaBlock
-          media={post.media}
-          postId={post.id}
-          onOpen={(index) => {
-            setViewerIndex(index);
-            setViewerOpen(true);
-          }}
-        />
+        <PostMediaBlock media={post.media} postId={post.id} onOpen={openViewer} />
       )}
 
       {source?.url ? (
@@ -1084,11 +1115,13 @@ export const PostCard = memo(function PostCard({
           active={post.liked}
           tone={post.liked ? 'danger' : 'default'}
           onPress={onLike}
+          onLongPress={() => setLikersOpen(true)}
         />
         <ActionButton
           icon="chatbubble-outline"
           label={post.comment_count > 0 ? String(post.comment_count) : 'Yorum'}
-          onPress={() => setCommentsOpen(true)}
+          onPressIn={preloadCommentsSheet}
+          onPress={openComments}
         />
         <ActionButton
           icon="paper-plane-outline"
@@ -1107,18 +1140,35 @@ export const PostCard = memo(function PostCard({
         />
       </View>
 
-      <MediaViewer
-        visible={viewerOpen}
-        media={media}
-        startIndex={viewerIndex}
-        onClose={() => setViewerOpen(false)}
-      />
+      {/* Ağır katmanlar yalnızca açıldığında değerlendirilir; akış ilk karede
+          FlashList/medya görüntüleyici kodunu yüklemek zorunda kalmaz. İlk
+          açılıştan sonra bağlı kalırlar ki kapanış animasyonu kesilmesin. */}
+      {viewerOpen && ViewerCmp ? (
+        <ViewerCmp
+          visible={viewerOpen}
+          media={media}
+          startIndex={viewerIndex}
+          onClose={() => setViewerOpen(false)}
+          // Instagram davranışı: fotoğrafın dışındaki boşluğa dokunmak görüntüleyiciyi kapatır.
+          closeOnBackdropPress
+        />
+      ) : null}
 
-      <CommentsSheet
-        visible={commentsOpen}
+      {commentsReady ? (
+        <Suspense fallback={null}>
+          <LazyCommentsSheet
+            visible={commentsOpen}
+            postId={post.id}
+            commentCount={post.comment_count}
+            onClose={() => setCommentsOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+
+      <PostLikersSheet
         postId={post.id}
-        commentCount={post.comment_count}
-        onClose={() => setCommentsOpen(false)}
+        visible={likersOpen}
+        onClose={() => setLikersOpen(false)}
       />
 
       <ActionSheet

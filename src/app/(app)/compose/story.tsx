@@ -1,6 +1,6 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { usePreventRemove } from 'expo-router';
+import { useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useRouter } from '@/utils/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -15,6 +15,51 @@ import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
+
+type StoryAssetParams = {
+  uri?: string | string[];
+  mediaType?: string | string[];
+  mimeType?: string | string[];
+  fileName?: string | string[];
+  width?: string | string[];
+  height?: string | string[];
+  durationMs?: string | string[];
+  fileSize?: string | string[];
+};
+
+function firstParam(value: string | string[] | undefined): string | null {
+  if (Array.isArray(value)) {
+    return value[0] ?? null;
+  }
+  return value ?? null;
+}
+
+function positiveParam(value: string | string[] | undefined): number | null {
+  const parsed = Number(firstParam(value));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function textParam(value: string | string[] | undefined): string | null {
+  const text = firstParam(value);
+  return text ? text : null;
+}
+
+function assetFromParams(params: StoryAssetParams): PickedAsset | null {
+  const uri = firstParam(params.uri);
+  if (!uri) {
+    return null;
+  }
+  return {
+    uri,
+    mediaType: firstParam(params.mediaType) === 'video' ? 'video' : 'image',
+    mimeType: textParam(params.mimeType),
+    fileName: textParam(params.fileName),
+    width: positiveParam(params.width),
+    height: positiveParam(params.height),
+    durationMs: positiveParam(params.durationMs),
+    fileSize: positiveParam(params.fileSize),
+  };
+}
 
 function StoryVideoPreview({ uri }: { uri: string }) {
   const player = useVideoPlayer(uri, (instance) => {
@@ -37,8 +82,9 @@ export default function ComposeStoryScreen() {
   const router = useRouter();
   const { data: profile } = useMyProfile();
   const createStory = useCreateStory();
+  const params = useLocalSearchParams<StoryAssetParams>();
 
-  const [asset, setAsset] = useState<PickedAsset | null>(null);
+  const [asset, setAsset] = useState<PickedAsset | null>(() => assetFromParams(params));
   const [caption, setCaption] = useState('');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);

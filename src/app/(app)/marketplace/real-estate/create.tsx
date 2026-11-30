@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -27,7 +27,7 @@ import { LocationPickerModal } from '@/features/explore/components/LocationPicke
 import type { RealEstateCategory } from '@/features/explore/types';
 import { TRABZON_BOUNDS, isInsideTrabzon } from '@/features/explore/utils/geo';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
-import { publicMediaUrl, uploadMedia } from '@/features/media/media-service';
+import { makeImageThumb, publicMediaUrl, uploadMedia } from '@/features/media/media-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { formatPrice } from '@/features/explore/utils/format';
 import { listingStatusLabel, parseInteger, parsePriceToCents } from '@/features/real-estate/labels';
@@ -312,11 +312,27 @@ export default function RealEstateCreateScreen() {
       if (!uploaded.ok) {
         throw new Error(uploaded.error.message || 'Medya yüklenemedi.');
       }
+      let thumbPath: string | null = null;
+      if (item.mediaType === 'image') {
+        const thumbUri = await makeImageThumb(item.uri);
+        if (thumbUri) {
+          const thumbUpload = await uploadMedia({
+            bucket: 'real-estate-media',
+            folder: userId,
+            uri: thumbUri,
+            compressImages: true,
+          });
+          if (thumbUpload.ok) {
+            thumbPath = thumbUpload.data.path;
+          }
+        }
+      }
       setStage(`Medya kaydediliyor ${index + 1}/${media.length}`);
       await addMedia.mutateAsync({
         listingId,
         kind: uploaded.data.mediaType,
         storagePath: uploaded.data.path,
+        thumbPath,
         cover: index === coverIndex,
         sortOrder: index,
       });

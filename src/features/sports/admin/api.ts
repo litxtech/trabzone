@@ -18,6 +18,31 @@ async function call<T>(name: string, params?: Record<string, unknown>): Promise<
 // ---------------------------------------------------------------------------
 export type SportsHealth = 'unknown' | 'unconfigured' | 'healthy' | 'degraded' | 'down' | 'quota' | string;
 
+export type AdminProvider = {
+  key: string;
+  label: string;
+  base_url: string;
+  api_key: boolean;
+  health: SportsHealth;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  current_week: number | null;
+  last_week: number | null;
+  last_fixture_count: number | null;
+  last_standings_count: number | null;
+  total_fetched: number;
+  trabzonspor_matches: number;
+  standings_rows: number;
+  weekly_usage: number;
+  weekly_limit: number | null;
+  remaining: number | null;
+  reserve: number | null;
+  checked_at: string | null;
+  last_error: string | null;
+  last_error_at: string | null;
+  next_week_sync_at: string | null;
+};
+
 export type AdminOverview = {
   configured: {
     api_key: boolean;
@@ -27,13 +52,27 @@ export type AdminOverview = {
     worker_url: boolean;
     sync_enabled: boolean;
   };
+  provider: AdminProvider;
   health: SportsHealth;
   last_error: string | null;
   last_error_at: string | null;
   consecutive_failures: number;
   live: Fixture | null;
   next: Fixture | null;
-  last_sync: Record<'tick' | 'live' | 'prematch' | 'schedule' | 'standings' | 'leagues' | 'squad' | 'status', string | null>;
+  last_sync: Record<
+    | 'tick'
+    | 'live'
+    | 'prematch'
+    | 'schedule'
+    | 'standings'
+    | 'leagues'
+    | 'squad'
+    | 'status'
+    | 'tff_fixtures'
+    | 'tff_standings'
+    | 'tff_next_week',
+    string | null
+  >;
   quota: {
     plan: string | null;
     limit_day: number | null;
@@ -87,6 +126,17 @@ export type AdminSettings = {
   season: number | null;
   season_auto: boolean;
   sync_enabled: boolean;
+  provider: 'tff_superlig' | 'api-football' | string;
+  provider_label: string;
+  tff_week: number | null;
+  tff_last_week: number | null;
+  tff_league_id: number;
+  tff_quota_limit: number | null;
+  tff_quota_remaining: number | null;
+  tff_quota_at: string | null;
+  tff_quota_reserve: number;
+  tff_next_week_interval_hours: number;
+  tff_auto_week: boolean;
   live_interval_seconds: number;
   stats_interval_seconds: number;
   prematch_interval_seconds: number;
@@ -433,6 +483,8 @@ export const sportsAdminApi = {
     call<AdminSettings>('sports_admin_settings_update', { p_patch: input.patch, p_reason: input.reason }),
   setTeam: (input: { teamId: number; reason: string }) =>
     call<AdminSettings>('sports_admin_team_set', { p_team_id: input.teamId, p_reason: input.reason }),
+  setProvider: (input: { provider: 'tff_superlig' | 'api-football'; reason: string }) =>
+    call<AdminSettings>('sports_admin_provider_set', { p_provider: input.provider, p_reason: input.reason }),
   updateCompetition: (input: { league: number; season: number; enabled?: boolean; priority?: number; reason: string }) =>
     call('sports_admin_competition_update', {
       p_league: input.league,
@@ -519,6 +571,7 @@ export const sportsAdminApi = {
 export type SportsWorkerAction =
   | { action: 'test' }
   | { action: 'run'; jobs: string[]; reason: string }
+  | { action: 'week'; week: number; reason: string }
   | { action: 'resync'; fixture_id: number; reason: string }
   | { action: 'dispatch'; reason: string };
 
@@ -531,8 +584,20 @@ export type SportsWorkerTest = {
   limit_day?: number | null;
   used_day?: number | null;
   remaining_day?: number | null;
+  week?: number | null;
+  match_count?: number | null;
+  quota_limit?: number | null;
+  quota_remaining?: number | null;
   latency_ms?: number | null;
   error?: string | null;
+};
+
+export type SportsWorkerRun = {
+  ok: boolean;
+  key_missing?: boolean;
+  provider?: string;
+  week?: number | null;
+  logs: { job: string; status: string; results?: number | null; remaining?: number | null; error: string | null }[];
 };
 
 const WORKER_ERRORS: Record<string, string> = {
@@ -544,8 +609,16 @@ const WORKER_ERRORS: Record<string, string> = {
   worker_failed: 'İşlem sunucuda başarısız oldu.',
 };
 
-export async function invokeSportsWorker<T = Record<string, unknown>>(input: SportsWorkerAction): Promise<T> {
-  const { data, error } = await supabase.functions.invoke('sports-sync', { body: input });
+// Sağlayıcıya göre doğru worker'a gider. API anahtarı istemciye hiçbir zaman
+// verilmez; bu çağrılar yalnızca sunucudaki secret ile TFF'ye erişir.
+const TFF_ACTIONS = new Set(['test', 'run', 'week']);
+
+export async function invokeSportsWorker<T = Record<string, unknown>>(
+  input: SportsWorkerAction,
+  target: 'sports-sync' | 'sports-tff-sync' = 'sports-sync',
+): Promise<T> {
+  const fn = target === 'sports-tff-sync' && TFF_ACTIONS.has(input.action) ? 'sports-tff-sync' : 'sports-sync';
+  const { data, error } = await supabase.functions.invoke(fn, { body: input });
   if (error) {
     let code = 'worker_failed';
     const context = (error as { context?: Response }).context;

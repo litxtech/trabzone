@@ -126,4 +126,10 @@ test('push mesajı sports kanalını ve öncelikleri kullanır', () => {
   assert.equal(reminder.priority, 'default');
   assert.equal(reminder.sound, null);
   assert.equal(sportsExpoMessage({ ...base, kind: 'test', is_test: true }).ttl, 600);
+
+  // Android'de ses kanaldan gelir: yük "default" taşımaz, aksi halde
+  // expo-notifications bunu özel bir ses dosyası sanıp hata loglar.
+  const android = sportsExpoMessage({ ...base, platform: 'android', kind: 'goal_for' });
+  assert.equal(android.sound, undefined);
+  assert.equal(android.channelId, 'sports');
 });

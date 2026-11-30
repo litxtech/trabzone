@@ -50,6 +50,17 @@ alter table public.news_source_items
 create index if not exists news_source_items_media_idx
   on public.news_source_items ((jsonb_array_length(media)));
 
+-- Galeri görselleri ve videoları `posts` deposuna yüklenir; depo izin
+-- verilen tür listesine GIF, AVIF ve WebM eklenir.
+update storage.buckets
+   set allowed_mime_types = array(
+     select distinct unnest(
+       coalesce(allowed_mime_types, '{}'::text[])
+       || array['image/gif', 'image/avif', 'video/webm']::text[]
+     )
+   )
+ where id = 'posts';
+
 -- 3) Ayarları kaydet -------------------------------------------------------
 create or replace function public.admin_news_settings_save(p_payload jsonb)
 returns jsonb
@@ -149,6 +160,12 @@ begin
    where id = p_id
      and status not in ('removed', 'rejected');
 
+  -- Haber daha önce yayımlanmışsa yeni bulunan galeri mevcut gönderiye de
+  -- eklenir; eski gönderiler tek görselle kalmaz.
+  if v_item.post_id is not null then
+    perform public.news_item_media_attach(v_item.id);
+  end if;
+
   return jsonb_build_object(
     'ok', found,
     'media_count', jsonb_array_length(v_media),
@@ -160,6 +177,95 @@ $$;
 
 revoke all on function public.news_worker_item_media_save(uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.news_worker_item_media_save(uuid, jsonb) to service_role;
+
+-- Yayımlanmış bir habere sonradan çekilen galeriyi bağlar. Aynı dosya iki kez
+-- eklenmez; gönderinin mevcut medya sırasının ardına eklenir.
+create or replace function public.news_item_media_attach(p_item_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_item public.news_source_items%rowtype;
+  v_c public.news_api_connections%rowtype;
+  v_perm public.news_source_permissions%rowtype;
+  v_settings public.news_api_settings%rowtype;
+  v_images_allowed boolean := true;
+  v_videos_allowed boolean := true;
+  v_slot smallint := 0;
+  v_entry jsonb;
+  v_path text;
+  v_type text;
+  v_added integer := 0;
+begin
+  select * into v_item from public.news_source_items where id = p_item_id;
+  if not found or v_item.post_id is null then
+    return jsonb_build_object('ok', false, 'error', 'not_published');
+  end if;
+
+  select * into v_c from public.news_api_connections where id = v_item.connection_id;
+  select * into v_perm from public.news_source_permissions where connection_id = v_item.connection_id;
+  select * into v_settings from public.news_api_settings where id;
+
+  v_images_allowed := not coalesce(v_settings.media_publish_requires_permission, false)
+    or coalesce(v_perm.can_use_images, false);
+  v_videos_allowed := not coalesce(v_settings.video_publish_requires_permission, false)
+    or coalesce(v_perm.can_use_video, false);
+
+  select coalesce(max(sort_order) + 1, 0) into v_slot
+  from public.post_media where post_id = v_item.post_id;
+
+  if jsonb_typeof(v_item.media) = 'array' then
+    for v_entry in
+      select value
+      from jsonb_array_elements(v_item.media) as t(value)
+      order by (case when coalesce(value->>'media_type', value->>'type', 'image') = 'video' then 1 else 0 end),
+               coalesce(nullif(value->>'sort_order', '')::int, 0)
+    loop
+      exit when v_slot >= 10;
+      v_path := nullif(btrim(coalesce(v_entry->>'storage_path', '')), '');
+      if v_path is null then
+        continue;
+      end if;
+      v_type := case
+        when coalesce(v_entry->>'media_type', v_entry->>'type', 'image') = 'video' then 'video'
+        else 'image'
+      end;
+      if v_type = 'image' and not v_images_allowed then
+        continue;
+      end if;
+      if v_type = 'video' and not v_videos_allowed then
+        continue;
+      end if;
+      if exists (
+        select 1 from public.post_media m
+        where m.post_id = v_item.post_id and m.storage_path = v_path
+      ) then
+        continue;
+      end if;
+
+      insert into public.post_media (post_id, storage_path, media_type, width, height, duration_ms, sort_order)
+      values (
+        v_item.post_id,
+        v_path,
+        v_type,
+        nullif(v_entry->>'width', '')::integer,
+        nullif(v_entry->>'height', '')::integer,
+        nullif(v_entry->>'duration_ms', '')::integer,
+        v_slot
+      );
+      v_added := v_added + 1;
+      v_slot := v_slot + 1;
+    end loop;
+  end if;
+
+  return jsonb_build_object('ok', true, 'added', v_added, 'post_id', v_item.post_id);
+end;
+$$;
+
+revoke all on function public.news_item_media_attach(uuid) from public, anon, authenticated;
+grant execute on function public.news_item_media_attach(uuid) to service_role;
 
 -- 5) Yayın: tüm galeri + video --------------------------------------------
 create or replace function public.news_publish_item(p_item_id uuid, p_actor uuid default null)
@@ -637,3 +743,56 @@ drop trigger if exists news_item_media_cleanup on public.news_source_items;
 create trigger news_item_media_cleanup
   after update of status on public.news_source_items
   for each row execute function public.news_item_media_cleanup_tg();
+
+-- 9) Web sayfası: tüm galeri -------------------------------------------------
+-- Kaynak haber sayfası tek kapak görseli yerine gönderiye bağlı tüm görselleri
+-- döndürür. Anonim ziyaretçiler de okuyabilsin diye execute hakkı verilir.
+create or replace function public.news_source_public_post_by_slug(p_slug text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v jsonb;
+  v_post_id uuid;
+begin
+  v := public._news_source_public_post_ai_clean(p_slug);
+  if v is null then
+    return null;
+  end if;
+
+  v := jsonb_set(
+    v,
+    '{disclosure}',
+    to_jsonb(public.news_disclosure_clean(v ->> 'disclosure')),
+    true
+  );
+
+  v_post_id := nullif(v ->> 'post_id', '')::uuid;
+  if v_post_id is not null then
+    v := jsonb_set(
+      v,
+      '{gallery}',
+      coalesce((
+        select jsonb_agg(jsonb_build_object(
+          'storage_path', m.storage_path,
+          'media_type', m.media_type,
+          'width', m.width,
+          'height', m.height,
+          'sort_order', m.sort_order
+        ) order by m.sort_order)
+        from public.post_media m
+        where m.post_id = v_post_id
+      ), '[]'::jsonb),
+      true
+    );
+  end if;
+
+  return v;
+end;
+$$;
+
+revoke all on function public.news_source_public_post_by_slug(text) from public;
+grant execute on function public.news_source_public_post_by_slug(text) to anon, authenticated, service_role;

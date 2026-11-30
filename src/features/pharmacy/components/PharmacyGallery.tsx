@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useState } from 'react';
 import {
@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 
 import { AppText } from '@/components/ui';
+import { PlaceCoverImage } from '@/features/explore/components/PlaceCoverImage';
 import { StorageImage } from '@/features/explore/components/StorageImage';
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -28,10 +29,17 @@ export function PharmacyGallery({
   photos,
   coverPath,
   onAddPhoto,
+  name,
+  lat,
+  lng,
 }: {
   photos: PharmacyPhoto[];
   coverPath: string | null;
   onAddPhoto?: () => void;
+  /** Kendi fotoğrafı yoksa Google Haritalar görseli aranır (atıflı). */
+  name?: string | null;
+  lat?: number | null;
+  lng?: number | null;
 }) {
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
@@ -53,28 +61,43 @@ export function PharmacyGallery({
 
   if (gallery.length === 0) {
     return (
-      <LinearGradient
-        colors={[theme.colors.primarySoft, theme.colors.surfaceMuted]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[styles.cover, { borderColor: theme.colors.border }]}
-      >
-        <Ionicons
-          name="medkit"
-          size={124}
-          color={`${theme.colors.primary}1f`}
-          style={styles.watermark}
+      <View style={[styles.externalWrap, { borderColor: theme.colors.border }]}>
+        <PlaceCoverImage
+          coverPath={null}
+          name={name ?? ''}
+          lat={lat}
+          lng={lng}
+          size="hero"
+          attribution="full"
+          style={styles.externalCover}
+          recycleKey={name}
+          fallback={
+            <LinearGradient
+              colors={[theme.colors.primarySoft, theme.colors.surfaceMuted]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.fallbackFill}
+            >
+              <Ionicons
+                name="medkit"
+                size={124}
+                color={`${theme.colors.primary}1f`}
+                style={styles.watermark}
+              />
+              <View style={styles.coverText}>
+                <AppText variant="overline" color="primaryDeep">
+                  ECZANE FOTOĞRAFI
+                </AppText>
+                <AppText variant="title">Henüz fotoğraf eklenmedi</AppText>
+                <AppText variant="caption" color="textSecondary">
+                  {onAddPhoto
+                    ? 'Eczanenin fotoğrafını paylaşarak diğer kullanıcılara yardımcı olabilirsin. Yüklenen fotoğraflar yayına alınmadan önce incelenir.'
+                    : 'Fotoğraf eklemek için giriş yapmalısın.'}
+                </AppText>
+              </View>
+            </LinearGradient>
+          }
         />
-        <View style={styles.coverText}>
-          <AppText variant="overline" color="primaryDeep">
-            ECZANE FOTOĞRAFI
-          </AppText>
-          <AppText variant="title">Henüz fotoğraf eklenmedi</AppText>
-          <AppText variant="caption" color="textSecondary">
-            Eczanenin fotoğrafını paylaşarak diğer kullanıcılara yardımcı olabilirsin. Yüklenen
-            fotoğraflar yayına alınmadan önce incelenir.
-          </AppText>
-        </View>
         {onAddPhoto ? (
           <Pressable
             accessibilityRole="button"
@@ -82,6 +105,7 @@ export function PharmacyGallery({
             onPress={onAddPhoto}
             style={({ pressed }) => [
               styles.addButton,
+              styles.addButtonOverlay,
               {
                 backgroundColor: theme.colors.primaryDeep,
                 borderColor: theme.colors.primaryDeep,
@@ -94,12 +118,8 @@ export function PharmacyGallery({
               Fotoğraf ekle
             </AppText>
           </Pressable>
-        ) : (
-          <AppText variant="caption" color="textTertiary">
-            Fotoğraf eklemek için giriş yapmalısın.
-          </AppText>
-        )}
-      </LinearGradient>
+        ) : null}
+      </View>
     );
   }
 
@@ -192,6 +212,21 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 999,
   },
+  externalWrap: {
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    minHeight: 176,
+  },
+  externalCover: { flex: 1, minHeight: 176, borderRadius: 22 },
+  fallbackFill: {
+    flex: 1,
+    minHeight: 176,
+    padding: 18,
+    justifyContent: 'flex-end',
+    gap: 12,
+  },
+  addButtonOverlay: { position: 'absolute', right: 12, bottom: 12 },
   cover: {
     minHeight: 176,
     borderRadius: 22,

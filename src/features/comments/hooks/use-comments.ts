@@ -27,6 +27,7 @@ import {
   type CommentMediaInput,
   type CommentNode,
   type CommentPage,
+  type CommentSort,
 } from '../types';
 
 type CommentsData = InfiniteData<CommentPage, number>;
@@ -212,9 +213,10 @@ export function useComments(
   contentType: CommentContentType,
   contentId: string,
   enabled = true,
+  sort: CommentSort = 'supporters',
 ) {
   return useInfiniteQuery({
-    queryKey: commentQueryKeys.list(contentType, contentId),
+    queryKey: commentQueryKeys.list(contentType, contentId, sort),
     queryFn: ({ pageParam }) =>
       unwrap(
         fetchCommentPage({
@@ -222,6 +224,7 @@ export function useComments(
           contentId,
           offset: pageParam,
           limit: 20,
+          sort,
         }),
       ),
     initialPageParam: 0,

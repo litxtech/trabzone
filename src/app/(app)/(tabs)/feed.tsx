@@ -16,6 +16,7 @@ import { JoinRequestsSheet } from '@/features/activity/components/ActivitySectio
 import type { ActivityEntry } from '@/features/activity/types';
 import { LiveNewsRail } from '@/features/live-news/components/LiveNewsRail';
 import { StoriesRail } from '@/features/feed/components/StoriesRail';
+import { WelcomeCard } from '@/features/welcome/components/WelcomeCard';
 import { StoryViewer } from '@/features/feed/components/StoryViewer';
 import { useTabScrollTop } from '@/features/navigation/tab-scroll';
 import { MatchCenterFeedCard } from '@/features/sports/components/MatchCenterFeedCard';
@@ -24,6 +25,7 @@ import { unwrap } from '@/utils/result';
 import { useFeed } from '@/features/feed/hooks/use-feed';
 import type { FeedPost } from '@/features/feed/services/feed-service';
 import type { StoryGroup } from '@/features/feed/services/stories-service';
+import { prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { trackContentViews, useViewSettings } from '@/features/views/use-content-views';
 import { perf } from '@/perf';
 import {
@@ -73,6 +75,29 @@ export default function FeedScreen() {
   // menüsünde (DrawerMenu → Sağlık) tek yerden yönetiliyor. Böylece akışın
   // üstü eczane duyurusuyla kaplanmaz ve iki farklı yerde tekrar etmez.
   const posts = useMemo(() => feed.data?.pages.flatMap((page) => page.items) ?? [], [feed.data]);
+
+  // Görünen ilk yazların profil başlıkları önden çekilir: kullanıcı
+  // avatar/isme dokunduğunda profil ekranı skeleton'suz açılır.
+  // Etkileşimler bittikten sonra çalışır; prefetchQuery staleTime'a
+  // saygı duyduğu için tekrarlar ucuzdur.
+  useEffect(() => {
+    const handles = [
+      ...new Set(
+        posts
+          .map((post) => post.author_username)
+          .filter((name): name is string => Boolean(name)),
+      ),
+    ].slice(0, 10);
+    if (handles.length === 0) {
+      return;
+    }
+    const task = setTimeout(() => {
+      for (const handle of handles) {
+        prefetchProfileView(queryClient, handle);
+      }
+    }, 300);
+    return () => clearTimeout(task);
+  }, [posts, queryClient]);
   const adPlacement = AD_PLACEMENT;
   const ads = useAdPlacement(adPlacement, posts.length);
   const rows = useMemo(
@@ -154,6 +179,10 @@ export default function FeedScreen() {
 
   const header = (
     <View>
+      {flags?.['welcome.enabled'] !== false && flags?.['welcome.auto_welcome'] !== false ? (
+        <WelcomeCard />
+      ) : null}
+
       {feedOn('stories') ? (
         <View style={styles.storiesWrap}>
           <StoriesRail onCreate={openStoryComposer} onOpen={openStory} />

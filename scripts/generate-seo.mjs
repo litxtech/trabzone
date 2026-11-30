@@ -21,15 +21,28 @@ const PAGES = [
   {
     path: '/',
     slug: 'home',
-    title: 'Trabzone | Trabzon İş İlanları, Emlak ve Marketplace',
+    title: 'Trabzone | Trabzon Son Dakika, İlanlar, Emlak ve Haberler',
     description:
-      "Trabzone'da Trabzon iş ilanlarını, kiralık ve satılık evleri, ikinci el ürünleri, araçları ve işletmeleri keşfedin. İlanları inceleyin, paylaşın ve iletişim kurun.",
+      "Trabzone'da Trabzon son dakika haberlerini, iş ilanlarını, kiralık ve satılık evleri, ikinci el ürünleri, araçları ve işletmeleri keşfedin. Güncel gelişmeleri takip edin, ilanları inceleyin ve iletişim kurun.",
     type: 'website',
     priority: '1.0',
     changefreq: 'daily',
-    noscriptTitle: 'Trabzon iş ilanları, emlak ve marketplace',
+    noscriptTitle: 'Trabzon son dakika haberleri, iş ilanları, emlak ve marketplace',
     noscriptBody:
-      "Trabzone; Trabzon iş ilanları, kiralık ve satılık emlak, ikinci el ürünler, araçlar, yerel işletmeler ve ustalar için tek platform. İlçe ve kategoriye göre ilanları keşfedin, fiyatları karşılaştırın, satıcı ve işletmelerle iletişime geçin.",
+      "Trabzone; Trabzon son dakika haberleri ve güncel yerel gelişmelerin yanı sıra iş ilanları, kiralık ve satılık emlak, ikinci el ürünler, araçlar, yerel işletmeler ve ustalar için tek platform. İlçe ve kategoriye göre içerikleri keşfedin, fiyatları karşılaştırın, satıcı ve işletmelerle iletişime geçin.",
+  },
+  {
+    path: '/son-dakika',
+    slug: 'son-dakika',
+    title: 'Trabzon Son Dakika — Güncel Trabzon Haberleri | Trabzone',
+    description:
+      'Trabzon son dakika gelişmeleri: güncel Trabzon haberleri, son dakika açıklamaları, ilçe gündemi ve doğrulanmış yerel haberler Trabzone’da anlık yayınlanır.',
+    type: 'website',
+    priority: '0.9',
+    changefreq: 'hourly',
+    noscriptTitle: 'Trabzon son dakika haberleri',
+    noscriptBody:
+      'Trabzone Son Dakika; Trabzon ve ilçelerinden anlık gelişmeleri, doğrulanmış yerel haberleri ve son dakika açıklamalarını tek akışta sunar. Her haber kaynaklarıyla birlikte /haber altında yayımlanır.',
   },
   {
     path: '/about',
@@ -138,7 +151,7 @@ const PAGES = [
   {
     path: '/child-safety',
     slug: 'child-safety',
-    title: 'Çocuk Koruma ve Güvenliği Politikası · Trabzone',
+    title: 'Çocuk Koruma Politikası · Trabzone',
     description:
       'Çocuk istismarına sıfır tolerans yaklaşımımız, bildirim süreçleri ve çocuk güvenliği önlemleri.',
     type: 'article',
@@ -227,17 +240,30 @@ const PAGES = [
       'Araç ilanlarında kilometre, hasar kaydı, belge ve güvenlik bilgilerinin doğruluğu.',
   },
   {
-    path: '/policy/accommodation-guest-rights',
-    slug: 'accommodation-guest-rights',
-    title: 'Misafir Hakları ve Eşit Konaklama Politikası · Trabzone',
+    path: '/policy/telif-ve-icerik',
+    slug: 'telif-ve-icerik',
+    title: 'İçerik ve Telif Hakları Politikası · Trabzone',
     description:
-      'Konaklama işletmelerinin misafir haklarına, eşit hizmete ve zorunlu işletmeci kabul beyanına ilişkin yükümlülükleri.',
+      'Kullanıcı ve Platform içeriği için telif kuralları; hak sahiplerinin bildirim kanalı, inceleme-kaldırma usulü ve telif politikası.',
     type: 'article',
     priority: '0.4',
     changefreq: 'yearly',
-    noscriptTitle: 'Trabzone Misafir Hakları ve Eşit Konaklama Politikası',
+    noscriptTitle: 'Trabzone İçerik ve Telif Hakları Politikası',
     noscriptBody:
-      'Ayrımcılık yasağı, bekâr ve evli olmayan misafirlerin konaklama hakkı, kimlik kontrolü, fiyat şeffaflığı ve işletmeci yaptırımları.',
+      'Telif ihlali bildirimleri, inceleme-kaldırma süreci, karşı bildirim, tekrar ihlal ve aracı hizmet sağlayıcı hükümleri.',
+  },
+  {
+    path: '/policy/haber-editoryal',
+    slug: 'haber-editoryal',
+    title: 'Haber Yayın İlkeleri ve Editoryal Politikası · Trabzone',
+    description:
+      'Trabzone Haber Merkezi doğrulama standardı, özgün içerik ilkesi, kaynak şeffaflığı, yapay zekâ kullanımı ve düzeltme politikası.',
+    type: 'article',
+    priority: '0.4',
+    changefreq: 'yearly',
+    noscriptTitle: 'Trabzone Haber Yayın İlkeleri',
+    noscriptBody:
+      'Haber doğrulama standardı, kaynak gösterimi, AI destekli üretim şeffaflığı, görsel lisansı ve düzeltme-yanıt hakkı.',
   },
 ];
 
@@ -255,6 +281,150 @@ function escapeXml(value) {
 
 function absoluteUrl(route) {
   return route === '/' ? `${SITE}/` : `${SITE}${route}`;
+}
+
+// -----------------------------------------------------------------------------
+// JS'siz okunabilen politika metni
+// -----------------------------------------------------------------------------
+
+/**
+ * Google Play "Çocuk Güvenliği Standartları" formunda verilen bağlantı,
+ * JavaScript çalıştırmayan bir inceleyicide de standartların kendisini
+ * göstermek zorunda. Bu yüzden çocuk güvenliği politikası derleme sırasında
+ * veritabanındaki **yayımlanmış** sürümden okunur ve HTML'e gömülür.
+ *
+ * Ağ/anahtar yoksa derleme durmaz: `noscript` bloğu kısa açıklama ve iletişim
+ * bilgisiyle yetinir, sayfa normal şekilde uygulama tarafından çizilir.
+ */
+const SUPPORT_EMAIL = 'support@litxtech.com';
+
+/** Vercel dışındaki yerel derlemelerde kök `.env` dosyasını okur. */
+async function loadLocalEnv() {
+  try {
+    const raw = await readFile(path.join(root, '.env'), 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+      if (!match) continue;
+      const key = match[1];
+      let value = match[2].trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (process.env[key] === undefined) {
+        process.env[key] = value;
+      }
+    }
+  } catch {
+    // `.env` yok: ortam değişkenleri ortamdan geliyor.
+  }
+}
+
+function supabaseRestConfig() {
+  const url = (process.env.EXPO_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
+  const key =
+    process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
+    '';
+  return url && key ? { url, key } : null;
+}
+
+async function fetchPublishedPolicy(slug) {
+  const config = supabaseRestConfig();
+  if (!config) {
+    console.warn(`Uyarı: Supabase yapılandırması yok; /${slug} statik metni atlanıyor.`);
+    return null;
+  }
+  try {
+    const response = await fetch(`${config.url}/rest/v1/rpc/safety_get_policy`, {
+      method: 'POST',
+      headers: {
+        apikey: config.key,
+        Authorization: `Bearer ${config.key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ p_slug: slug }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      console.warn(`Uyarı: /${slug} politikası okunamadı (HTTP ${response.status}).`);
+      return null;
+    }
+    const policy = await response.json();
+    return policy?.body_md ? policy : null;
+  } catch (error) {
+    console.warn(`Uyarı: /${slug} politikası okunamadı (${error?.message ?? error}).`);
+    return null;
+  }
+}
+
+/** `**kalin**` ve satır içi kodu HTML'e çevirir; metni kaçışlar. */
+function inlineMarkdown(value) {
+  return escapeHtml(value)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+/** Politika Markdown'ı yalnızca başlık, madde ve paragraf kullanır. */
+function markdownToHtml(markdown) {
+  const blocks = [];
+  let items = null;
+  const flushList = () => {
+    if (items) {
+      blocks.push(`<ul>${items.join('')}</ul>`);
+      items = null;
+    }
+  };
+
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      continue;
+    }
+    if (line.startsWith('### ')) {
+      flushList();
+      blocks.push(`<h3>${inlineMarkdown(line.slice(4))}</h3>`);
+      continue;
+    }
+    if (line.startsWith('## ')) {
+      flushList();
+      blocks.push(`<h2>${inlineMarkdown(line.slice(3))}</h2>`);
+      continue;
+    }
+    // Belge başlığı (`#`) sayfanın kendi başlığıyla çakışmasın diye atlanır.
+    if (line.startsWith('# ')) {
+      flushList();
+      continue;
+    }
+    if (line.startsWith('- ') || line.startsWith('* ')) {
+      (items ??= []).push(`<li>${inlineMarkdown(line.slice(2))}</li>`);
+      continue;
+    }
+    flushList();
+    blocks.push(`<p>${inlineMarkdown(line)}</p>`);
+  }
+
+  flushList();
+  return blocks.join('\n');
+}
+
+function policyContactHtml(page) {
+  return `<h2>İletişim ve resmi bildirim</h2>
+        <ul>
+          <li>Çocuk güvenliği iletişim sorumlusu: <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a></li>
+          <li>Uygulama içi bildirim: Trabzone &gt; Destek &gt; Çocuk Güvenliği</li>
+          <li>Bu standartların kalıcı adresi: <a href="${absoluteUrl(page.path)}">${absoluteUrl(page.path)}</a></li>
+          <li>Doğrulanan vakalar kolluk kuvvetleri, savcılık ve Aile ve Sosyal Hizmetler Bakanlığı&apos;nın ilgili birimlerine bildirilir.</li>
+        </ul>`;
+}
+
+function staticPolicyHtml(page, policy) {
+  // Gövde metni kendi sürüm/yürürlük satırını içerir; burada tekrar edilmez.
+  return `${markdownToHtml(policy.body_md)}
+        ${policyContactHtml(page)}`;
 }
 
 function pageJsonLd(page) {
@@ -445,11 +615,32 @@ const BOOT_STYLES = `
       body { overflow-x: hidden; overflow-y: auto; }
       html.tz-shell-on, html.tz-shell-on body { overflow: hidden; }
       #root { display: flex; height: 100%; flex: 1; }
-      #tz-shell { position: fixed; inset: 0; z-index: 9999; transition: opacity .2s ease; }
+      /* Kabuk yalnızca JS çalışırken görünür: tz-shell-on sınıfını head'deki
+         satır içi betik ekler. Böylece JS kapalıyken noscript içindeki
+         belge (ör. çocuk güvenliği politikası) doğrudan okunabilir kalır. */
+      #tz-shell { display: none; position: fixed; inset: 0; z-index: 9999; transition: opacity .2s ease; }
+      html.tz-shell-on #tz-shell { display: block; }
       #tz-shell.tz-shell--out { opacity: 0; pointer-events: none; }
       .tz-hero { display: none; }
       html.tz-home .tz-hero { display: block; }
       html.tz-home .tz-boot { display: none; }
+      /* JS kapalıyken noscript içindeki belge görünür olur. */
+      .tz-doc {
+        box-sizing: border-box; min-height: 100%; max-width: 780px; margin: 0 auto;
+        padding: 48px 24px 72px; background: #ffffff; color: #10203f;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        font-size: 16px; line-height: 1.65;
+      }
+      .tz-doc h1 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; color: #0b1730; }
+      .tz-doc h2 { font-size: 21px; line-height: 1.3; margin: 30px 0 10px; color: #0b1730; }
+      .tz-doc h3 { font-size: 17px; line-height: 1.35; margin: 22px 0 8px; color: #0b1730; }
+      .tz-doc p, .tz-doc li { color: #41506b; }
+      .tz-doc ul { margin: 10px 0 16px; padding-left: 22px; }
+      .tz-doc li { margin: 6px 0; }
+      .tz-doc a { color: #2f55d4; }
+      .tz-doc code { background: #eef2fb; border-radius: 4px; padding: 1px 5px; font-size: 14px; }
+      .tz-doc__lead { font-size: 17px; color: #41506b; }
+      .tz-doc__footer { margin-top: 40px; font-size: 14px; color: #6b7a94; }
       .tz-hero {
         position: absolute; inset: 0; overflow: hidden; background: #05080f; color: #fff;
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -637,24 +828,36 @@ function shellFor(page, hero) {
   return `<!-- tz-shell:start --><div id="tz-shell">${home}${BOOT_MARKUP}</div><!-- tz-shell:end -->`;
 }
 
-function noscriptFor(page) {
+function noscriptFor(page, staticHtml) {
+  const footer = `<p class="tz-doc__footer">
+          <a href="${absoluteUrl(page.path)}">${escapeHtml(page.title)}</a> ·
+          <a href="${SITE}/privacy">Gizlilik</a> ·
+          <a href="${SITE}/terms">Kullanım Koşulları</a> ·
+          <a href="${SITE}/support">Destek</a>
+        </p>`;
+
+  if (staticHtml) {
+    return `<noscript>
+      <div class="tz-doc">
+        <h1>${escapeHtml(page.noscriptTitle)}</h1>
+        <p class="tz-doc__lead">${escapeHtml(page.noscriptBody)}</p>
+        ${staticHtml}
+        ${footer}
+      </div>
+    </noscript>`;
+  }
+
   return `<noscript>
-      <div style="max-width:760px;margin:0 auto;padding:48px 24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#10203f;background:#ffffff">
-        <h1 style="font-size:32px;line-height:1.15;margin:0 0 12px">${escapeHtml(page.noscriptTitle)}</h1>
-        <p style="font-size:16px;line-height:1.6;color:#41506b">${escapeHtml(page.noscriptBody)}</p>
-        <p style="font-size:14px;line-height:1.6;color:#41506b">
-          Trabzone&apos;u kullanmak için JavaScript&apos;i etkinleştirin.
-        </p>
-        <p><a href="${absoluteUrl(page.path)}" style="color:#2f55d4">${escapeHtml(page.title)}</a> ·
-          <a href="${SITE}/privacy" style="color:#2f55d4">Gizlilik</a> ·
-          <a href="${SITE}/terms" style="color:#2f55d4">Kullanım Koşulları</a> ·
-          <a href="${SITE}/support" style="color:#2f55d4">Destek</a>
-        </p>
+      <div class="tz-doc">
+        <h1>${escapeHtml(page.noscriptTitle)}</h1>
+        <p>${escapeHtml(page.noscriptBody)}</p>
+        <p>Trabzone&apos;u kullanmak için JavaScript&apos;i etkinleştirin.</p>
+        ${footer}
       </div>
     </noscript>`;
 }
 
-function inject(template, page, hero) {
+function inject(template, page, hero, staticHtml) {
   let html = template;
   // Önceki çalıştırmadan kalan SEO bloğunu temizle (idempotent üretim).
   html = html.replace(/<!-- tz-seo:start -->[\s\S]*?<!-- tz-seo:end -->/g, '');
@@ -670,7 +873,7 @@ function inject(template, page, hero) {
   const seoBlock = `<!-- tz-seo:start -->${BOOT_STYLES}\n${headFor(page)}\n<!-- tz-seo:end -->`;
   html = html.replace('</head>', `${seoBlock}\n</head>`);
   html = html.replace(/<div id="root">/i, `${shellFor(page, hero)}\n    <div id="root">`);
-  html = html.replace(/<noscript>[\s\S]*?<\/noscript>/i, noscriptFor(page));
+  html = html.replace(/<noscript>[\s\S]*?<\/noscript>/i, noscriptFor(page, staticHtml));
   return html;
 }
 
@@ -881,19 +1084,33 @@ function androidAssetLinks() {
 }
 
 async function main() {
+  await loadLocalEnv();
+
   const templatePath = path.join(dist, 'index.html');
   const template = await readFile(templatePath, 'utf8');
   const hero = await findHeroImage();
   if (!hero) {
     console.warn('Uyarı: hero görseli dist içinde bulunamadı; ana sayfa yalnızca yükleniyor ekranıyla açılacak.');
   }
-  await writeFile(templatePath, inject(template, PAGES[0], hero), 'utf8');
+
+  // Mağaza incelemesi için bağlantısı verilen politika, JS olmadan da okunabilsin.
+  const childSafetyPage = PAGES.find((page) => page.slug === 'child-safety');
+  const childSafetyPolicy = await fetchPublishedPolicy('child-safety');
+  const childSafetyHtml =
+    childSafetyPolicy && childSafetyPage ? staticPolicyHtml(childSafetyPage, childSafetyPolicy) : null;
+  if (childSafetyPolicy) {
+    console.log(`Çocuk güvenliği politikası gömüldü (sürüm ${childSafetyPolicy.version}).`);
+  }
+
+  const staticForPage = (page) => (page.slug === 'child-safety' ? childSafetyHtml : null);
+
+  await writeFile(templatePath, inject(template, PAGES[0], hero, staticForPage(PAGES[0])), 'utf8');
 
   const seoDir = path.join(dist, 'seo');
   await mkdir(seoDir, { recursive: true });
 
   for (const page of PAGES.slice(1)) {
-    const html = inject(template, page, hero);
+    const html = inject(template, page, hero, staticForPage(page));
     await writeFile(path.join(seoDir, `${page.slug}.html`), html, 'utf8');
   }
 

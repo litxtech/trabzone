@@ -32,7 +32,9 @@ const EDGE_WIDTH = 22;
  * araliginda tutuluyor; daha uzunu gecikme, daha kisasi "ziplama" hissi verir.
  */
 const OPEN_TIMING = { duration: 205, easing: Easing.out(Easing.cubic) };
-const CLOSE_TIMING = { duration: 175, easing: Easing.in(Easing.cubic) };
+// Kapanista ease-in (once yavas sonra firlayis) orta/son bolumde takilma
+// hissi veriyordu; acilisla ayni ease-out egrisi iki yonu de kayar gibi yapar.
+const CLOSE_TIMING = { duration: 190, easing: Easing.out(Easing.cubic) };
 
 /**
  * Jest guncellemeleri UI runtime'da calisir. Bu yardimci fonksiyon `worklet`
@@ -116,7 +118,15 @@ export function DrawerHost({ children }: PropsWithChildren) {
   );
 
   // Rotation / split-view changes must not leave a half-open panel behind.
+  // Yalnızca panelWidth (closedX) değiştiğinde sıfırlanır: kapanışta isOpen
+  // false'a düştüğü için effect'in tekrar çalışması, uçuştaki withTiming
+  // animasyonunu iptal edip paneli aniden sıçratıyordu (titreme).
+  const prevClosedX = useRef(closedX);
   useEffect(() => {
+    if (closedX === prevClosedX.current) {
+      return;
+    }
+    prevClosedX.current = closedX;
     if (!isOpen) {
       translateX.set(closedX);
     }
@@ -233,6 +243,10 @@ export function DrawerHost({ children }: PropsWithChildren) {
       <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
         <Animated.View
           style={[styles.content, contentStyle]}
+          // Panelle birlikte kayan tum uygulama agacinin her karede yeniden
+          // cizilmesini onler; kaydirma GPU dokusunda yurur (orta takilma).
+          shouldRasterizeIOS
+          renderToHardwareTextureAndroid
           pointerEvents={isOpen ? 'none' : 'auto'}
           accessibilityElementsHidden={isOpen}
           importantForAccessibility={isOpen ? 'no-hide-descendants' : 'auto'}
@@ -276,6 +290,8 @@ export function DrawerHost({ children }: PropsWithChildren) {
             <GestureDetector gesture={panelGesture}>
               <Animated.View
                 accessibilityViewIsModal={isOpen}
+                shouldRasterizeIOS
+                renderToHardwareTextureAndroid
                 style={[
                   styles.panel,
                   {

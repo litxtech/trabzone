@@ -1,8 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Card, Screen, ScreenHeader, TextField } from '@/components/ui';
 import {
@@ -158,7 +158,9 @@ export default function AccountScreen() {
   const providers = account.data?.providers ?? [];
   // Bu platformda açılamayan sağlayıcı satırı gizlenir; ancak hesaba zaten
   // bağlıysa bağlantıyı kesebilmek için görünür kalır.
-  const socialAvailabilityByProvider = socialAvailability();
+  // Bağlama akışı web'de desteklenmez (dönüşte oturumu yeniden kurmak
+  // gerekir); yalnızca native'de satırlar gösterilir.
+  const socialAvailabilityByProvider = socialAvailability(Platform.OS, 'link');
   const socialRows = SOCIAL_ROWS.filter(
     (row) => socialAvailabilityByProvider[row.provider] || providers.includes(row.provider),
   );

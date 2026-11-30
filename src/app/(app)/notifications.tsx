@@ -1,10 +1,21 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
+import { useIsFocused } from 'expo-router';
 import { useRouter } from '@/utils/router';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 
-import { ActionSheet, AppText, Avatar, Button, Screen, ScreenHeader, Skeleton } from '@/components/ui';
+import {
+  ActionSheet,
+  AppText,
+  Avatar,
+  Button,
+  Screen,
+  ScreenHeader,
+  Skeleton,
+  QuickRefreshControl,
+} from '@/components/ui';
+import { isWebOnlyRoute, notificationTarget } from '@/features/notifications/notification-target';
 import {
   useDeleteNotifications,
   useMarkNotificationsRead,
@@ -12,13 +23,19 @@ import {
   useNotifications,
   useUnreadNotifications,
 } from '@/features/notifications/hooks/use-notifications';
-import { currentPermission, registerForPush } from '@/features/notifications/push/push-registration';
+import {
+  currentPermission,
+  registerForPush,
+} from '@/features/notifications/push/push-registration';
 import {
   notificationQueryKeys,
   type AppNotification,
   type NotificationKind,
 } from '@/features/notifications/services/notifications-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { fetchProfileById } from '@/features/profile/services/social-service';
+import { useFollowingIds, useToggleFollow } from '@/features/profile/hooks/use-follow';
+import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatRelativeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
@@ -39,6 +56,10 @@ const ICONS: Record<NotificationKind, React.ComponentProps<typeof Ionicons>['nam
   sports: 'football-outline',
   ride: 'car-outline',
   pharmacy: 'medkit-outline',
+  admin_new_user: 'person-add-outline',
+  admin_daily_signups: 'stats-chart-outline',
+  new_member: 'sparkles-outline',
+  new_member_digest: 'people-outline',
 };
 
 /** Sunucudan yeni bir tür gelirse simge boş kalmasın. */
@@ -51,34 +72,13 @@ const COLORS: Partial<Record<NotificationKind, 'primary' | 'danger' | 'accent' |
   message: 'primary',
   order: 'success',
   group_invite: 'accent',
+  admin_new_user: 'accent',
+  admin_daily_signups: 'accent',
+  new_member: 'accent',
+  new_member_digest: 'accent',
 };
 
 type Permission = Awaited<ReturnType<typeof currentPermission>>;
-
-function targetFor(notification: AppNotification): string | null {
-  // Eski emlak alarmlarında yanlışlıkla "/real-estate/:id" yazılmış olabilir;
-  // entity türü, route alanından daha güvenilir bir hedef verir.
-  if (notification.entity_type === 'real_estate_listing' && notification.entity_id) {
-    return `/marketplace/real-estate/${notification.entity_id}`;
-  }
-  const route = notification.route?.trim();
-  if (route && route.startsWith('/')) {
-    return route;
-  }
-  if (notification.entity_type === 'post' && notification.entity_id) {
-    return `/post/${notification.entity_id}`;
-  }
-  if (notification.entity_type === 'conversation' && notification.entity_id) {
-    return `/chat/${notification.entity_id}`;
-  }
-  if (notification.entity_type === 'order') {
-    return '/marketplace/orders';
-  }
-  if (notification.actor_username) {
-    return `/profile/${notification.actor_username}`;
-  }
-  return null;
-}
 
 export default function NotificationsScreen() {
   const { theme } = useTheme();
@@ -90,10 +90,28 @@ export default function NotificationsScreen() {
   const unread = useUnreadNotifications();
   const markRead = useMarkNotificationsRead();
   const remove = useDeleteNotifications();
+  const { data: followingIds } = useFollowingIds();
+  const toggleFollow = useToggleFollow();
+  const startChat = useStartDirectConversation();
+  const followingSet = new Set(followingIds ?? []);
   const [menuFor, setMenuFor] = useState<AppNotification | null>(null);
 
-  // Rozet, PushBridge tarafından okunmamış sayısıyla sürekli eşitlenir; bu
-  // ekranı açmak tek başına bildirimleri okundu yapmaz.
+  // Ekran açıkken okunmamış bildirimler otomatik okundu sayılır; rozet de
+  // PushBridge üzerinden sıfırlanır. Aynı sayı için ikinci kez denenmez ki
+  // başarısız bir istek döngüye girmesin.
+  const isFocused = useIsFocused();
+  const unreadCount = unread.data ?? 0;
+  const autoReadFor = useRef(0);
+  const markAllRead = markRead.mutate;
+  useEffect(() => {
+    if (!isFocused || unreadCount === autoReadFor.current) {
+      return;
+    }
+    autoReadFor.current = unreadCount;
+    if (unreadCount > 0) {
+      markAllRead(undefined);
+    }
+  }, [isFocused, unreadCount, markAllRead]);
 
   // Bildirim izni hiç istenmediyse bu ekran doğal karşılama noktasıdır.
   const [permission, setPermission] = useState<Permission>('undetermined');
@@ -119,6 +137,11 @@ export default function NotificationsScreen() {
 
   const [bulkMenu, setBulkMenu] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Yönetim paneli hedefli bildirimler native uygulamada açılamaz; bu durumda
+  // kullanıcıyı ana sayfaya savurmak yerine bilgi kartı gösterilir.
+  const [adminTarget, setAdminTarget] = useState<AppNotification | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [openingProfile, setOpeningProfile] = useState(false);
 
   const items = notifications.data?.items ?? [];
   const hasUnread = Boolean(unread.data && unread.data > 0);
@@ -131,15 +154,63 @@ export default function NotificationsScreen() {
   const openNotification = useCallback(
     (notification: AppNotification) => {
       haptics.tap();
+      setOpenError(null);
       if (!notification.read_at) {
         markRead.mutate([notification.id]);
       }
-      const target = targetFor(notification);
-      if (target) {
-        router.push(target as never);
+      const target = notificationTarget(notification);
+      if (!target) {
+        return;
       }
+      if (Platform.OS !== 'web' && isWebOnlyRoute(target)) {
+        setAdminTarget(notification);
+        return;
+      }
+      router.push(target as never);
     },
     [markRead, router],
+  );
+
+  const openMemberChat = useCallback(
+    (memberId: string) => {
+      if (!memberId || startChat.isPending) return;
+      haptics.tap();
+      startChat.mutate(memberId, {
+        onSuccess: ({ id }) => router.push(`/chat/${id}` as never),
+      });
+    },
+    [router, startChat],
+  );
+
+  const toggleMemberFollow = useCallback(
+    (notification: AppNotification) => {
+      const memberId = notification.entity_id;
+      if (!memberId || toggleFollow.isPending) return;
+      haptics.tap();
+      if (!notification.read_at) {
+        markRead.mutate([notification.id]);
+      }
+      toggleFollow.mutate({ userId: memberId, follow: !followingSet.has(memberId) });
+    },
+    [followingSet, markRead, toggleFollow],
+  );
+
+  const openAdminProfile = useCallback(
+    async (notification: AppNotification) => {
+      setAdminTarget(null);
+      if (notification.entity_type !== 'profile' || !notification.entity_id) {
+        return;
+      }
+      setOpeningProfile(true);
+      const result = await fetchProfileById(notification.entity_id);
+      setOpeningProfile(false);
+      if (result.ok && result.data?.username) {
+        router.push(`/profile/${result.data.username}` as never);
+        return;
+      }
+      setOpenError('Kayıt olan kullanıcının profili açılamadı.');
+    },
+    [router],
   );
 
   return (
@@ -147,7 +218,7 @@ export default function NotificationsScreen() {
       edges={['top', 'left', 'right']}
       scroll
       refreshControl={
-        <RefreshControl
+        <QuickRefreshControl
           refreshing={notifications.isRefetching}
           onRefresh={() => void notifications.refetch()}
           tintColor={theme.colors.primary}
@@ -160,20 +231,32 @@ export default function NotificationsScreen() {
         subtitle={unread.data && unread.data > 0 ? `${unread.data} okunmamış` : 'Tümü okundu'}
         onBack={() => router.back()}
         right={
-          items.length > 0 ? (
-            <View style={styles.headerActions}>
-              {hasUnread ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Tümünü okundu işaretle"
-                  onPress={() => markRead.mutate(undefined)}
-                  style={({ pressed }) => [styles.markAll, { opacity: pressed ? 0.6 : 1 }]}
-                >
-                  <AppText variant="label" color="primaryDeep">
-                    Tümünü oku
-                  </AppText>
-                </Pressable>
-              ) : null}
+          <View style={styles.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Bildirim ayarları"
+              hitSlop={8}
+              onPress={() => {
+                haptics.tap();
+                router.push('/notification-settings' as never);
+              }}
+              style={({ pressed }) => [styles.iconButton, { opacity: pressed ? 0.6 : 1 }]}
+            >
+              <Ionicons name="settings-outline" size={20} color={theme.colors.text} />
+            </Pressable>
+            {items.length > 0 && hasUnread ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tümünü okundu işaretle"
+                onPress={() => markRead.mutate(undefined)}
+                style={({ pressed }) => [styles.markAll, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <AppText variant="label" color="primaryDeep">
+                  Tümünü oku
+                </AppText>
+              </Pressable>
+            ) : null}
+            {items.length > 0 ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Bildirim seçenekleri"
@@ -183,8 +266,8 @@ export default function NotificationsScreen() {
               >
                 <Ionicons name="ellipsis-horizontal" size={20} color={theme.colors.text} />
               </Pressable>
-            </View>
-          ) : undefined
+            ) : null}
+          </View>
         }
       />
 
@@ -198,11 +281,48 @@ export default function NotificationsScreen() {
         </View>
       ) : null}
 
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Bildirim türlerini yönet"
+        onPress={() => {
+          haptics.tap();
+          router.push('/notification-settings' as never);
+        }}
+        style={({ pressed }) => [
+          styles.prefsCard,
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.border,
+            opacity: pressed ? 0.7 : 1,
+          },
+        ]}
+      >
+        <View style={[styles.prefsIcon, { backgroundColor: theme.colors.primarySoft }]}>
+          <Ionicons name="options-outline" size={18} color={theme.colors.primaryDeep} />
+        </View>
+        <View style={styles.flex}>
+          <AppText variant="bodyStrong">Bildirim türlerini yönet</AppText>
+          <AppText variant="caption" color="textSecondary">
+            İstediğin bildirimleri tek tek aç veya kapat
+          </AppText>
+        </View>
+        <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
+      </Pressable>
+
       {remove.isError ? (
         <View style={[styles.errorBar, { backgroundColor: theme.colors.dangerSoft }]}>
           <Ionicons name="alert-circle-outline" size={16} color={theme.colors.danger} />
           <AppText variant="caption" color="danger" style={styles.flex}>
             Bildirim silinemedi. Bağlantını kontrol edip tekrar dene.
+          </AppText>
+        </View>
+      ) : null}
+
+      {openError ? (
+        <View style={[styles.errorBar, { backgroundColor: theme.colors.dangerSoft }]}>
+          <Ionicons name="alert-circle-outline" size={16} color={theme.colors.danger} />
+          <AppText variant="caption" color="danger" style={styles.flex}>
+            {openError}
           </AppText>
         </View>
       ) : null}
@@ -236,7 +356,8 @@ export default function NotificationsScreen() {
             Bildirim yok
           </AppText>
           <AppText variant="body" color="textSecondary" align="center">
-            Yeni takipçi, beğeni, yorum ve mesajlar burada görünecek.
+            Yeni takipçi, beğeni, yorum ve siparişler burada görünecek. Sohbet mesajları Mesajlar
+            sekmesinde listelenir.
           </AppText>
         </View>
       ) : (
@@ -290,6 +411,88 @@ export default function NotificationsScreen() {
                   <AppText variant="caption" color="textTertiary">
                     {formatRelativeTr(notification.created_at)}
                   </AppText>
+
+                  {notification.kind === 'new_member' && notification.entity_id ? (
+                    <View style={styles.memberActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Profilini aç"
+                        onPress={() => openNotification(notification)}
+                        style={({ pressed }) => [
+                          styles.memberAction,
+                          {
+                            backgroundColor: theme.colors.primarySoft,
+                            opacity: pressed ? 0.7 : 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="person-outline"
+                          size={13}
+                          color={theme.colors.primaryDeep}
+                        />
+                        <AppText variant="caption" color="primaryDeep">
+                          Profili gör
+                        </AppText>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Mesaj gönder"
+                        disabled={startChat.isPending}
+                        onPress={() => openMemberChat(notification.entity_id as string)}
+                        style={({ pressed }) => [
+                          styles.memberAction,
+                          {
+                            backgroundColor: theme.colors.surfaceMuted,
+                            opacity: pressed || startChat.isPending ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="chatbubble-outline"
+                          size={13}
+                          color={theme.colors.text}
+                        />
+                        <AppText variant="caption" color="text">
+                          Mesaj
+                        </AppText>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          followingSet.has(notification.entity_id)
+                            ? 'Takibi bırak'
+                            : 'Takip et'
+                        }
+                        disabled={toggleFollow.isPending}
+                        onPress={() => toggleMemberFollow(notification)}
+                        style={({ pressed }) => [
+                          styles.memberAction,
+                          {
+                            backgroundColor: theme.colors.surfaceMuted,
+                            borderColor: theme.colors.border,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            opacity: pressed || toggleFollow.isPending ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={
+                            followingSet.has(notification.entity_id)
+                              ? 'checkmark'
+                              : 'person-add-outline'
+                          }
+                          size={13}
+                          color={theme.colors.text}
+                        />
+                        <AppText variant="caption" color="text">
+                          {followingSet.has(notification.entity_id)
+                            ? 'Takiptesin'
+                            : 'Takip et'}
+                        </AppText>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
 
                 {unreadItem ? (
@@ -302,7 +505,11 @@ export default function NotificationsScreen() {
                   onPress={() => openMenu(notification)}
                   style={({ pressed }) => [styles.rowMenu, { opacity: pressed ? 0.5 : 1 }]}
                 >
-                  <Ionicons name="ellipsis-horizontal" size={18} color={theme.colors.textTertiary} />
+                  <Ionicons
+                    name="ellipsis-horizontal"
+                    size={18}
+                    color={theme.colors.textTertiary}
+                  />
                 </Pressable>
               </Pressable>
             );
@@ -310,7 +517,7 @@ export default function NotificationsScreen() {
         </View>
       )}
 
-      {markRead.isPending || remove.isPending ? (
+      {markRead.isPending || remove.isPending || openingProfile ? (
         <ActivityIndicator color={theme.colors.primary} style={styles.busy} />
       ) : null}
 
@@ -342,9 +549,20 @@ export default function NotificationsScreen() {
         title="Bildirimler"
         items={[
           ...(hasUnread
-            ? [{ key: 'read-all', label: 'Tümünü okundu işaretle', icon: 'checkmark-done-outline' as const }]
+            ? [
+                {
+                  key: 'read-all',
+                  label: 'Tümünü okundu işaretle',
+                  icon: 'checkmark-done-outline' as const,
+                },
+              ]
             : []),
-          { key: 'delete-all', label: 'Tüm bildirimleri sil', icon: 'trash-outline', destructive: true },
+          {
+            key: 'delete-all',
+            label: 'Tüm bildirimleri sil',
+            icon: 'trash-outline',
+            destructive: true,
+          },
         ]}
         onClose={() => setBulkMenu(false)}
         onSelect={(key) => {
@@ -369,6 +587,32 @@ export default function NotificationsScreen() {
           remove.mutate(undefined);
         }}
       />
+      <ActionSheet
+        visible={adminTarget !== null}
+        title={adminTarget?.title}
+        message={
+          adminTarget
+            ? [adminTarget.body, 'Bu bildirimin yönetim ekranı yalnızca web panelinde açılır.']
+                .filter(Boolean)
+                .join('\n\n')
+            : undefined
+        }
+        cancelLabel="Kapat"
+        items={
+          adminTarget?.entity_type === 'profile' && adminTarget.entity_id
+            ? [{ key: 'profile', label: 'Kullanıcı profilini aç', icon: 'person-outline' as const }]
+            : []
+        }
+        onClose={() => setAdminTarget(null)}
+        onSelect={(key) => {
+          const target = adminTarget;
+          if (!target) return;
+          if (key === 'profile') {
+            haptics.tap();
+            void openAdminProfile(target);
+          }
+        }}
+      />
     </Screen>
   );
 }
@@ -386,6 +630,23 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 14,
     marginTop: 8,
+  },
+  prefsCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    marginTop: 10,
+  },
+  prefsIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   errorBar: {
     flexDirection: 'row',
@@ -409,8 +670,23 @@ const styles = StyleSheet.create({
   icon: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   rowText: { flex: 1, gap: 2 },
   unreadDot: { width: 8, height: 8, borderRadius: 4 },
+  memberActions: { flexDirection: 'row', gap: 6, marginTop: 6 },
+  memberAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
   empty: { paddingVertical: 46, alignItems: 'center', gap: 9 },
-  emptyIcon: { width: 54, height: 54, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  emptyIcon: {
+    width: 54,
+    height: 54,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   skeletons: { gap: 9, paddingTop: 8 },
   busy: { paddingVertical: 16 },
 });

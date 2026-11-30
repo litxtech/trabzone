@@ -14,6 +14,7 @@ import {
   fetchComments,
   fetchFeed,
   fetchPost,
+  fetchPostLikers,
   fetchProfilePosts,
   fetchSavedPosts,
   sharePost,
@@ -135,10 +136,11 @@ export function usePost(postId: string) {
   });
 }
 
-export function useSavedPosts() {
+export function useSavedPosts(enabled = true) {
   return useQuery({
     queryKey: feedQueryKeys.saved,
     queryFn: () => unwrap(fetchSavedPosts()),
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -147,12 +149,13 @@ export function useProfilePosts(
   username: string,
   kind: 'posts' | 'media' | 'news' = 'posts',
   limit = 18,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: feedQueryKeys.profile(username, kind),
     queryFn: () => unwrap(fetchProfilePosts({ username, kind, limit })),
-    enabled: Boolean(username),
-    staleTime: 30_000,
+    enabled: enabled && Boolean(username),
+    staleTime: 60_000,
   });
 }
 
@@ -301,6 +304,15 @@ export function useAddComment(postId: string) {
         comment_count: post.comment_count + 1,
       }));
     },
+  });
+}
+
+export function usePostLikers(postId: string, enabled = true) {
+  return useQuery({
+    queryKey: feedQueryKeys.likers(postId),
+    queryFn: () => unwrap(fetchPostLikers(postId)),
+    enabled: enabled && Boolean(postId),
+    staleTime: 15_000,
   });
 }
 

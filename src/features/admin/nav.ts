@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import type { Ionicons } from '@expo/vector-icons';
+import type Ionicons from '@expo/vector-icons/Ionicons';
 
 export type AdminNavItem = {
   key: string;
@@ -60,6 +60,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         icon: 'people-outline',
         permissions: ['user.view'],
         description: 'Hesap durumu, doğrulama ve kullanıcı işlemleri',
+      },
+      {
+        key: 'founders',
+        label: 'Kurucu Üyeler',
+        href: '/admin/founders',
+        icon: 'ribbon-outline',
+        permissions: ['founder.manage'],
+        description: 'İlk 100 üye rozeti, kontenjan ve üyelik düzeltmeleri',
       },
       {
         key: 'posts',
@@ -155,13 +163,6 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         icon: 'megaphone-outline',
         permissions: ['ads.view'],
         description: 'Reklam yerleşimleri, kampanyalar, onay akışı, medya, hedefleme ve analitik',
-      },
-      {
-        key: 'accommodation',
-        label: 'Konaklama Doğrulama',
-        href: '/admin/konaklama',
-        icon: 'bed-outline',
-        description: 'Otel, bungalov, apart, pansiyon ve villa başvuruları; belge doğrulama ve yayın onayı',
       },
     ],
   },

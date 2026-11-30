@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
@@ -171,6 +171,34 @@ export default function AppearanceScreen() {
               </Pressable>
             );
           })}
+        </Card>
+      </View>
+
+      <View style={styles.section}>
+        <AppText variant="overline" color="textTertiary" style={styles.sectionTitle}>
+          SOHBET
+        </AppText>
+        <Card padding={0}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Sohbet temasını özelleştir"
+            onPress={() => router.push('/chat-theme' as never)}
+            style={({ pressed }) => [
+              styles.option,
+              { backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent' },
+            ]}
+          >
+            <View style={[styles.optionIcon, { backgroundColor: theme.colors.primarySoft }]}>
+              <Ionicons name="chatbubble-ellipses-outline" size={18} color={theme.colors.primaryDeep} />
+            </View>
+            <View style={styles.optionText}>
+              <AppText variant="bodyStrong">Sohbet teması</AppText>
+              <AppText variant="caption" color="textSecondary">
+                Tüm sohbetler için varsayılan görünümü belirle
+              </AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
+          </Pressable>
         </Card>
       </View>
 

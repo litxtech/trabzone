@@ -1,0 +1,476 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { FlashList } from '@shopify/flash-list';
+import { useRouter } from '@/utils/router';
+import { useCallback, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
+
+import { ActionSheet, AppText, Avatar, IconButton, Screen, ScreenHeader, QuickRefreshControl } from '@/components/ui';
+import { useActiveCall } from '@/features/calls/active-call-context';
+import {
+  flattenCallHistory,
+  useCallBlockToggle,
+  useCallHistory,
+  useClearCallHistory,
+  useHideCallHistoryItem,
+} from '@/features/calls/hooks/use-call-history';
+import { formatCallDuration } from '@/features/calls/constants';
+import type { CallHistoryItem } from '@/features/calls/services/call-history-service';
+import { useStartCall } from '@/features/messaging/hooks/use-chat';
+import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { useTheme } from '@/theme/ThemeProvider';
+import { formatDayLabelTr, formatShortDateTr, formatTimeTr } from '@/utils/date';
+import { haptics } from '@/utils/haptics';
+
+type Row =
+  | { type: 'header'; key: string; label: string }
+  | { type: 'call'; key: string; item: CallHistoryItem };
+
+export default function CallHistoryScreen() {
+  const { theme } = useTheme();
+  const router = useRouter();
+  const activeCall = useActiveCall();
+
+  const history = useCallHistory();
+  const clear = useClearCallHistory();
+  const hide = useHideCallHistoryItem();
+  const blockToggle = useCallBlockToggle();
+  const startCall = useStartCall();
+
+  const [menuTarget, setMenuTarget] = useState<CallHistoryItem | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const items = useMemo(() => flattenCallHistory(history.data), [history.data]);
+
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = [];
+    let lastDay = '';
+    for (const item of items) {
+      const day = formatDayLabelTr(item.created_at);
+      if (day !== lastDay) {
+        out.push({ type: 'header', key: `day-${day}-${item.id}`, label: day });
+        lastDay = day;
+      }
+      out.push({ type: 'call', key: item.id, item });
+    }
+    return out;
+  }, [items]);
+
+  const openMenu = useCallback((item: CallHistoryItem) => {
+    haptics.press();
+    setMenuTarget(item);
+    setMenuOpen(true);
+  }, []);
+
+  const confirmClear = () => {
+    if (items.length === 0) {
+      return;
+    }
+    Alert.alert(
+      'Arama geçmişini temizle',
+      'Tüm arama kayıtları yalnızca senin geçmişinden kaldırılacak. Karşı tarafın geçmişi etkilenmez.',
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Temizle',
+          style: 'destructive',
+          onPress: () => {
+            clear.mutate(undefined, {
+              onSuccess: () => haptics.success(),
+              onError: (error) => Alert.alert('Geçmiş temizlenemedi', error.message),
+            });
+          },
+        },
+      ],
+    );
+  };
+
+  const redial = (item: CallHistoryItem, kind: 'audio' | 'video') => {
+    if (activeCall.hasActiveCall) {
+      Alert.alert('Devam eden arama', 'Önce mevcut aramayı bitirmelisin.');
+      return;
+    }
+    startCall.mutate(
+      { conversationId: item.conversation_id, kind },
+      {
+        onSuccess: ({ id }) => activeCall.open(id),
+        onError: (error) => Alert.alert('Arama başlatılamadı', error.message),
+      },
+    );
+  };
+
+  const toggleBlock = (item: CallHistoryItem) => {
+    const blocked = !item.peer_call_blocked;
+    const name = displayName(item);
+    if (!blocked) {
+      blockToggle.mutate(
+        { userId: item.peer_id, blocked: false },
+        {
+          onSuccess: () => haptics.selection(),
+          onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message),
+        },
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Aramayı engelle',
+      `${name} artık seni arayamaz. Mesajlaşma ve profil görünürlüğü değişmez.`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Engelle',
+          style: 'destructive',
+          onPress: () =>
+            blockToggle.mutate(
+              { userId: item.peer_id, blocked: true },
+              {
+                onSuccess: () => haptics.success(),
+                onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message),
+              },
+            ),
+        },
+      ],
+    );
+  };
+
+  const renderRow = useCallback(
+    ({ item }: { item: Row }) => {
+      if (item.type === 'header') {
+        return (
+          <AppText variant="overline" color="textTertiary" style={styles.dayHeader}>
+            {item.label}
+          </AppText>
+        );
+      }
+
+      return (
+        <CallHistoryRow
+          item={item.item}
+          onPress={() => openMenu(item.item)}
+        />
+      );
+    },
+    [openMenu],
+  );
+
+  const empty = history.isLoading ? (
+    <View style={styles.state}>
+      <ActivityIndicator color={theme.colors.primary} />
+    </View>
+  ) : history.isError ? (
+    <View style={styles.state}>
+      <Ionicons name="cloud-offline-outline" size={30} color={theme.colors.textSecondary} />
+      <AppText variant="h3" align="center">
+        Arama geçmişi yüklenemedi
+      </AppText>
+      <AppText variant="body" color="textSecondary" align="center">
+        Bağlantını kontrol edip tekrar dene.
+      </AppText>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Tekrar dene"
+        onPress={() => void history.refetch()}
+        style={[styles.stateButton, { backgroundColor: theme.colors.primarySoft }]}
+      >
+        <AppText variant="label" color="primaryDeep">
+          Tekrar dene
+        </AppText>
+      </Pressable>
+    </View>
+  ) : (
+    <View style={styles.state}>
+      <View style={[styles.stateIcon, { backgroundColor: theme.colors.primarySoft }]}>
+        <Ionicons name="call-outline" size={26} color={theme.colors.primaryDeep} />
+      </View>
+      <AppText variant="h3" align="center">
+        Arama geçmişi boş
+      </AppText>
+      <AppText variant="body" color="textSecondary" align="center">
+        Sesli ve görüntülü aramaların; gelen, giden, cevapsız ve reddedilen tüm kayıtları burada
+        listelenir.
+      </AppText>
+    </View>
+  );
+
+  return (
+    <Screen edges={['top', 'left', 'right']} padded={false}>
+      <View style={styles.headerWrap}>
+        <ScreenHeader
+          title="Aramalar"
+          subtitle={items.length > 0 ? `${items.length} kayıt` : 'Sesli ve görüntülü görüşmeler'}
+          onBack={() => router.back()}
+          right={
+            <View style={styles.headerActions}>
+              <IconButton
+                name="ban-outline"
+                accessibilityLabel="Arama engelleri"
+                size={21}
+                onPress={() => router.push('/call-blocks' as never)}
+              />
+              {items.length > 0 ? (
+                <IconButton
+                  name="trash-outline"
+                  accessibilityLabel="Arama geçmişini temizle"
+                  size={21}
+                  onPress={confirmClear}
+                />
+              ) : null}
+            </View>
+          }
+        />
+      </View>
+
+      <FlashList
+        data={rows}
+        renderItem={renderRow}
+        keyExtractor={(row) => row.key}
+        ListEmptyComponent={empty}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        onEndReached={
+          history.hasNextPage && !history.isFetchingNextPage
+            ? () => void history.fetchNextPage()
+            : undefined
+        }
+        onEndReachedThreshold={0.4}
+        refreshControl={
+          <QuickRefreshControl
+            refreshing={history.isRefetching && !history.isFetchingNextPage}
+            onRefresh={() => void history.refetch()}
+            tintColor={theme.colors.primary}
+            colors={[theme.colors.primary]}
+          />
+        }
+        ListFooterComponent={
+          items.length > 0 ? (
+            <View style={styles.footer}>
+              <Ionicons name="lock-closed-outline" size={12} color={theme.colors.textTertiary} />
+              <AppText variant="caption" color="textTertiary" align="center">
+                Geçmiş yalnızca senin hesabında görünür.
+              </AppText>
+            </View>
+          ) : null
+        }
+      />
+
+      <ActionSheet
+        visible={menuOpen}
+        title={menuTarget ? displayName(menuTarget) : undefined}
+        message={
+          menuTarget
+            ? `${menuTarget.kind === 'video' ? 'Görüntülü' : 'Sesli'} · ${statusLabel(menuTarget)}`
+            : undefined
+        }
+        items={[
+          { key: 'audio', label: 'Sesli ara', icon: 'call-outline' },
+          { key: 'video', label: 'Görüntülü ara', icon: 'videocam-outline' },
+          {
+            key: 'block',
+            label: menuTarget?.peer_call_blocked ? 'Arama engelini kaldır' : 'Aramayı engelle',
+            icon: menuTarget?.peer_call_blocked ? 'shield-checkmark-outline' : 'ban-outline',
+            destructive: !menuTarget?.peer_call_blocked,
+            description: menuTarget?.peer_call_blocked
+              ? 'Bu kişi yeniden arayabilir.'
+              : 'Bu kişinin seni araması engellenir.',
+          },
+          {
+            key: 'delete',
+            label: 'Geçmişten sil',
+            icon: 'trash-outline',
+            destructive: true,
+          },
+        ]}
+        onClose={() => setMenuOpen(false)}
+        onSelect={(key) => {
+          const target = menuTarget;
+          setMenuOpen(false);
+          if (!target) {
+            return;
+          }
+          if (key === 'audio') {
+            redial(target, 'audio');
+          } else if (key === 'video') {
+            redial(target, 'video');
+          } else if (key === 'block') {
+            toggleBlock(target);
+          } else if (key === 'delete') {
+            hide.mutate(target.id, {
+              onSuccess: () => haptics.selection(),
+              onError: (error) => Alert.alert('Kayıt silinemedi', error.message),
+            });
+          }
+        }}
+      />
+    </Screen>
+  );
+}
+
+function CallHistoryRow({ item, onPress }: { item: CallHistoryItem; onPress: () => void }) {
+  const { theme } = useTheme();
+  const name = displayName(item);
+  const isBad = item.status !== 'ended';
+  const icon = isBad
+    ? 'close-circle-outline'
+    : item.direction === 'outgoing'
+      ? 'arrow-up-outline'
+      : 'arrow-down-outline';
+  const tint = isBad
+    ? theme.colors.danger
+    : item.direction === 'outgoing'
+      ? theme.colors.primaryDeep
+      : theme.colors.success;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${name}, ${statusLabel(item)}. Seçenekleri aç`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        { backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent' },
+      ]}
+    >
+      <View style={styles.avatarWrap}>
+        <Avatar uri={mediaPublicUrl('avatar', item.peer_avatar_path)} name={name} size={48} />
+        <View
+          style={[
+            styles.directionBadge,
+            {
+              backgroundColor: isBad ? theme.colors.dangerSoft : theme.colors.surface,
+              borderColor: theme.colors.background,
+            },
+          ]}
+        >
+          <Ionicons name={icon} size={11} color={tint} />
+        </View>
+      </View>
+
+      <View style={styles.rowBody}>
+        <View style={styles.nameRow}>
+          <AppText variant="bodyStrong" numberOfLines={1} style={styles.name}>
+            {name}
+          </AppText>
+          {item.kind === 'video' ? (
+            <Ionicons name="videocam-outline" size={13} color={theme.colors.textTertiary} />
+          ) : null}
+          {item.peer_call_blocked ? (
+            <Ionicons name="ban-outline" size={12} color={theme.colors.danger} />
+          ) : null}
+        </View>
+        <AppText
+          variant="caption"
+          color={isBad ? 'danger' : 'textSecondary'}
+          numberOfLines={1}
+        >
+          {statusLabel(item)}
+        </AppText>
+      </View>
+
+      <View style={styles.rowRight}>
+        <AppText variant="caption" color="textTertiary">
+          {formatRowTime(item.created_at)}
+        </AppText>
+        <Ionicons name="ellipsis-horizontal" size={15} color={theme.colors.textTertiary} />
+      </View>
+    </Pressable>
+  );
+}
+
+function displayName(item: CallHistoryItem): string {
+  const full = `${item.peer_first_name ?? ''} ${item.peer_last_name ?? ''}`.trim();
+  return full || `@${item.peer_username}`;
+}
+
+function statusLabel(item: CallHistoryItem): string {
+  if (item.status === 'missed') {
+    return item.direction === 'incoming' ? 'Cevapsız arama' : 'Yanıtlanmadı';
+  }
+  if (item.status === 'declined') {
+    return item.direction === 'incoming' ? 'Reddettin' : 'Reddedildi';
+  }
+  if (item.status === 'failed') {
+    return 'Arama başarısız';
+  }
+  const duration = formatCallDuration(item.duration_seconds);
+  const base = item.direction === 'incoming' ? 'Gelen arama' : 'Giden arama';
+  return duration ? `${base} · ${duration}` : base;
+}
+
+function formatRowTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  return sameDay ? formatTimeTr(date) : formatShortDateTr(date);
+}
+
+const styles = StyleSheet.create({
+  headerWrap: { paddingHorizontal: 20 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  listContent: { paddingHorizontal: 12, paddingBottom: 28 },
+  dayHeader: { paddingHorizontal: 12, paddingTop: 16, paddingBottom: 6 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderRadius: 18,
+    minHeight: 68,
+  },
+  avatarWrap: { position: 'relative' },
+  directionBadge: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 19,
+    height: 19,
+    borderRadius: 10,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowBody: { flex: 1, gap: 2 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  name: { flexShrink: 1 },
+  rowRight: { alignItems: 'flex-end', gap: 5 },
+  state: {
+    paddingHorizontal: 40,
+    paddingTop: 48,
+    paddingBottom: 30,
+    alignItems: 'center',
+    gap: 9,
+  },
+  stateIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  stateButton: {
+    paddingHorizontal: 18,
+    paddingVertical: 11,
+    borderRadius: 999,
+    marginTop: 8,
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 18,
+  },
+});

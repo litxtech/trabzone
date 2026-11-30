@@ -7,13 +7,15 @@
  *
  *   /api/place-search -> /api/place?route=search
  *   /api/place-photo  -> /api/place?route=photo
+ *   /api/place-nearby -> /api/place?route=nearby
  */
 
 const { sendJson } = require('../server/http-utils');
 const search = require('../server/place/handlers/search');
 const photo = require('../server/place/handlers/photo');
+const nearby = require('../server/place/handlers/nearby');
 
-const routes = { search, photo };
+const routes = { search, photo, nearby };
 
 module.exports = async function handler(req, res) {
   const raw = req.query?.route;

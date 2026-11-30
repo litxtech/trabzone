@@ -238,6 +238,8 @@ export type NewsReviewItem = {
   spot: string | null;
   category_name: string | null;
   district: string | null;
+  city_slug?: string;
+  city_name?: string | null;
   risk_level: NewsRiskLevel;
   reasons: string[];
   priority: number;
@@ -263,6 +265,8 @@ export type NewsEventDetail = {
   risk_level: NewsRiskLevel;
   category_slug: string;
   district: string | null;
+  city_slug?: string;
+  city_name?: string | null;
   event_date: string | null;
   summary: string | null;
   primary_source: boolean;
@@ -384,11 +388,17 @@ export type NewsAssistAction =
 
 export type NewsSourceKind = 'official' | 'trusted_media' | 'unknown' | 'low_trust';
 
+export type NewsSourceScope = 'city' | 'district' | 'regional' | 'national';
+
+export type NewsSourceCity = { slug: string; name: string };
+
 export type NewsSource = {
   id: string;
   name: string;
   domain: string;
   kind: NewsSourceKind;
+  scope_kind?: NewsSourceScope;
+  cities?: NewsSourceCity[];
   feed_url: string | null;
   feed_kind: string;
   media_license_code: string | null;
@@ -436,7 +446,32 @@ export type NewsSourcesResponse = {
   items: NewsSource[];
   licenses: NewsLicense[];
   assets?: NewsLibraryMediaAsset[];
-  topics?: { id: string; kind: string; label: string; active: boolean; weight: number }[];
+  topics?: {
+    id: string;
+    query?: string;
+    kind: string;
+    city_slug?: string;
+    priority?: number;
+    active: boolean;
+    uses?: number;
+    hits?: number;
+    last_used_at?: string | null;
+    label?: string;
+    weight?: number;
+  }[];
+};
+
+export type NewsCityState = {
+  city_id: string;
+  slug: string;
+  name: string;
+  news_enabled: boolean;
+  state_enabled: boolean;
+  interval_minutes: number;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  published_total: number;
+  pending_review: number;
 };
 
 export type NewsCostSummary = {
@@ -567,6 +602,8 @@ export type NewsDetail = {
   category_slug: string | null;
   category_name: string | null;
   district: string | null;
+  city_slug?: string;
+  city_name?: string | null;
   published_at: string | null;
   updated_at: string | null;
   published_by: string;

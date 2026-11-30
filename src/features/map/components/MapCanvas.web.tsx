@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
@@ -11,6 +11,7 @@ import { hasMapboxToken, staticMapUrl } from '../services/map-service';
 import type { MapCamera } from '../types';
 import { clamp, projectToPixels } from '../utils/geo';
 import { PREMIUM_MARKER, markerTone, toneColor } from '../utils/map-theme';
+import { LivePulse } from './LivePulse';
 import { MapCanvasFallback } from './MapCanvasFallback';
 import type { MapCanvasProps } from './map-canvas-types';
 
@@ -212,6 +213,13 @@ export function MapCanvas({
             onPress={() => onMarkerPress(point)}
             style={[styles.pin, { left: position.x - 15, top: position.y - 30 }]}
           >
+            {point.kind === 'friend' ? (
+              <LivePulse
+                color={toneColor(theme, markerTone(point.kind))}
+                size={40}
+                style={styles.pinPulse}
+              />
+            ) : null}
             <View
               style={[
                 styles.pinBody,
@@ -284,6 +292,7 @@ export function MapCanvas({
 
 const styles = StyleSheet.create({
   pin: { position: 'absolute' },
+  pinPulse: { left: '50%', top: -5, marginLeft: -20 },
   pinBody: {
     width: 30,
     height: 30,

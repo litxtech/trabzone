@@ -1,10 +1,9 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import { LinearGradient } from 'expo-linear-gradient';
 import { memo, useState } from 'react';
 import {
   Alert,
-  Modal,
   Pressable,
   Share,
   StyleSheet,
@@ -14,7 +13,6 @@ import {
 
 import { AppImage, AppText, Avatar, Button } from '@/components/ui';
 import { MarketMediaViewer, type MarketMediaViewerItem } from '@/features/marketplace/components/MarketMediaViewer';
-import { ProfilePreviewSheet } from '@/features/profile/components/ProfilePreviewSheet';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { siteBase } from '@/features/share/links';
 import { errorMessage } from '@/services/errors';
@@ -101,7 +99,6 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
   const router = useRouter();
   const saveFavorite = useSaveFavorite();
 
-  const [profileOpen, setProfileOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [photoError, setPhotoError] = useState(false);
@@ -151,7 +148,7 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
   const openProfile = (event?: GestureResponderEvent) => {
     event?.stopPropagation();
     haptics.selection();
-    setProfileOpen(true);
+    router.push(`/profile/${offer.driver.username}` as never);
   };
 
   const openViewer = (event: GestureResponderEvent) => {
@@ -560,34 +557,6 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
           </View>
         </View>
       </Pressable>
-
-      {profileOpen ? (
-        <Modal
-          transparent
-          visible
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={() => setProfileOpen(false)}
-        >
-          <View style={StyleSheet.absoluteFill}>
-            <ProfilePreviewSheet
-              key={offer.driver.id}
-              visible
-              userId={offer.driver.id}
-              username={offer.driver.username ?? null}
-              onClose={() => setProfileOpen(false)}
-              onViewProfile={(username) => {
-                setProfileOpen(false);
-                router.push(`/profile/${username}` as never);
-              }}
-              onOpenChat={(conversationId) => {
-                setProfileOpen(false);
-                router.push(`/chat/${conversationId}` as never);
-              }}
-            />
-          </View>
-        </Modal>
-      ) : null}
 
       {viewerOpen && viewerItems.length ? (
         <MarketMediaViewer

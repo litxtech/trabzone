@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -160,6 +160,7 @@ export default function ExploreMapScreen() {
 
   const cameraTick = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<MapCamera | null>(null);
+  const initialCamera = useRef<MapCamera | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -196,11 +197,23 @@ export default function ExploreMapScreen() {
       return;
     }
     const selectedDistrict = bootstrap.data.districts.find((item) => item.id === paramDistrict);
-    const next: MapCamera = {
-      lat: selectedDistrict?.lat ?? bootstrap.data.city.center_lat,
-      lng: selectedDistrict?.lng ?? bootstrap.data.city.center_lng,
-      zoom: selectedDistrict ? 13.1 : 12.6,
-    };
+    const districtPoint =
+      selectedDistrict && selectedDistrict.lat != null && selectedDistrict.lng != null
+        ? { lat: selectedDistrict.lat, lng: selectedDistrict.lng }
+        : null;
+    // Konum izni varsa harita kullanıcının GPS konumunda açılır; yoksa
+    // (veya ilçe seçiliyse) şehrin merkezi kullanılır.
+    const gps = !districtPoint ? location.point : null;
+    const next: MapCamera = districtPoint
+      ? { ...districtPoint, zoom: 13.1 }
+      : gps
+        ? { lat: gps.lat, lng: gps.lng, zoom: 13 }
+        : {
+            lat: bootstrap.data.city.center_lat,
+            lng: bootstrap.data.city.center_lng,
+            zoom: 12.6,
+          };
+    initialCamera.current = next;
     // Bootstrap yüklendiğinde kamerayı bir kez başlatır; sonraki
     // kullanıcı hareketlerini ezmemek için mapReady kapısı vardır.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -208,7 +221,37 @@ export default function ExploreMapScreen() {
     setSettled(next);
     setFocus({ camera: next, nonce: Date.now() });
     setMapReady(true);
-  }, [bootstrap.data, mapReady, paramDistrict]);
+  }, [bootstrap.data, mapReady, paramDistrict, location.point]);
+
+  // Bootstrap şehre ortalanmış açıldıysa ve kullanıcı henüz haritayı
+  // kıpırdatmadıysa, GPS konumu geldiğinde bir kez kullanıcıya kaydır.
+  const autoCenteredRef = useRef(false);
+  useEffect(() => {
+    if (!mapReady || autoCenteredRef.current || !location.point) {
+      return;
+    }
+    const init = initialCamera.current;
+    if (!init) {
+      return;
+    }
+    const moved =
+      Math.abs(camera.lat - init.lat) > 1e-4 ||
+      Math.abs(camera.lng - init.lng) > 1e-4 ||
+      Math.abs(camera.zoom - init.zoom) > 0.05;
+    if (moved) {
+      autoCenteredRef.current = true; // kullanıcı zaten gezindi; dokunma
+      return;
+    }
+    autoCenteredRef.current = true;
+    const next: MapCamera = {
+      lat: location.point.lat,
+      lng: location.point.lng,
+      zoom: Math.max(camera.zoom, 13),
+    };
+    setCamera(next);
+    setSettled(next);
+    setFocus({ camera: next, nonce: Date.now() });
+  }, [mapReady, location.point, camera]);
 
   const handleCameraChange = useCallback((next: MapCamera) => {
     pending.current = next;

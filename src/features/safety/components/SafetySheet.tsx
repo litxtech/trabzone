@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -46,9 +47,13 @@ export function SafetySheet({
   const keyboardHeight = keyboard.height;
   // Modal ayri pencerede açıldığı için Android'de pencere küçülmüyor; klavye
   // yüksekliğini kendimiz ayırıyoruz ki alt yorum alanı görünür kalsın.
-  // Klavye acikken alt guvenli alan zaten klavyenin altinda kaldigi icin
-  // inset'i ayrica eklemeyiz; aksi halde alan gereksiz yere yukari kayar.
-  const keyboardStyle = useAnimatedStyle(() => ({ paddingBottom: keyboardHeight.value }));
+  // Android'de RN'in klavye yüksekliği sistem çubuğu payını düşer; o payı
+  // eklemezsek alanın alt kısmı klavyenin arkasında kalır.
+  const barInset = Platform.OS === 'android' ? insets.bottom : 0;
+  const keyboardStyle = useAnimatedStyle(() => {
+    const height = keyboardHeight.value;
+    return { paddingBottom: height > 0 ? height + barInset : 0 };
+  });
 
   return (
     <Modal

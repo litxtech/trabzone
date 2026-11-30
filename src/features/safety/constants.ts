@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import type { Ionicons } from '@expo/vector-icons';
+import type Ionicons from '@expo/vector-icons/Ionicons';
 
 import type {
   ChildReasonCode,
@@ -19,6 +19,7 @@ type IoniconName = ComponentProps<typeof Ionicons>['name'];
 export const SUPPORT_EMAIL = 'support@litxtech.com';
 export const SUPPORT_RESPONSE_TARGET_HOURS = 24;
 export const CHILD_RESPONSE_TARGET_MINUTES = 30;
+export const COPYRIGHT_RESPONSE_TARGET_HOURS = 72;
 
 export type SupportCategory = {
   code: SupportCategoryCode;
@@ -86,6 +87,13 @@ export const SUPPORT_CATEGORIES: SupportCategory[] = [
     tone: 'danger',
   },
   {
+    code: 'ip_copyright',
+    label: 'Telif ve fikri mülkiyet',
+    description: 'İçerik kaldırma ve telif bildirimi',
+    icon: 'document-lock-outline',
+    tone: 'warning',
+  },
+  {
     code: 'other',
     label: 'Diğer',
     description: 'Listede olmayan bir konu',
@@ -135,6 +143,7 @@ export const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
   profile: 'Profil',
   post: 'Gönderi',
   reel: 'Reels',
+  video: 'Uzun video',
   comment: 'Yorum',
   message: 'Mesaj',
   map_share: 'Konum paylaşımı',
@@ -151,6 +160,7 @@ export const REPORT_TARGET_ICON: Record<ReportTargetType, IoniconName> = {
   profile: 'person-circle-outline',
   post: 'image-outline',
   reel: 'play-circle-outline',
+  video: 'film-outline',
   comment: 'chatbubble-ellipses-outline',
   message: 'mail-outline',
   map_share: 'location-outline',

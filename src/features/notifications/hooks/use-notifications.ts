@@ -11,6 +11,7 @@ import {
 } from '../services/notifications-service';
 import { supabase } from '@/services/supabase/client';
 import { postgresChannel } from '@/services/supabase/realtime';
+import { useAccountStore } from '@/features/accounts/account-sessions';
 import { useSession } from '@/stores/auth-store';
 import { unwrap } from '@/utils/result';
 
@@ -24,12 +25,24 @@ export function useNotifications() {
 
 export function useUnreadNotifications() {
   const session = useSession();
-  return useQuery({
+  const query = useQuery({
     queryKey: notificationQueryKeys.unread,
     queryFn: () => unwrap(fetchUnreadCount()),
     enabled: Boolean(session?.user?.id),
     staleTime: 20_000,
   });
+
+  // Hesap seçicideki rozet için aktif hesabın sayacını kayıt defterine yaz;
+  // hesaptan çıkınca son bilinen değer rozette görünmeye devam eder.
+  const count = query.data;
+  const userId = session?.user?.id ?? null;
+  useEffect(() => {
+    if (userId && typeof count === 'number') {
+      useAccountStore.getState().setUnreadCount(userId, count);
+    }
+  }, [count, userId]);
+
+  return query;
 }
 
 export function useMarkNotificationsRead() {

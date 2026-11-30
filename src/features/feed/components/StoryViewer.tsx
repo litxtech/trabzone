@@ -1,18 +1,21 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Modal, PanResponder, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar, IconButton } from '@/components/ui';
 import { publicMediaUrl, removeMedia } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
-import { useTheme } from '@/theme/ThemeProvider';
+import { profileShareLink } from '@/features/share/links';
+import { shareContent } from '@/features/share/share-action';
 import { formatRelativeTr } from '@/utils/date';
+import { haptics } from '@/utils/haptics';
 
-import { useDeleteStory, useMarkStoryViewed, useStoryViewers } from '../hooks/use-stories';
+import { useDeleteStory, useMarkStoryViewed } from '../hooks/use-stories';
 import type { StoryGroup } from '../services/stories-service';
+import { StoryViewersSheet } from './StoryViewersSheet';
 
 const IMAGE_DURATION = 5000;
 
@@ -31,11 +34,21 @@ export function StoryViewer({
   startIndex: number;
   onClose: () => void;
 }) {
-  const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(startIndex);
   const [progress, setProgress] = useState(0);
   const [showViewers, setShowViewers] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Sheet/menü açıkken hikâye ilerlemesi duraklar; kapanınca kaldığı
+  // yerden devam eder (Instagram davranışı).
+  const overlayOpen = showViewers || menuOpen;
+  // Olay dinleyicileri (statusChange/sourceChange) render dışında çalışır;
+  // güncel overlay durumunu ref üzerinden okurlar ki sheet açıkken gelen
+  // bir "readyToPlay" sinyali videoyu yanlışlıkla tekrar başlatmasın.
+  const overlayRef = useRef(overlayOpen);
+  useEffect(() => {
+    overlayRef.current = overlayOpen;
+  }, [overlayOpen]);
   // Silinen hikâyeler yerelde de düşülür: sorgu yenilenene kadar izleyici
   // eski kareyi oynatmaya ve ilerleme çubuğunda göstermeye devam ediyordu.
   const [removedIds, setRemovedIds] = useState<Set<string>>(() => new Set());
@@ -51,7 +64,28 @@ export function StoryViewer({
   const mediaUri = active ? publicMediaUrl('stories', active.media_path) : null;
   const avatarUrl = mediaPublicUrl('avatar', group?.avatar_path ?? null);
   const name = group ? `${group.first_name ?? ''} ${group.last_name ?? ''}`.trim() || group.username : '';
-  const viewers = useStoryViewers(showViewers && group?.is_me ? (active?.id ?? null) : null);
+
+  // Yukarı kaydırma jesti: yalnızca kendi hikâyede görüntüleyenler
+  // listesini açar (story_viewers RPC'si yalnızca yazara açık). PanResponder
+  // hareket eşiğini geçince kök görünümü responder yapar; kısa dokunuşlar
+  // alttaki önceki/sonraki Pressable'lara olduğu gibi ulaşır.
+  const isMe = group?.is_me ?? false;
+
+  const onShare = useCallback(async () => {
+    if (!group) {
+      return;
+    }
+    haptics.tap();
+    const handle = group.username ? `@${group.username}` : name;
+    const link = group.username ? profileShareLink(group.username) : undefined;
+    await shareContent({
+      title: 'Trabzone Hikâyesi',
+      message: `${handle} Trabzone'da bir hikâye paylaştı.${link ? `\n\n${link}` : ''}`,
+      url: link,
+    }).catch(() => {
+      // Paylaşım penceresi kapatılırsa sessizce geç.
+    });
+  }, [group, name]);
 
   const player = useVideoPlayer(isVideo ? mediaUri : null, (instance) => {
     instance.loop = false;
@@ -108,14 +142,19 @@ export function StoryViewer({
     markViewed.mutate(active.id);
   }, [active, markViewed]);
 
-  // Image timer.
+  // Image timer. elapsed ref'te tutulur: sheet/menü açılınca interval
+  // temizlenir ama biriken süre korunur, kapanınca kaldığı yerden devam eder.
+  const imageElapsed = useRef(0);
   useEffect(() => {
-    if (!active || active.media_type !== 'image') {
+    imageElapsed.current = 0;
+  }, [active?.id]);
+  useEffect(() => {
+    if (!active || active.media_type !== 'image' || overlayOpen) {
       return;
     }
-    const started = Date.now();
     const timer = setInterval(() => {
-      const ratio = (Date.now() - started) / IMAGE_DURATION;
+      imageElapsed.current += 80;
+      const ratio = imageElapsed.current / IMAGE_DURATION;
       setProgress(Math.min(ratio, 1));
       if (ratio >= 1) {
         clearInterval(timer);
@@ -123,7 +162,7 @@ export function StoryViewer({
       }
     }, 80);
     return () => clearInterval(timer);
-  }, [active, advance]);
+  }, [active, advance, overlayOpen]);
 
   // Video playback. Kaynak değişimi replaceAsync ile geldiği için hazır olma
   // durumunu olay üzerinden bekleriz; aksi halde ilk kare oynamayabilir.
@@ -134,7 +173,7 @@ export function StoryViewer({
 
     const play = () => {
       try {
-        if (!player.playing) {
+        if (!player.playing && !overlayRef.current) {
           player.play();
         }
       } catch {
@@ -155,6 +194,22 @@ export function StoryViewer({
       sourceSub.remove();
     };
   }, [active, player]);
+
+  // Overlay (görüntüleyenler/menü) açıkken video da duraklar.
+  useEffect(() => {
+    if (!isVideo || !active) {
+      return;
+    }
+    try {
+      if (overlayOpen) {
+        player.pause();
+      } else if (!player.playing && !overlayRef.current) {
+        player.play();
+      }
+    } catch {
+      // Oynatıcı henüz hazır değilse statusChange olayı telafi eder.
+    }
+  }, [active, isVideo, overlayOpen, player]);
 
   useEffect(() => {
     if (!isVideo) {
@@ -210,6 +265,46 @@ export function StoryViewer({
     ]);
   }, [active, close, deleteStory, index, items]);
 
+  // PanResponder `is_me`/`close` değişince yeniden kurulur.
+  // - Yukarı kaydırma (yalnızca kendi hikâye): görüntüleyenler sheet'i.
+  // - Aşağı kaydırma (her hikâye): X'e basıp çıkmak gibi kapatır.
+  // Eşik geçilince kök görünüm responder olur; basılı kalan alt
+  // Pressable'ların (önceki/sonraki) basışı iptal edilir.
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_event, gesture) => {
+          // Sheet/menü açıkken jest kapalı: listeyi kaydırmak aşağı
+          // yönde hareket üretir ve hikâyeyi yanlışlıkla kapatırdı.
+          if (overlayOpen) {
+            return false;
+          }
+          const vertical =
+            Math.abs(gesture.dx) < 80 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2;
+          if (!vertical) {
+            return false;
+          }
+          if (gesture.dy < -25) {
+            return isMe;
+          }
+          return gesture.dy > 25;
+        },
+        onPanResponderRelease: (_event, gesture) => {
+          if (gesture.dy <= -50 && Math.abs(gesture.dx) <= 110 && isMe) {
+            haptics.tap();
+            setShowViewers(true);
+            return;
+          }
+          if (gesture.dy >= 55 && Math.abs(gesture.dx) <= 110) {
+            haptics.tap();
+            close();
+          }
+        },
+        onPanResponderTerminationRequest: () => false,
+      }),
+    [close, isMe, overlayOpen],
+  );
+
   const segments = useMemo(() => items.map((item) => item.id), [items]);
 
   if (!group || !active) {
@@ -217,8 +312,9 @@ export function StoryViewer({
   }
 
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={close}>
-      <View style={styles.root}>
+    <>
+      <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={close}>
+        <View style={styles.root} {...pan.panHandlers}>
         {active.media_type === 'video' && mediaUri ? (
           <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} surfaceType="textureView" />
         ) : (
@@ -283,16 +379,14 @@ export function StoryViewer({
                 {formatRelativeTr(active.created_at)}
               </AppText>
             </View>
-            {group.is_me ? (
-              <IconButton
-                name="trash-outline"
-                accessibilityLabel="Hikâyeyi sil"
-                variant="glass"
-                size={18}
-                color="#FFFFFF"
-                onPress={confirmDelete}
-              />
-            ) : null}
+            <IconButton
+              name="ellipsis-horizontal"
+              accessibilityLabel="Hikâye seçenekleri"
+              variant="glass"
+              size={18}
+              color="#FFFFFF"
+              onPress={() => setMenuOpen(true)}
+            />
             <IconButton
               name="close"
               accessibilityLabel="Kapat"
@@ -318,7 +412,10 @@ export function StoryViewer({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Hikâye izleyenleri"
-                onPress={() => setShowViewers((value) => !value)}
+                onPress={() => {
+                  haptics.tap();
+                  setShowViewers(true);
+                }}
                 style={styles.viewerButton}
               >
                 <Ionicons name="eye-outline" size={17} color="#FFFFFF" />
@@ -326,34 +423,6 @@ export function StoryViewer({
                   {active.view_count ?? 0} görüntüleme
                 </AppText>
               </Pressable>
-
-              {showViewers ? (
-                <View style={[styles.viewers, { backgroundColor: theme.colors.surface }]}>
-                  {viewers.isLoading ? (
-                    <ActivityIndicator color={theme.colors.primary} />
-                  ) : viewers.data && viewers.data.length > 0 ? (
-                    viewers.data.slice(0, 8).map((viewer) => (
-                      <View key={viewer.user_id} style={styles.viewerRow}>
-                        <Avatar
-                          uri={mediaPublicUrl('avatar', viewer.avatar_path)}
-                          name={viewer.username}
-                          size={26}
-                        />
-                        <AppText variant="caption" numberOfLines={1} style={styles.viewerName}>
-                          {viewer.username}
-                        </AppText>
-                        <AppText variant="caption" color="textTertiary">
-                          {formatRelativeTr(viewer.viewed_at)}
-                        </AppText>
-                      </View>
-                    ))
-                  ) : (
-                    <AppText variant="caption" color="textSecondary">
-                      Henüz görüntüleme yok.
-                    </AppText>
-                  )}
-                </View>
-              ) : null}
             </View>
           ) : (
             <View style={styles.hintRow}>
@@ -364,8 +433,79 @@ export function StoryViewer({
             </View>
           )}
         </View>
-      </View>
-    </Modal>
+
+        {/* RN'de aynı anda tek Modal açılabildiği için görüntüleyenler
+            listesi ve ⋯ menüsü ikinci Modal yerine bu pencerenin içine
+            gömülü katmanlar olarak çizilir. */}
+        {group.is_me && showViewers ? (
+          <StoryViewersSheet
+            embedded
+            storyId={active.id}
+            visible={showViewers}
+            onClose={() => setShowViewers(false)}
+            onNavigate={close}
+          />
+        ) : null}
+
+        {menuOpen ? (
+          <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Menüyü kapat"
+              onPress={() => setMenuOpen(false)}
+              style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(3,7,14,0.55)' }]}
+            />
+            <View style={[styles.storyMenu, { paddingBottom: insets.bottom + 12 }]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Hikâyeyi paylaş"
+                onPress={() => {
+                  setMenuOpen(false);
+                  void onShare();
+                }}
+                style={({ pressed }) => [styles.menuItem, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <Ionicons name="share-social-outline" size={19} color="#FFFFFF" />
+                <AppText variant="body" color="#FFFFFF">
+                  Hikâyeyi paylaş
+                </AppText>
+              </Pressable>
+              {group.is_me ? (
+                <>
+                  <View style={styles.menuDivider} />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Hikâyeyi sil"
+                    onPress={() => {
+                      setMenuOpen(false);
+                      confirmDelete();
+                    }}
+                    style={({ pressed }) => [styles.menuItem, { opacity: pressed ? 0.6 : 1 }]}
+                  >
+                    <Ionicons name="trash-outline" size={19} color="#FF6B6B" />
+                    <AppText variant="body" style={{ color: '#FF6B6B' }}>
+                      Hikâyeyi sil
+                    </AppText>
+                  </Pressable>
+                </>
+              ) : null}
+              <View style={styles.menuDivider} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Vazgeç"
+                onPress={() => setMenuOpen(false)}
+                style={({ pressed }) => [styles.menuCancel, { opacity: pressed ? 0.6 : 1 }]}
+              >
+                <AppText variant="bodyStrong" color="rgba(255,255,255,0.75)">
+                  Vazgeç
+                </AppText>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+        </View>
+      </Modal>
+    </>
   );
 }
 
@@ -416,8 +556,29 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
   },
-  viewers: { borderRadius: 16, padding: 12, gap: 9 },
-  viewerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  viewerName: { flex: 1 },
   hintRow: { flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: 'center' },
+  storyMenu: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(16,22,38,0.98)',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingTop: 8,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    minHeight: 50,
+  },
+  menuDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    marginHorizontal: 16,
+  },
+  menuCancel: { alignItems: 'center', paddingVertical: 15 },
 });

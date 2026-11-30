@@ -17,6 +17,9 @@ export type Profile = {
   avatar_path: string | null;
   cover_path: string | null;
   is_verified: boolean;
+  is_founder_member?: boolean;
+  founder_number?: number | null;
+  founder_joined_at?: string | null;
   onboarding_completed: boolean;
   followers_count: number;
   following_count: number;
@@ -25,7 +28,7 @@ export type Profile = {
 };
 
 const PROFILE_COLUMNS =
-  'id, username, first_name, last_name, bio, city, district, website, avatar_path, cover_path, is_verified, onboarding_completed, followers_count, following_count, posts_count, created_at';
+  'id, username, first_name, last_name, bio, city, district, website, avatar_path, cover_path, is_verified, is_founder_member, founder_number, founder_joined_at, onboarding_completed, followers_count, following_count, posts_count, created_at';
 
 const mapProfileError = (error: PostgrestError): AppError => {
   switch (error.message) {
@@ -191,7 +194,7 @@ const mapUpdateError = (error: PostgrestError): AppError => {
         return appError('invalid_input', 'Web sitesi http:// veya https:// ile başlamalı.');
       }
       if (error.message.includes('name_length')) {
-        return appError('invalid_input', 'Ad ve soyad 1-60 karakter arasında olmalı.');
+        return appError('invalid_input', 'Ad 1-60, soyad en fazla 60 karakter olmalı.');
       }
       return appError('invalid_input');
     case '42501':

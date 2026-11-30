@@ -624,6 +624,10 @@ const TOKENS: Record<string, Mapping> = {
     message: 'Tesis doğrulanmadan rezervasyona açılamaz. Önce tesis doğrulamasını tamamla.',
   },
   property_not_published: { code: 'not_found', message: 'Bu tesis şu anda yayında değil.' },
+  property_not_available: {
+    code: 'not_found',
+    message: 'Tesis şu anda yorumlara açık değil veya yayından kaldırılmış.',
+  },
   property_required: { code: 'invalid_input', message: 'Önce tesis bilgilerini kaydetmelisin.' },
   property_not_submittable: {
     code: 'invalid_input',
@@ -714,7 +718,42 @@ const TOKENS: Record<string, Mapping> = {
     message: 'Rezervasyon için ayrılan süre doldu. Müsaitliği yeniden kontrol et.',
   },
   review_hidden: { code: 'forbidden', message: 'Bu değerlendirme yayından kaldırılmış.' },
+  review_content_required: {
+    code: 'invalid_input',
+    message: 'Yorum yaz veya en az bir fotoğraf ekle.',
+  },
+  too_many_review_photos: {
+    code: 'invalid_input',
+    message: 'Bir yoruma en fazla 6 fotoğraf ekleyebilirsin.',
+  },
+  invalid_review_photo_path: {
+    code: 'invalid_input',
+    message: 'Fotoğraf yüklemesi doğrulanamadı. Fotoğrafı yeniden yükleyip tekrar dene.',
+  },
   message_thread_closed: { code: 'forbidden', message: 'Bu mesaj konuşması kapatılmış.' },
+  subscription_required: {
+    code: 'subscription_required',
+    message:
+      'Bu özellik için Trabzone Destekçisi üyeliği gerekiyor. Üyelik ekranından devam edebilirsin.',
+  },
+
+  // --- Şu An Trabzon'da ----------------------------------------------------
+  activity_invalid_items: {
+    code: 'invalid_input',
+    message: 'Aktivite seçimi geçersiz. 1-5 aktivite seçmelisin.',
+  },
+  invalid_duration: {
+    code: 'invalid_input',
+    message: 'Aktivite süresi geçersiz. 1, 3, 6, 12 veya 24 saat seç.',
+  },
+  own_activity: {
+    code: 'invalid_input',
+    message: 'Kendi aktivitene katılım isteği gönderemezsin.',
+  },
+  activity_ended: {
+    code: 'invalid_input',
+    message: 'Bu aktivitenin süresi doldu veya sonlandırıldı.',
+  },
 };
 
 const RATE_LIMIT_PREFIX = 'rate_limited:';

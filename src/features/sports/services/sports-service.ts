@@ -37,8 +37,12 @@ async function call<T>(name: string, params?: Record<string, unknown>): Promise<
 
 // --- Maç verisi (herkese açık) ---------------------------------------------
 
-export function fetchFeedCard(includeTest: boolean) {
-  return call<FeedCard>('sports_feed_card', { p_include_test: includeTest });
+/**
+ * Feed maç kartı. Yalnızca gerçek maçlar döner: TEST maçları feed'e girmez, bu
+ * yüzden istemci test bayrağı göndermez (sunucu varsayılanı `false`).
+ */
+export function fetchFeedCard() {
+  return call<FeedCard>('sports_feed_card', { p_include_test: false });
 }
 
 export function fetchCenter() {

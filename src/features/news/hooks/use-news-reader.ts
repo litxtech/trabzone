@@ -2,13 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { unwrap } from '@/utils/result';
 
-import { fetchNewsDetail, fetchNewsRelated, setNewsNotifications } from '../services/news-reader-service';
+import { newsReaderKeys } from '../query-keys';
+import {
+  fetchNewsDetail,
+  fetchNewsPublicList,
+  fetchNewsRelated,
+  setNewsNotifications,
+} from '../services/news-reader-service';
 
-export const newsReaderKeys = {
-  detail: (postId: string) => ['news', 'detail', postId] as const,
-  related: (postId: string) => ['news', 'related', postId] as const,
-  notifications: ['news', 'notifications'] as const,
-};
+export { newsReaderKeys };
 
 export function useNewsDetail(postId: string, enabled = true) {
   return useQuery({
@@ -27,6 +29,16 @@ export function useNewsRelated(postId: string, enabled = true) {
     queryFn: () => unwrap(fetchNewsRelated(postId, 6)),
     enabled: enabled && postId.length > 0,
     staleTime: 120_000,
+  });
+}
+
+export function useNewsPublicList(citySlug = 'trabzon', limit = 24) {
+  return useQuery({
+    queryKey: newsReaderKeys.publicList(citySlug),
+    queryFn: () => unwrap(fetchNewsPublicList(citySlug, limit)),
+    staleTime: 30_000,
+    // "Anlık" akış: kullanıcı sayfada beklerken yeni haberler kendiliğinden düşer.
+    refetchInterval: 60_000,
   });
 }
 

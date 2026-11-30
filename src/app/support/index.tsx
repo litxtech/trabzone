@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
 import { useMemo, useState } from 'react';
@@ -435,7 +435,7 @@ function SupportCenterScreen() {
       >
         <Ionicons name="document-text-outline" size={16} color={theme.colors.primaryDeep} />
         <AppText variant="caption" color="primaryDeep">
-          Çocuk Güvenliği Politikası
+          Çocuk Koruma Politikası
         </AppText>
         <Ionicons name="chevron-forward" size={14} color={theme.colors.primaryDeep} />
       </Pressable>

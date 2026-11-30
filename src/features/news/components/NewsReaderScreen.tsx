@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -32,6 +32,7 @@ import {
   useTogglePostSave,
 } from '@/features/feed/hooks/use-feed';
 import { openUrl } from '@/features/in-app-browser';
+import { supabase } from '@/services/supabase/client';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { postShareLink, shareSnippet } from '@/features/share/links';
@@ -204,15 +205,28 @@ export function NewsReaderScreen({
     Alert.alert('Bağlantı kopyalandı', 'Haber bağlantısı panoya kopyalandı.');
   }, [detail.post_id]);
 
-  const openSource = useCallback((url: string | null | undefined) => {
-    if (!isUsableUrl(url)) return;
-    haptics.tap();
-    void openUrl(url).then((opened) => {
-      if (!opened) {
-        Alert.alert('Bağlantı açılamadı', 'Kaynak adresi bu cihazda açılamıyor.');
-      }
-    });
-  }, []);
+  const openSource = useCallback(
+    (url: string | null | undefined) => {
+      if (!isUsableUrl(url)) return;
+      haptics.tap();
+      void supabase
+        .rpc('news_source_click_track', {
+          p_post_id: detail.post_id,
+          p_url: url,
+          p_surface: 'app',
+        })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+      void openUrl(url).then((opened) => {
+        if (!opened) {
+          Alert.alert('Bağlantı açılamadı', 'Kaynak adresi bu cihazda açılamıyor.');
+        }
+      });
+    },
+    [detail.post_id],
+  );
 
   const groupAvatar = useCallback(() => {
     if (detail.publisher.username) {
@@ -519,7 +533,11 @@ export function NewsReaderScreen({
         <ImprintRow label="Yayıncı" value={publisherName} />
         <ImprintRow
           label="Konum"
-          value={detail.district ? `${detail.district}, Trabzon` : 'Trabzon'}
+          value={
+            detail.district
+              ? `${detail.district}, ${detail.city_name ?? 'Trabzon'}`
+              : detail.city_name ?? 'Trabzon'
+          }
         />
         {detail.category_name ? (
           <ImprintRow label="Kategori" value={detail.category_name} />

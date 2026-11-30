@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Badge, Button, IconButton } from '@/components/ui';
@@ -121,6 +121,9 @@ export function ExploreMarkerCard({
                   }
                   tone={marker.rating != null ? 'warning' : 'neutral'}
                 />
+                {marker.active_now && marker.active_now > 0 ? (
+                  <Badge label={`${marker.active_now} burada`} tone="success" />
+                ) : null}
                 {marker.photo_count > 0 ? (
                   <AppText variant="caption" color="textTertiary">
                     {marker.photo_count} fotoğraf

@@ -1,4 +1,4 @@
-import type { Ionicons } from '@expo/vector-icons';
+import type Ionicons from '@expo/vector-icons/Ionicons';
 import type { ComponentProps } from 'react';
 
 import type { MapDensity, MapLayerKey, MapMode, MapPointKind } from './types';
@@ -107,6 +107,14 @@ export const MAP_LAYER_LIST: {
     ready: false,
   },
   {
+    key: 'history',
+    label: 'Türk Tarih Atlası',
+    hint: 'Tarihî Türk başkentleri ve yönetim merkezleri',
+    icon: 'sparkles-outline',
+    tone: 'warning',
+    ready: true,
+  },
+  {
     key: 'traffic',
     label: 'Trafik',
     hint: 'Trafik sağlayıcısı bağlandığında görünür',
@@ -139,6 +147,7 @@ export const MAP_KIND_LABEL: Record<MapPointKind, string> = {
   reel: 'Reels',
   story: 'Hikâye',
   help: 'Yardım',
+  capital: 'Tarihî başkent',
   cluster: 'Bölge',
 };
 
@@ -261,6 +270,7 @@ export const MAP_KIND_TONE: Record<Exclude<MapPointKind, 'cluster'>, 'primary' |
   reel: 'info',
   story: 'info',
   help: 'warning',
+  capital: 'warning',
 };
 
 export const MAP_KIND_ICON: Record<Exclude<MapPointKind, 'cluster'>, IconName> = {
@@ -274,4 +284,5 @@ export const MAP_KIND_ICON: Record<Exclude<MapPointKind, 'cluster'>, IconName> =
   reel: 'play',
   story: 'aperture',
   help: 'help-buoy',
+  capital: 'business',
 };

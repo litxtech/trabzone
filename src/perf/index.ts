@@ -31,12 +31,27 @@ export const perf = {
   },
 
   /**
-   * Reels oynatıcı tamponu (yalnızca Android). ExoPlayer varsayılan olarak 20
-   * saniyelik ileri tampon ayırır; arka arkaya açılan oynatıcılarda bu bellek
-   * ve bant genişliği israfıdır. Kısa Reels videoları için 4 saniye + 16 MB
-   * sınır yeterlidir, ilk kare daha hızlı gelir.
+   * Sanallaştırılmış listelerde ekran dışında hazır tutulan alan (px).
+   *
+   * Android'de düşürülür: aynı anda ölçülen/çizilen hücre sayısı azalır. Akış
+   * kartları (görsel + video + haber bloğu) ağır olduğu için düşük RAM'li
+   * cihazlarda geniş `drawDistance` kaydırma sırasında kare düşmesine ve
+   * görüntünün "titremesine" yol açıyordu. iOS tasarımı aynı kalır.
    */
-  reelBuffer: isAndroid
-    ? ({ preferredForwardBufferDuration: 4, maxBufferBytes: 16 * 1024 * 1024 } as const)
-    : null,
+  listDrawDistance: isAndroid ? 300 : 450,
+
+  /**
+   * Reels oynatıcı tamponu (tüm platformlar). Instagram hızına yaklaşmak için
+   * ilk kareyi bekleten tampon küçük tutulur: ExoPlayer varsayılanı 20sn/2sn
+   * ayrıştırır, AVPlayer `waitsToMinimizeStalling` ile temkinli davranır.
+   * Kısa Reels videolarında 4sn ileri tampon + 1sn asgari yeterlidir; kalan
+   * içerik oynatma sırasında arka planda dolar.
+   */
+  reelBuffer: {
+    preferredForwardBufferDuration: 4,
+    minBufferForPlayback: 1,
+    maxBufferBytes: 16 * 1024 * 1024,
+    prioritizeTimeOverSizeThreshold: true,
+    waitsToMinimizeStalling: false,
+  } as const,
 } as const;

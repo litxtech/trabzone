@@ -169,6 +169,13 @@ async function getTemplate() {
   if (templateCache) {
     return templateCache;
   }
+  // Cloudflare Worker dağıtımında şablon bundle içinden gelir (dosya sistemi
+  // ve kendi workers.dev adresine giden alt istek güvenilir değildir).
+  const injected = process.env.TZ_TEMPLATE_HTML;
+  if (typeof injected === 'string' && injected.length > 0) {
+    templateCache = injected.replace(/<!-- tz-home:start -->[\s\S]*?<!-- tz-home:end -->/g, '');
+    return templateCache;
+  }
   let html;
   try {
     html = readTemplateFromFs();
@@ -614,8 +621,12 @@ function hubSectionLabel(section) {
   return SECTION_LABELS[section.slug] || section.name || section.slug;
 }
 
+function hubCity(page) {
+  return page.city && page.city.name ? page.city : { slug: 'trabzon', name: 'Trabzon' };
+}
+
 function hubAreaName(page) {
-  return page.district && page.district.name ? page.district.name : 'Trabzon';
+  return page.district && page.district.name ? page.district.name : hubCity(page).name;
 }
 
 function hubUnit(page) {
@@ -751,17 +762,19 @@ function hubModel(page) {
 }
 
 function hubBreadcrumbs(page) {
+  const city = hubCity(page);
+  const base = `/${city.slug}`;
   const crumbs = [
     { name: 'Ana Sayfa', url: '/' },
-    { name: 'Trabzon', url: '/trabzon' },
+    { name: city.name, url: base },
   ];
   if (page.district) {
-    crumbs.push({ name: page.district.name, url: `/trabzon/${page.district.slug}` });
+    crumbs.push({ name: page.district.name, url: `${base}/${page.district.slug}` });
   }
   if (page.section) {
     crumbs.push({
       name: hubSectionLabel(page.section),
-      url: `/trabzon/${page.district ? `${page.district.slug}/` : ''}${page.section.slug}`,
+      url: `${base}/${page.district ? `${page.district.slug}/` : ''}${page.section.slug}`,
     });
   }
   if (page.category) {
@@ -874,6 +887,20 @@ function hubIntro(page, model) {
   return `${model.area} genelinde ${model.label.toLocaleLowerCase('tr-TR')} için ${total} güncel ${unitPhrase} listeleniyor.${topDistricts} ${hubMode(page, model)}${updatedText}`;
 }
 
+function hubPeerChips(page) {
+  const peers = Array.isArray(page.peer_cities) ? page.peer_cities : [];
+  if (peers.length === 0) {
+    return '';
+  }
+  const links = peers
+    .map(
+      (city) =>
+        `<a class="tz-chip" href="${SITE}${escapeHtml(city.url)}">${escapeHtml(city.name)} Keşfet</a>`,
+    )
+    .join('');
+  return `<section class="tz-hub__group"><h2>Diğer Karadeniz şehirleri</h2><div class="tz-chips">${links}</div></section>`;
+}
+
 function hubBodyHtml(page, model) {
   const crumbs = hubBreadcrumbs(page)
     .map((crumb, index) =>
@@ -926,11 +953,12 @@ function hubBodyHtml(page, model) {
       ${hubSectionChips(page.categories, 'Kategoriler')}
       ${itemsSection}
       ${hubSectionChips(page.districts, page.district ? 'Diğer ilçeler' : 'İlçeler')}
+      ${hubPeerChips(page)}
       <p class="tz-hub__footer">
         <a href="${SITE}/marketplace">Tüm marketplace ilanları</a> ·
         <a href="${SITE}/marketplace/real-estate">Emlak</a> ·
         <a href="${SITE}/marketplace/places">İşletmeler</a> ·
-        <a href="${SITE}/trabzon">Trabzon</a> ·
+        <a href="${SITE}${escapeHtml(`/${hubCity(page).slug}`)}">${escapeHtml(hubCity(page).name)}</a> ·
         <a href="${SITE}/support">Destek</a>
       </p>
     </main>
@@ -964,8 +992,8 @@ function hubItemJsonLd(page, item) {
         : {}),
       address: {
         '@type': 'PostalAddress',
-        addressLocality: item.district || 'Trabzon',
-        addressRegion: 'Trabzon',
+        addressLocality: item.district || hubCity(page).name,
+        addressRegion: hubCity(page).name,
         addressCountry: 'TR',
       },
     };
@@ -992,8 +1020,8 @@ function hubItemJsonLd(page, item) {
       ...(item.published_at ? { datePosted: item.published_at } : {}),
       address: {
         '@type': 'PostalAddress',
-        addressLocality: item.district || 'Trabzon',
-        addressRegion: 'Trabzon',
+        addressLocality: item.district || hubCity(page).name,
+        addressRegion: hubCity(page).name,
         addressCountry: 'TR',
       },
       ...(item.room_count != null ? { numberOfRooms: item.room_count } : {}),
@@ -1079,6 +1107,30 @@ async function renderHub(page) {
 
 const BLOG_PATH = '/blog';
 const NEWS_PATH = '/haber';
+
+// Google News Publisher Center'ın aradığı yayıncı işaretlemesi:
+// tüm haber sayfalarında ortak Publication + NewsMediaOrganization düğümleri.
+const NEWS_MEDIA_ORGANIZATION = {
+  '@type': 'NewsMediaOrganization',
+  '@id': `${SITE}${NEWS_PATH}#publisher`,
+  name: 'Trabzone Haber',
+  url: `${SITE}${NEWS_PATH}`,
+  logo: {
+    '@type': 'ImageObject',
+    url: `${SITE}/icon-512.png`,
+    width: 512,
+    height: 512,
+  },
+};
+
+const NEWS_PUBLICATION = {
+  '@type': 'Publication',
+  '@id': `${SITE}${NEWS_PATH}#publication`,
+  name: 'Trabzone Haber — Trabzon Son Dakika',
+  publisher: { '@id': `${SITE}${NEWS_PATH}#publisher` },
+  isAccessibleForFree: true,
+  inLanguage: 'tr-TR',
+};
 
 /** Başlıklardan URL parçası üretir; TOC bağlantıları için yeterlidir. */
 function headingId(value, used) {
@@ -1724,6 +1776,10 @@ function newsPostModel(post) {
 function newsPostJsonLd(post, model) {
   const sources = (post.sources || []).filter((source) => source.url).slice(0, 10);
   const isSource = post.kind === 'source';
+  const galleryImages = (Array.isArray(post.gallery) ? post.gallery : [])
+    .filter((item) => item && item.storage_path && item.media_type !== 'video')
+    .map((item) => mediaUrl('posts', item.storage_path));
+  const imageList = Array.from(new Set([model.image, ...galleryImages].filter(Boolean)));
   const graph = [
     {
       '@type': 'NewsArticle',
@@ -1732,7 +1788,7 @@ function newsPostJsonLd(post, model) {
       headline: post.title,
       alternativeHeadline: post.spot || undefined,
       description: model.description,
-      image: [model.image],
+      image: imageList,
       datePublished: model.published,
       dateModified: model.modified,
       inLanguage: 'tr-TR',
@@ -1753,8 +1809,13 @@ function newsPostJsonLd(post, model) {
         logo: { '@type': 'ImageObject', url: `${SITE}/icon-512.png` },
       },
       mainEntityOfPage: { '@type': 'WebPage', '@id': model.canonical },
-      contentLocation: post.district
-        ? { '@type': 'Place', name: `${post.district}, Trabzon` }
+      contentLocation: post.district || post.city_name
+        ? {
+            '@type': 'Place',
+            name: post.district
+              ? `${post.district}, ${post.city_name || 'Trabzon'}`
+              : post.city_name || 'Trabzon',
+          }
         : undefined,
       citation: sources.map((source) => source.url),
       isBasedOn: isSource ? post.canonical_source_url || undefined : undefined,
@@ -1771,6 +1832,8 @@ function newsPostJsonLd(post, model) {
         { '@type': 'ListItem', position: 3, name: post.title, item: model.canonical },
       ],
     },
+    NEWS_MEDIA_ORGANIZATION,
+    NEWS_PUBLICATION,
   ];
   return { '@context': 'https://schema.org', '@graph': graph };
 }
@@ -1779,7 +1842,11 @@ function newsPostJsonLd(post, model) {
 function newsInline(value) {
   return escapeHtml(value)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>');
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" rel="nofollow noopener" target="_blank">$1</a>',
+    );
 }
 
 function newsBodyHtml(body) {
@@ -1858,8 +1925,35 @@ function newsMediaFigure(post) {
     </figure>`;
 }
 
-function newsSourcesHtml(post) {
-  const sources = (post.sources || []).filter((source) => source.url);
+/** Kapak dışında kalan tüm galeri görsellerini gösterir. */
+function newsGalleryHtml(post) {
+  const cover = post.media && post.media.storage_path;
+  const items = (Array.isArray(post.gallery) ? post.gallery : []).filter(
+    (item) => item && item.storage_path && item.media_type !== 'video' && item.storage_path !== cover,
+  );
+  if (items.length === 0) return '';
+  return `<div class="tz-news__gallery" aria-label="Haber fotoğrafları">
+    ${items
+      .map((item, index) => {
+        const src = mediaUrl('posts', item.storage_path);
+        if (!src) return '';
+        return `<figure><img src="${escapeHtml(src)}" alt="${escapeHtml(post.title)} ${index + 2}" loading="lazy" decoding="async" /></figure>`;
+      })
+      .join('')}
+  </div>`;
+}
+
+/**
+ * Kaynak bağlantısını tıklama sayacı üzerinden geçirecek şekilde sarar.
+ * `post_id` yoksa doğrudan adres döner (izleme atlanır).
+ */
+function newsTrackedSourceUrl(post, url) {
+  const postId = post && post.post_id;
+  if (!postId || !url) return url;
+  return `/api/news-link?p=${encodeURIComponent(postId)}&u=${encodeURIComponent(url)}`;
+}
+
+function newsSourcesHtml(post) {  const sources = (post.sources || []).filter((source) => source.url);
   if (sources.length === 0) {
     return `<section class="tz-news__block" aria-labelledby="kaynaklar">
       <h2 id="kaynaklar">Kaynaklar</h2>
@@ -1873,7 +1967,7 @@ function newsSourcesHtml(post) {
         .slice(0, 12)
         .map(
           (source) => `<li>
-        <a href="${escapeHtml(source.url)}" rel="nofollow noopener" target="_blank">${escapeHtml(source.title || source.domain)}</a>
+        <a href="${escapeHtml(newsTrackedSourceUrl(post, source.url))}" rel="nofollow noopener" target="_blank">${escapeHtml(source.title || source.domain)}</a>
         <span class="tz-news__muted">${escapeHtml(source.domain)}${source.kind === 'official' ? ' · resmî kaynak' : ''}</span>
       </li>`,
         )
@@ -1895,7 +1989,7 @@ function newsNeutralDisclosure(value, fallback) {
 function newsTransparencyHtml(post, model) {
   if (post.kind === 'source') {
     const sourceLink = post.canonical_source_url
-      ? `<li><strong>Orijinal haber:</strong> <a href="${escapeHtml(post.canonical_source_url)}" rel="nofollow noopener" target="_blank">${escapeHtml(post.canonical_source_url)}</a></li>`
+      ? `<li><strong>Orijinal haber:</strong> <a href="${escapeHtml(newsTrackedSourceUrl(post, post.canonical_source_url))}" rel="nofollow noopener" target="_blank">${escapeHtml(post.canonical_source_url)}</a></li>`
       : '';
     return `<section class="tz-news__block tz-news__transparency" aria-labelledby="kaynak-bilgi">
     <h2 id="kaynak-bilgi">Künye</h2>
@@ -1925,7 +2019,8 @@ function newsTransparencyHtml(post, model) {
 }
 
 function newsPostBodyHtml(post, model) {
-  const district = post.district ? `${post.district}, Trabzon` : 'Trabzon';
+  const cityName = post.city_name || 'Trabzon';
+  const district = post.district ? `${post.district}, ${cityName}` : cityName;
   const eventDate = post.event_date ? formatDateTr(post.event_date) : '';
   const published = newsStamp(model.published);
   const updated = newsStamp(model.modified);
@@ -1942,6 +2037,9 @@ function newsPostBodyHtml(post, model) {
       .tz-news__figure { margin: 0 0 24px; }
       .tz-news__figure img { display: block; width: 100%; max-height: 500px; object-fit: cover; border-radius: 16px; background: #eef2fa; }
       .tz-news__figure figcaption { margin-top: 8px; font-size: 12px; color: #6b7a96; }
+      .tz-news__gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; max-width: 820px; margin: 0 0 26px; }
+      .tz-news__gallery figure { margin: 0; }
+      .tz-news__gallery img { display: block; width: 100%; height: 200px; object-fit: cover; border-radius: 12px; background: #eef2fa; }
       .tz-news__notice { max-width: 820px; margin: 0 0 22px; padding: 12px 15px; border: 1px solid #dbe4f5; border-radius: 12px; background: #f7f9fe; color: #33415c; font-size: 14px; line-height: 1.6; }
       .tz-news__body { font-size: 17px; line-height: 1.75; color: #1c2740; max-width: 820px; }
       .tz-news__body p { margin: 0 0 16px; }
@@ -1986,6 +2084,7 @@ function newsPostBodyHtml(post, model) {
         ${updated && updated !== published ? `<span>· Güncelleme: ${escapeHtml(updated)}</span>` : ''}
       </p>
       ${newsMediaFigure(post)}
+      ${newsGalleryHtml(post)}
       <article class="tz-news__body">${newsBodyHtml(post.body)}</article>
       ${newsSourcesHtml(post)}
       ${newsTransparencyHtml(post, model)}
@@ -2042,14 +2141,26 @@ function newsCardHtml(item) {
   </article>`;
 }
 
-/** /haber dizini — yayındaki yerel haberler. */
-async function renderNewsIndex(page) {
+/**
+ * Haber dizini. `city` verilirse /{şehir}/haberler sayfası olarak işler;
+ * canonical her zaman sayfanın kendi adresidir. İçerik yoksa çağıran 404 verir.
+ */
+async function renderNewsIndex(page, city) {
   const template = await getTemplate();
   const items = Array.isArray(page?.items) ? page.items.slice(0, 48) : [];
-  const canonical = `${SITE}${NEWS_PATH}`;
-  const title = 'Trabzon Haberleri — Yerel Haber Merkezi | Trabzone';
-  const description =
-    'Trabzon ve ilçelerinden doğrulanmış yerel gelişmeler. Trabzone Haber tarafından kaynaklı ve güncel haberler.';
+  const citySlug = city?.slug || 'trabzon';
+  const cityName = city?.name || 'Trabzon';
+  const canonical = city?.canonical || `${SITE}${NEWS_PATH}`;
+  const title = `${cityName} Haberleri — Yerel Haber Merkezi | Trabzone`;
+  const description = citySlug === 'trabzon'
+    ? 'Trabzon ve ilçelerinden doğrulanmış yerel gelişmeler. Trabzone Haber tarafından kaynaklı ve güncel haberler.'
+    : `${cityName} ve ilçelerinden doğrulanmış yerel gelişmeler. Trabzone Haber tarafından kaynaklı ve güncel haberler.`;
+
+  const peerLinks = Array.isArray(city?.peers) && city.peers.length
+    ? `<nav class="tz-news-index__peers" aria-label="Diğer şehirler">${city.peers
+        .map((peer) => `<a href="${SITE}/${escapeHtml(peer.slug)}/haberler">${escapeHtml(peer.name)} haberleri</a>`)
+        .join(' · ')}</nav>`
+    : '';
 
   let html = applyHead(template, {
     title: truncate(title, 70),
@@ -2059,13 +2170,19 @@ async function renderNewsIndex(page) {
     robots: 'index,follow,max-image-preview:large',
     jsonLd: {
       '@context': 'https://schema.org',
-      '@type': 'CollectionPage',
-      '@id': `${canonical}#collection`,
-      url: canonical,
-      name: 'Trabzone Haberleri',
-      description,
-      inLanguage: 'tr-TR',
-      isPartOf: { '@type': 'WebSite', '@id': `${SITE}#website`, name: 'Trabzone', url: SITE },
+      '@graph': [
+        {
+          '@type': 'CollectionPage',
+          '@id': `${canonical}#collection`,
+          url: canonical,
+          name: `${cityName} Haberleri — Trabzone`,
+          description,
+          inLanguage: 'tr-TR',
+          isPartOf: { '@type': 'WebSite', '@id': `${SITE}#website`, name: 'Trabzone', url: SITE },
+        },
+        NEWS_MEDIA_ORGANIZATION,
+        NEWS_PUBLICATION,
+      ],
     },
   });
 
@@ -2084,16 +2201,19 @@ async function renderNewsIndex(page) {
       .tz-card h3 { font-size: 16px; line-height: 1.35; margin: 0 0 7px; }
       .tz-card__meta { font-size: 13px; line-height: 1.45; color: #4a5a78; margin: 0 0 8px; }
       .tz-card__foot { margin: 0; font-size: 12px; color: #6b7a96; }
+      .tz-news-index__peers { margin: 0 0 24px; font-size: 14px; color: #41506b; }
+      .tz-news-index__peers a { color: #2f55d4; }
     </style>
     <main class="tz-news-index">
-      <h1>Trabzon haberleri</h1>
-      <p class="tz-news-index__lede">Trabzon ve 18 ilçesinden resmî kaynaklarla doğrulanmış gelişmeler. Kaynaklar ve son kontrol zamanı her haberde belirtilir.</p>
+      <h1>${escapeHtml(cityName)} haberleri</h1>
+      <p class="tz-news-index__lede">${escapeHtml(cityName)} ve ilçelerinden resmî kaynaklarla doğrulanmış gelişmeler. Kaynaklar ve son kontrol zamanı her haberde belirtilir.</p>
       <p class="tz-news-index__note">Yayıncı: Trabzone Haber · ${items.length ? `${Number(page?.total || items.length)} haber` : 'Henüz yayımlanmış haber yok'}</p>
+      ${peerLinks}
       ${items.length ? `<div class="tz-grid">${items.map(newsCardHtml).join('')}</div>` : '<p>Yeni doğrulanmış haberler yayımlandıkça burada listelenir.</p>'}
     </main>`;
 
   const noscript = `<div style="max-width:760px;margin:0 auto;padding:24px 20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">
-    <h2>Trabzon haberleri</h2>
+    <h2>${escapeHtml(cityName)} haberleri</h2>
     <p>${escapeHtml(description)}</p>
   </div>`;
 
@@ -2129,6 +2249,8 @@ module.exports = {
   renderNewsIndex,
   renderNewsPost,
   NEWS_PATH,
+  NEWS_MEDIA_ORGANIZATION,
+  NEWS_PUBLICATION,
   rpc,
   truncate,
 };

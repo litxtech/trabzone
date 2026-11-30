@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/immutability -- Reanimated shared values are mutated inside event handlers. */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { memo, useCallback, useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
@@ -11,6 +11,8 @@ import Animated, {
 
 import { AppText, Avatar } from '@/components/ui';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { FounderBadge } from '@/features/founder/FounderBadge';
+
 import { useTheme } from '@/theme/ThemeProvider';
 
 import type { CommentNode } from '../types';
@@ -126,6 +128,9 @@ function CommentRowBase({
             </AppText>
             {comment.author_is_verified ? (
               <Ionicons name="checkmark-circle" size={13} color={theme.colors.primary} />
+            ) : null}
+            {comment.author_is_founder ? (
+              <FounderBadge size={13} username={comment.author_username} displayName={name} />
             ) : null}
             {comment.author_username ? (
               <AppText variant="caption" color="textTertiary" numberOfLines={1} style={styles.handle}>

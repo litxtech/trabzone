@@ -14,6 +14,8 @@ export type DiscoverProfile = {
   city: string | null;
   avatar_path: string | null;
   is_verified: boolean;
+  is_supporter?: boolean;
+  is_founder?: boolean;
   followers_count: number;
   created_at: string;
   is_following: boolean;

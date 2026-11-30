@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Pressable, ScrollView, View } from 'react-native';
@@ -125,6 +125,9 @@ export default function PharmacyDetailScreen() {
           <PharmacyGallery
             photos={detail.data.photos ?? []}
             coverPath={detail.data.cover_path}
+            name={detail.data.name}
+            lat={detail.data.lat}
+            lng={detail.data.lng}
             onAddPhoto={profile.data ? () => setMediaOpen(true) : undefined}
           />
           <PharmacyHeader detail={detail.data} onMap={() => openMap(detail.data as PharmacyDetail)} />

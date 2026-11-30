@@ -30,7 +30,7 @@ const SYNC_FIELDS: { key: NumberKey; label: string; hint: string; nullable?: boo
 ];
 
 const FEED_FIELDS: { key: NumberKey; label: string; hint: string }[] = [
-  { key: 'feed_prematch_minutes', label: 'Maç öncesi gösterim (dk)', hint: 'Kart kaç dakika önce görünür (varsayılan 60)' },
+  { key: 'feed_prematch_minutes', label: 'Maç öncesi gösterim (dk)', hint: 'Kart kaç dakika önce görünür (varsayılan 15)' },
   { key: 'feed_postmatch_minutes', label: 'Maç sonrası gösterim (dk)', hint: 'Sonuç kartı ne kadar kalır' },
 ];
 
@@ -43,16 +43,18 @@ const CHAT_FIELDS: { key: NumberKey; label: string; hint: string }[] = [
   { key: 'chat_retention_days', label: 'Mesaj saklama (gün)', hint: 'Sonrasında mesajlar silinir' },
 ];
 
-type Section = 'team' | 'sync' | 'feed' | 'chat' | 'rights' | 'notify';
+type Section = 'provider' | 'team' | 'sync' | 'feed' | 'chat' | 'rights' | 'notify';
 
 export function SettingsTab({ settings, canManage }: { settings: AdminSettings; canManage: boolean }) {
   const { ask, dialog } = useReasonAction();
-  const [section, setSection] = useState<Section>('team');
+  const [section, setSection] = useState<Section>('provider');
   const [draft, setDraft] = useState<Partial<AdminSettings>>({});
   const [terms, setTerms] = useState<string | null>(null);
   const update = useSportsAdminMutation(sportsAdminApi.updateSettings);
   const setTeam = useSportsAdminMutation(sportsAdminApi.setTeam);
+  const setProvider = useSportsAdminMutation(sportsAdminApi.setProvider);
   const competition = useSportsAdminMutation(sportsAdminApi.updateCompetition);
+  const isTff = settings.provider === 'tff_superlig';
 
   const value = useMemo(() => ({ ...settings, ...draft }), [settings, draft]);
   const patch = useMemo(() => {
@@ -112,6 +114,7 @@ export function SettingsTab({ settings, canManage }: { settings: AdminSettings; 
       {dialog}
       <FilterChips
         options={[
+          { key: 'provider', label: 'API sağlayıcı' },
           { key: 'team', label: 'Takım ve turnuvalar' },
           { key: 'sync', label: 'Senkron ve kota' },
           { key: 'feed', label: 'Feed kartı' },
@@ -122,6 +125,81 @@ export function SettingsTab({ settings, canManage }: { settings: AdminSettings; 
         value={section}
         onChange={setSection}
       />
+
+      {section === 'provider' ? (
+        <>
+          <AdminSection
+            title="Aktif veri sağlayıcısı"
+            subtitle="Tüm fikstür ve puan durumu merkezi Supabase senkronundan gelir; istemci sağlayıcıya doğrudan bağlanmaz."
+          >
+            <AppText variant="body">
+              Şu an: <AppText variant="label">{settings.provider_label}</AppText> · {settings.api_base_url}
+            </AppText>
+            <Muted>
+              API adresi: {settings.api_base_url} · Anahtar secret adı: {settings.secret_name} · Anahtar değeri hiçbir zaman
+              gösterilmez.
+            </Muted>
+            <View style={sharedStyles.actions}>
+              <Button
+                label="TFF Süper Lig"
+                size="sm"
+                variant={isTff ? 'primary' : 'outline'}
+                fullWidth={false}
+                loading={setProvider.isPending}
+                disabled={!canManage || isTff}
+                onPress={() =>
+                  ask({
+                    title: 'Aktif sağlayıcı TFF Süper Lig olsun mu?',
+                    description: 'Fikstür ve puan durumu TFF API üzerinden çekilir. API-Football yedek olarak korunur.',
+                    run: (reason) => setProvider.mutateAsync({ provider: 'tff_superlig', reason }),
+                    success: 'Sağlayıcı TFF Süper Lig olarak ayarlandı.',
+                  })
+                }
+              />
+              <Button
+                label="API-Football (yedek)"
+                size="sm"
+                variant={!isTff ? 'primary' : 'outline'}
+                fullWidth={false}
+                loading={setProvider.isPending}
+                disabled={!canManage || !isTff}
+                onPress={() =>
+                  ask({
+                    title: 'Aktif sağlayıcı API-Football olsun mu?',
+                    description: 'Yedek sağlayıcıya dönülür. API_FOOTBALL_KEY tanımlı değilse senkron durur.',
+                    run: (reason) => setProvider.mutateAsync({ provider: 'api-football', reason }),
+                    success: 'Sağlayıcı API-Football olarak ayarlandı.',
+                  })
+                }
+              />
+            </View>
+            <Muted>
+              TFF sağlayıcısı canlı dakika, maç olayı, kadro veya oyuncu istatistiği sağlamaz; bu alanlar boş kalır ve
+              sahte veri üretilmez.
+            </Muted>
+          </AdminSection>
+
+          <AdminSection title="TFF hafta ve kota" subtitle="Yalnızca TFF Süper Lig sağlayıcısı etkinken kullanılır.">
+            <View style={sharedStyles.rowLine}>
+              <SettingSwitch
+                label="Haftayı otomatik takip et"
+                hint="Sağlayıcının döndürdüğü güncel hafta aktif hafta olur."
+                value={Boolean(value.tff_auto_week)}
+                onChange={setBool('tff_auto_week')}
+                disabled={!canManage}
+              />
+            </View>
+            <View style={sharedStyles.actions}>
+              {numberField({ key: 'tff_quota_reserve', label: 'TFF kota rezervi', hint: 'Kalan kullanım bu sayıya düşünce otomatik sorgular durur' })}
+              {numberField({ key: 'tff_next_week_interval_hours', label: 'Gelecek hafta aralığı (sa)', hint: 'Ön-yükleme sıklığı (1–168)' })}
+            </View>
+            <Muted>
+              Güncel hafta: {settings.tff_week ?? '—'} · Son hafta: {settings.tff_last_week ?? '—'} · Kalan kota:{' '}
+              {settings.tff_quota_remaining ?? '—'} / {settings.tff_quota_limit ?? '—'}
+            </Muted>
+          </AdminSection>
+        </>
+      ) : null}
 
       {section === 'team' ? (
         <>
@@ -239,10 +317,28 @@ export function SettingsTab({ settings, canManage }: { settings: AdminSettings; 
       ) : null}
 
       {section === 'sync' ? (
-        <AdminSection title="Senkron ve kota" subtitle="Kota sınırına yaklaşıldığında canlı maç dışındaki işler ertelenir.">
+        <AdminSection
+          title="Senkron ve kota"
+          subtitle={
+            isTff
+              ? 'Fikstür 30 dakikada, puan durumu 60 dakikada bir merkezi olarak çekilir. Kota rezervinin altında otomatik sorgular durur.'
+              : 'Kota sınırına yaklaşıldığında canlı maç dışındaki işler ertelenir.'
+          }
+        >
           <SettingSwitch label="Senkron açık" value={Boolean(value.sync_enabled)} onChange={setBool('sync_enabled')} disabled={!canManage} />
-          <View style={sharedStyles.actions}>{SYNC_FIELDS.map(numberField)}</View>
+          <View style={sharedStyles.actions}>
+            {SYNC_FIELDS.filter((field) =>
+              isTff
+                ? ['schedule_interval_minutes', 'standings_interval_minutes'].includes(field.key)
+                : true,
+            ).map(numberField)}
+          </View>
           <Muted>API adresi: {settings.api_base_url} · Anahtar secret adı: {settings.secret_name}</Muted>
+          {isTff ? (
+            <Muted>
+              TFF sağlayıcısında canlı maç, istatistik ve kadro işleri çalışmaz; bu aralıklar yedek sağlayıcı içindir.
+            </Muted>
+          ) : null}
         </AdminSection>
       ) : null}
 

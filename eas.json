@@ -18,9 +18,10 @@
         "EXPO_PUBLIC_LIVEKIT_URL": "wss://trabzone-pvll6x7f.livekit.cloud",
         "EXPO_PUBLIC_ENABLE_SOCIAL_AUTH": "true",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1061976570297-apvalptv60j32tcgeelr96jo9ai8s2ie.apps.googleusercontent.com",
-        "EXPO_PUBLIC_GOOGLE_NATIVE_LOGIN": "false",
+        "EXPO_PUBLIC_GOOGLE_NATIVE_LOGIN": "true",
         "EXPO_PUBLIC_ENABLE_APPLE_NATIVE_LOGIN": "false",
-        "EXPO_PUBLIC_R2_PUBLIC_URL": "https://media.trabzoneapp.com"
+        "EXPO_PUBLIC_R2_PUBLIC_URL": "https://media.trabzoneapp.com",
+        "EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN": "pk.eyJ1IjoibXl0cmFiem9uIiwiYSI6ImNtamUxdGRtaDA5NDQzZHM1M2Q2NHc5ZzAifQ.Ri-7TDly-VdbgnW7h2cCPQ"
       },
       "ios": {
         "simulator": false,
@@ -48,9 +49,10 @@
         "EXPO_PUBLIC_LIVEKIT_URL": "wss://trabzone-pvll6x7f.livekit.cloud",
         "EXPO_PUBLIC_ENABLE_SOCIAL_AUTH": "true",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1061976570297-apvalptv60j32tcgeelr96jo9ai8s2ie.apps.googleusercontent.com",
-        "EXPO_PUBLIC_GOOGLE_NATIVE_LOGIN": "false",
+        "EXPO_PUBLIC_GOOGLE_NATIVE_LOGIN": "true",
         "EXPO_PUBLIC_ENABLE_APPLE_NATIVE_LOGIN": "false",
-        "EXPO_PUBLIC_R2_PUBLIC_URL": "https://media.trabzoneapp.com"
+        "EXPO_PUBLIC_R2_PUBLIC_URL": "https://media.trabzoneapp.com",
+        "EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN": "pk.eyJ1IjoibXl0cmFiem9uIiwiYSI6ImNtamUxdGRtaDA5NDQzZHM1M2Q2NHc5ZzAifQ.Ri-7TDly-VdbgnW7h2cCPQ"
       },
       "ios": {
         "simulator": false,
@@ -77,9 +79,10 @@
         "EXPO_PUBLIC_LIVEKIT_URL": "wss://trabzone-pvll6x7f.livekit.cloud",
         "EXPO_PUBLIC_ENABLE_SOCIAL_AUTH": "true",
         "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1061976570297-apvalptv60j32tcgeelr96jo9ai8s2ie.apps.googleusercontent.com",
-        "EXPO_PUBLIC_GOOGLE_NATIVE_LOGIN": "false",
+        "EXPO_PUBLIC_GOOGLE_NATIVE_LOGIN": "true",
         "EXPO_PUBLIC_ENABLE_APPLE_NATIVE_LOGIN": "false",
-        "EXPO_PUBLIC_R2_PUBLIC_URL": "https://media.trabzoneapp.com"
+        "EXPO_PUBLIC_R2_PUBLIC_URL": "https://media.trabzoneapp.com",
+        "EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN": "pk.eyJ1IjoibXl0cmFiem9uIiwiYSI6ImNtamUxdGRtaDA5NDQzZHM1M2Q2NHc5ZzAifQ.Ri-7TDly-VdbgnW7h2cCPQ"
       },
       "ios": {
         "simulator": false,
@@ -94,6 +97,10 @@
         "resourceClass": "medium",
         "image": "latest"
       }
+    },
+    "production-ios-local": {
+      "extends": "production",
+      "credentialsSource": "local"
     }
   },
   "submit": {

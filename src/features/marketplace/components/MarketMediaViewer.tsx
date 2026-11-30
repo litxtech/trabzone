@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/immutability -- Reanimated shared values gesture işleyicilerinde zorunlu olarak mutasyona uğrar. */
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEvent } from 'expo';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -18,6 +18,7 @@ import {
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
+  Easing,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -98,6 +99,7 @@ export function MarketMediaViewer({
           footer={footer}
           closeOnBackdropPress={closeOnBackdropPress}
           onIndexChange={onIndexChange}
+          presentationActive={visible}
         />
       </GestureHandlerRootView>
     </Modal>
@@ -113,8 +115,9 @@ export function MarketMediaViewerContent({
   initialIndex = 0,
   onClose,
   footer,
-  closeOnBackdropPress = false,
+  closeOnBackdropPress = true,
   onIndexChange,
+  presentationActive = true,
 }: {
   items: MarketMediaViewerItem[];
   initialIndex?: number;
@@ -122,6 +125,8 @@ export function MarketMediaViewerContent({
   footer?: React.ReactNode;
   closeOnBackdropPress?: boolean;
   onIndexChange?: (index: number) => void;
+  /** Modal gizliyken false verilir; görünür olunca giriş animasyonu oynatılır. */
+  presentationActive?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
@@ -134,6 +139,27 @@ export function MarketMediaViewerContent({
   const [scrollEnabled, setScrollEnabled] = useState(true);
 
   const active = items[index];
+  const enterOpacity = useSharedValue(1);
+  const enterScale = useSharedValue(1);
+  const enterTranslateY = useSharedValue(0);
+
+  useEffect(() => {
+    if (!presentationActive) {
+      return;
+    }
+    const config = { duration: 240, easing: Easing.out(Easing.cubic) };
+    enterOpacity.value = 0;
+    enterScale.value = 0.94;
+    enterTranslateY.value = 10;
+    enterOpacity.value = withTiming(1, config);
+    enterScale.value = withTiming(1, config);
+    enterTranslateY.value = withTiming(0, config);
+  }, [enterOpacity, enterScale, enterTranslateY, presentationActive]);
+
+  const entranceStyle = useAnimatedStyle(() => ({
+    opacity: enterOpacity.value,
+    transform: [{ translateY: enterTranslateY.value }, { scale: enterScale.value }],
+  }));
 
   useEffect(() => {
     onIndexChange?.(index);
@@ -221,7 +247,7 @@ export function MarketMediaViewerContent({
   const keyExtractor = useCallback((item: MarketMediaViewerItem) => item.id, []);
 
   return (
-    <View style={styles.root}>
+    <Animated.View style={[styles.root, entranceStyle]}>
       <FlatList
         keyboardShouldPersistTaps="handled"
         ref={listRef}
@@ -385,7 +411,7 @@ export function MarketMediaViewerContent({
           {index + 1} / {items.length}
         </AppText>
       </View>
-    </View>
+    </Animated.View>
   );
 }
 

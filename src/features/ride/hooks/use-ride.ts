@@ -10,6 +10,7 @@ import type {
   OfferStatus,
   RideMyOffer,
   RideOfferDetail,
+  RideScope,
   RideSearchResponse,
   RideTripDetail,
 } from '../types';
@@ -106,11 +107,26 @@ export function useRideOffer(id: string | null) {
   });
 }
 
-export function useRideSearch(filters: SearchFilters) {
+export function useRideSearch(filters: SearchFilters, refetchInterval?: number) {
   return useQuery({
     queryKey: ride.rideQueryKeys.search(filters as unknown as Record<string, unknown>),
     queryFn: () => unwrap(ride.searchOffers(filters)),
     staleTime: 15_000,
+    refetchInterval,
+  });
+}
+
+/** Keşfet akışının yolcu talepleri. Akış açıkken periyodik tazelenir. */
+export function useRideDiscoverRequests(
+  filters: { scope?: RideScope | 'all'; limit?: number } = {},
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: ride.rideQueryKeys.discoverRequests(filters as unknown as Record<string, unknown>),
+    queryFn: () => unwrap(ride.getDiscoverRequests(filters)),
+    enabled,
+    staleTime: 20_000,
+    refetchInterval: 45_000,
   });
 }
 

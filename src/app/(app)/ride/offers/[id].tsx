@@ -1,13 +1,12 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AppText, Avatar, Badge, Button, Card, SelectSheet } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
 import { MarketMediaViewer, type MarketMediaViewerItem } from '@/features/marketplace/components/MarketMediaViewer';
-import { ProfilePreviewSheet } from '@/features/profile/components/ProfilePreviewSheet';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { availableSeatCount, normalizeSeatSelection, occupiedSeatSet } from '@/features/pricing';
 import { useAuthStore } from '@/stores/auth-store';
@@ -110,11 +109,6 @@ export default function RideOfferDetailScreen() {
   const [pickupOpen, setPickupOpen] = useState(false);
   const [dropoffOpen, setDropoffOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [participantProfile, setParticipantProfile] = useState<{
-    id: string;
-    username: string;
-  } | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -388,7 +382,9 @@ export default function RideOfferDetailScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${offer.driver.first_name ?? offer.driver.username} profilini aç`}
-            onPress={() => setProfileOpen(true)}
+            onPress={() =>
+              router.push(`/profile/${offer.driver.username}` as never)
+            }
             style={({ pressed }) => [styles.driverIdentity, { opacity: pressed ? 0.72 : 1 }]}
           >
             <Avatar
@@ -619,10 +615,9 @@ export default function RideOfferDetailScreen() {
                   accessibilityLabel={`${reservation.passenger_first_name ?? reservation.passenger_username} profilini aç`}
                   onPress={(event) => {
                     event.stopPropagation();
-                    setParticipantProfile({
-                      id: reservation.passenger_id,
-                      username: reservation.passenger_username,
-                    });
+                    router.push(
+                      `/profile/${reservation.passenger_username}` as never,
+                    );
                   }}
                   style={styles.reservationIdentity}
                 >
@@ -1041,34 +1036,6 @@ export default function RideOfferDetailScreen() {
         }}
       />
 
-      {profileOpen ? (
-        <Modal
-          transparent
-          visible
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={() => setProfileOpen(false)}
-        >
-          <View style={StyleSheet.absoluteFill}>
-            <ProfilePreviewSheet
-              key={offer.driver.id}
-              visible
-              userId={offer.driver.id}
-              username={offer.driver.username ?? null}
-              onClose={() => setProfileOpen(false)}
-              onViewProfile={(username) => {
-                setProfileOpen(false);
-                router.push(`/profile/${username}` as never);
-              }}
-              onOpenChat={(conversationId) => {
-                setProfileOpen(false);
-                router.push(`/chat/${conversationId}` as never);
-              }}
-            />
-          </View>
-        </Modal>
-      ) : null}
-
       {viewerOpen && viewerItems.length ? (
         <MarketMediaViewer
           visible
@@ -1079,33 +1046,6 @@ export default function RideOfferDetailScreen() {
         />
       ) : null}
 
-      {participantProfile ? (
-        <Modal
-          transparent
-          visible
-          animationType="fade"
-          statusBarTranslucent
-          onRequestClose={() => setParticipantProfile(null)}
-        >
-          <View style={StyleSheet.absoluteFill}>
-            <ProfilePreviewSheet
-              key={participantProfile.id}
-              visible
-              userId={participantProfile.id}
-              username={participantProfile.username}
-              onClose={() => setParticipantProfile(null)}
-              onViewProfile={(username) => {
-                setParticipantProfile(null);
-                router.push(`/profile/${username}` as never);
-              }}
-              onOpenChat={(conversationId) => {
-                setParticipantProfile(null);
-                router.push(`/chat/${conversationId}` as never);
-              }}
-            />
-          </View>
-        </Modal>
-      ) : null}
     </Screen>
   );
 }

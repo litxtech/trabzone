@@ -3,6 +3,11 @@ import { AppState, Platform, type AppStateStatus } from 'react-native';
 
 import { env } from '@/config/env';
 import { secureStorage } from '@/services/storage/secure-storage';
+import { installWebCryptoPolyfill } from '@/services/supabase/web-crypto';
+
+// PKCE kod sorgusu (S256) ve CSPRNG doğrulayıcı için gerekli; istemci
+// oluşturulmadan önce kurulmalı.
+installWebCryptoPolyfill();
 
 export const supabase = createClient(env.supabaseUrl, env.supabasePublishableKey, {
   auth: {

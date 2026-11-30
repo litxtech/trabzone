@@ -85,8 +85,8 @@ export const PUBLIC_LEGAL_PAGES: LegalCatalogItem[] = [
   {
     slug: 'child-safety',
     path: '/child-safety',
-    title: 'Çocuk Koruma ve Güvenliği Politikası',
-    shortTitle: 'Çocuk Güvenliği',
+    title: 'Çocuk Koruma Politikası',
+    shortTitle: 'Çocuk Koruma Politikası',
     description: 'Çocuk istismarına sıfır tolerans yaklaşımımız ve bildirim süreçlerimiz.',
     category: 'Güvenlik',
   },
@@ -131,12 +131,21 @@ export const PUBLIC_LEGAL_PAGES: LegalCatalogItem[] = [
     category: 'Platform Kuralları',
   },
   {
-    slug: 'accommodation-guest-rights',
-    path: '/policy/accommodation-guest-rights',
-    title: 'Misafir Hakları, Eşit Konaklama ve İşletmeci Yükümlülükleri Politikası',
-    shortTitle: 'Misafir Hakları',
+    slug: 'telif-ve-icerik',
+    path: '/policy/telif-ve-icerik',
+    title: 'İçerik ve Telif Hakları Politikası',
+    shortTitle: 'Telif Politikası',
     description:
-      'Konaklama işletmelerinin misafirlere karşı yükümlülükleri, eşit hizmet ve zorunlu işletmeci kabul beyanı.',
+      'Kullanıcı ve Platform içeriği için telif kuralları, bildirim-kanal ve kaldırma usulü.',
+    category: 'Platform Kuralları',
+  },
+  {
+    slug: 'haber-editoryal',
+    path: '/policy/haber-editoryal',
+    title: 'Haber Yayın İlkeleri ve Editoryal Politikası',
+    shortTitle: 'Haber İlkeleri',
+    description:
+      'Haber Merkezi doğrulama standardı, özgün içerik, kaynak şeffaflığı ve düzeltme kuralları.',
     category: 'Platform Kuralları',
   },
 ];

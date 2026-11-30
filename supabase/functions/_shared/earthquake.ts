@@ -324,12 +324,15 @@ export type PushItem = {
 };
 
 export function expoMessage(item: PushItem) {
+  const isAndroid = item.platform === 'android';
   return {
     to: item.token,
     title: item.title,
     body: item.body,
     data: item.data ?? {},
-    sound: item.sound ? 'default' : null,
+    // Android'de ses kanaldan gelir; yük "default" taşırsa expo-notifications
+    // bunu özel ses dosyası sanıp hata loglar (bkz. push-dispatch).
+    sound: isAndroid ? undefined : item.sound ? 'default' : null,
     priority: item.priority === 'high' ? 'high' : 'default',
     channelId: item.priority === 'high' ? 'earthquake-important' : 'earthquake',
     ttl: item.is_test ? 600 : 3600,

@@ -1,4 +1,5 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar } from '@/components/ui';
@@ -11,7 +12,10 @@ type Props = {
   caption?: string;
 };
 
-/** Drawer'in ust kimlik karti. Avatar + isim + kullanici adi. */
+/**
+ * Drawer'in ust kimlik alani. Kartsiz, modern yerlesim: gradyan halkali
+ * avatar + isim/kullanici adi; dokununca profil acilir.
+ */
 export function DrawerIdentity({ onPress, caption }: Props) {
   const { theme } = useTheme();
   const { data: profile } = useMyProfile();
@@ -27,14 +31,20 @@ export function DrawerIdentity({ onPress, caption }: Props) {
       style={({ pressed }) => [
         styles.root,
         {
-          backgroundColor: theme.colors.surface,
-          borderColor: theme.colors.border,
+          backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent',
           borderRadius: theme.radius.lg,
-          opacity: pressed ? 0.85 : 1,
         },
       ]}
     >
-      <Avatar uri={avatarUrl} name={fullName} size={52} ring />
+      <View style={styles.avatarRing}>
+        <LinearGradient
+          colors={[theme.colors.primary, theme.colors.accent]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <Avatar uri={avatarUrl} name={fullName} size={52} />
+      </View>
 
       <View style={styles.text}>
         <View style={styles.nameRow}>
@@ -55,7 +65,7 @@ export function DrawerIdentity({ onPress, caption }: Props) {
         ) : null}
       </View>
 
-      <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
+      <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
     </Pressable>
   );
 }
@@ -64,9 +74,17 @@ const styles = StyleSheet.create({
   root: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    padding: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 13,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+  },
+  avatarRing: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   text: { flex: 1, gap: 2 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },

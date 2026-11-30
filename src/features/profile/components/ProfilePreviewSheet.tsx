@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -10,6 +10,10 @@ import {
 
 import { AppText, Avatar, Button } from '@/components/ui';
 import { useCanMessage, useStartDirectConversation } from '@/features/messaging/hooks/use-chat';
+import {
+  MarketMediaViewerContent,
+  type MarketMediaViewerItem,
+} from '@/features/marketplace/components/MarketMediaViewer';
 import { PremiumSheet } from '@/features/overlay/PremiumSheet';
 import { useToggleFollow } from '@/features/profile/hooks/use-follow';
 import { useProfileView } from '@/features/profile/hooks/use-profile-view';
@@ -25,7 +29,6 @@ type Props = {
   userId: string;
   username: string | null;
   onClose: () => void;
-  onViewProfile: (username: string) => void;
   onOpenChat: (conversationId: string) => void;
 };
 
@@ -37,7 +40,6 @@ export function ProfilePreviewSheet({
   userId,
   username,
   onClose,
-  onViewProfile,
   onOpenChat,
 }: Props) {
   const { theme } = useTheme();
@@ -51,6 +53,13 @@ export function ProfilePreviewSheet({
 
   const [followed, setFollowed] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [avatarViewer, setAvatarViewer] = useState(false);
+
+  const avatarUri = profile ? mediaPublicUrl('avatar', profile.avatar_path) : null;
+  const avatarItems: MarketMediaViewerItem[] = useMemo(
+    () => (avatarUri ? [{ id: 'avatar', kind: 'image', uri: avatarUri }] : []),
+    [avatarUri],
+  );
 
   const name = useMemo(() => {
     if (!profile) {
@@ -124,8 +133,8 @@ export function ProfilePreviewSheet({
       <PremiumSheet
         onClose={onClose}
         header={header}
-        collapsedRatio={0.5}
-        expandedRatio={0.82}
+        collapsedRatio={0.68}
+        expandedRatio={0.94}
         surfaceColor={theme.scheme === 'dark' ? 'rgba(20,28,48,0.97)' : 'rgba(255,255,255,0.98)'}
         borderColor={theme.colors.border}
         grabberColor={theme.colors.borderStrong}
@@ -150,13 +159,26 @@ export function ProfilePreviewSheet({
             contentContainerStyle={styles.content}
             showsVerticalScrollIndicator={false}
           >
-            <Avatar
-              uri={mediaPublicUrl('avatar', profile.avatar_path)}
-              name={name}
-              size={86}
-              ring
-              recycleKey={profile.id}
-            />
+            {avatarUri ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Profil fotoğrafını büyüt"
+                onPress={() => {
+                  haptics.tap();
+                  setAvatarViewer(true);
+                }}
+              >
+                <Avatar
+                  uri={avatarUri}
+                  name={name}
+                  size={86}
+                  ring
+                  recycleKey={profile.id}
+                />
+              </Pressable>
+            ) : (
+              <Avatar name={name} size={86} ring recycleKey={profile.id} />
+            )}
 
             <View style={styles.identity}>
               <View style={styles.nameRow}>
@@ -193,9 +215,9 @@ export function ProfilePreviewSheet({
                 <View style={styles.stats}>
                   <Stat label="Gönderi" value={profile.posts_count} />
                   <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
-                  <Stat label="Takipçi" value={Math.max(0, profile.followers_count + followerDelta)} />
+                  <Stat label="Bağlantı" value={Math.max(0, profile.followers_count + followerDelta)} />
                   <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
-                  <Stat label="Takip" value={profile.following_count} />
+                  <Stat label="Bağlantı" value={profile.following_count} />
                 </View>
 
                 {error ? (
@@ -207,7 +229,7 @@ export function ProfilePreviewSheet({
                 <View style={styles.actions}>
                   {!isMine ? (
                     <Button
-                      label={isFollowing ? 'Takibi Bırak' : 'Takip Et'}
+                      label={isFollowing ? 'Bağlantıyı Kaldır' : 'Bağlantı Kur'}
                       variant={isFollowing ? 'secondary' : 'primary'}
                       leftIcon={
                         <Ionicons
@@ -240,25 +262,21 @@ export function ProfilePreviewSheet({
                   ) : null}
                 </View>
 
-                <Pressable
-                  onPress={() => onViewProfile(profile.username)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Profili görüntüle"
-                  style={({ pressed }) => [
-                    styles.viewProfile,
-                    { opacity: pressed ? 0.65 : 1, borderTopColor: theme.colors.border },
-                  ]}
-                >
-                  <AppText variant="bodyStrong" color="primaryDeep">
-                    Profili Gör
-                  </AppText>
-                  <Ionicons name="chevron-forward" size={16} color={theme.colors.primaryDeep} />
-                </Pressable>
               </>
             )}
           </ScrollView>
         )}
       </PremiumSheet>
+
+      {avatarViewer && avatarItems.length > 0 ? (
+        <View style={StyleSheet.absoluteFill}>
+          <MarketMediaViewerContent
+            items={avatarItems}
+            initialIndex={0}
+            onClose={() => setAvatarViewer(false)}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -323,16 +341,6 @@ const styles = StyleSheet.create({
   statDivider: { width: StyleSheet.hairlineWidth, height: 24 },
   actions: { flexDirection: 'row', gap: 8, alignSelf: 'stretch', marginTop: 2 },
   actionButton: { flex: 1 },
-  viewProfile: {
-    alignSelf: 'stretch',
-    marginTop: 6,
-    paddingVertical: 14,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
   notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12, borderRadius: 12 },
   flex: { flex: 1 },
 });

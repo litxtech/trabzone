@@ -1,0 +1,746 @@
+{
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.trabzoneapp.com"
+        }
+      ],
+      "destination": "/admin",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.trabzone.com"
+        }
+      ],
+      "destination": "/admin",
+      "permanent": false
+    },
+    {
+      "source": "/policy/terms",
+      "destination": "/terms",
+      "permanent": true
+    },
+    {
+      "source": "/policy/privacy",
+      "destination": "/privacy",
+      "permanent": true
+    },
+    {
+      "source": "/real-estate",
+      "destination": "/marketplace/real-estate",
+      "permanent": true
+    },
+    {
+      "source": "/businesses",
+      "destination": "/marketplace/places",
+      "permanent": true
+    },
+    {
+      "source": "/news/:slug",
+      "destination": "/haber/:slug",
+      "permanent": true
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/place-search",
+      "destination": "/api/place?route=search"
+    },
+    {
+      "source": "/api/place-photo",
+      "destination": "/api/place?route=photo"
+    },
+    {
+      "source": "/api/place-nearby",
+      "destination": "/api/place?route=nearby"
+    },
+    {
+      "source": "/about",
+      "destination": "/seo/about.html"
+    },
+    {
+      "source": "/contact",
+      "destination": "/seo/contact.html"
+    },
+    {
+      "source": "/support",
+      "destination": "/seo/support.html"
+    },
+    {
+      "source": "/terms",
+      "destination": "/seo/terms.html"
+    },
+    {
+      "source": "/privacy",
+      "destination": "/seo/privacy.html"
+    },
+    {
+      "source": "/kvkk",
+      "destination": "/seo/kvkk.html"
+    },
+    {
+      "source": "/data-protection",
+      "destination": "/seo/data-protection.html"
+    },
+    {
+      "source": "/cookies",
+      "destination": "/seo/cookies.html"
+    },
+    {
+      "source": "/child-safety",
+      "destination": "/seo/child-safety.html"
+    },
+    {
+      "source": "/community-guidelines",
+      "destination": "/seo/community-guidelines.html"
+    },
+    {
+      "source": "/delete-account",
+      "destination": "/seo/delete-account.html"
+    },
+    {
+      "source": "/data-requests",
+      "destination": "/seo/data-requests.html"
+    },
+    {
+      "source": "/policy/marketplace-rules",
+      "destination": "/seo/marketplace-rules.html"
+    },
+    {
+      "source": "/policy/real-estate-rules",
+      "destination": "/seo/real-estate-rules.html"
+    },
+    {
+      "source": "/policy/vehicle-rules",
+      "destination": "/seo/vehicle-rules.html"
+    },
+    {
+      "source": "/policy/telif-ve-icerik",
+      "destination": "/seo/telif-ve-icerik.html"
+    },
+    {
+      "source": "/policy/haber-editoryal",
+      "destination": "/seo/haber-editoryal.html"
+    },
+    {
+      "source": "/policy/accommodation-guest-rights",
+      "destination": "/privacy"
+    },
+    {
+      "source": "/sitemap-listings.xml",
+      "destination": "/api/sitemap?type=listings"
+    },
+    {
+      "source": "/sitemap-hubs.xml",
+      "destination": "/api/sitemap?type=hubs"
+    },
+    {
+      "source": "/sitemap-blog.xml",
+      "destination": "/api/sitemap?type=blog"
+    },
+    {
+      "source": "/sitemap-news.xml",
+      "destination": "/api/sitemap?type=news"
+    },
+    {
+      "source": "/haber/:slug",
+      "destination": "/api/news?slug=:slug"
+    },
+    {
+      "source": "/haber",
+      "destination": "/api/news"
+    },
+    {
+      "source": "/trabzon/haberler",
+      "destination": "/api/news?city=trabzon"
+    },
+    {
+      "source": "/rize/haberler",
+      "destination": "/api/news?city=rize"
+    },
+    {
+      "source": "/giresun/haberler",
+      "destination": "/api/news?city=giresun"
+    },
+    {
+      "source": "/ordu/haberler",
+      "destination": "/api/news?city=ordu"
+    },
+    {
+      "source": "/artvin/haberler",
+      "destination": "/api/news?city=artvin"
+    },
+    {
+      "source": "/gumushane/haberler",
+      "destination": "/api/news?city=gumushane"
+    },
+    {
+      "source": "/sitemap-pharmacy.xml",
+      "destination": "/api/sitemap?type=pharmacy"
+    },
+    {
+      "source": "/eczaneler/harita",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/nobetci-eczaneler/:district",
+      "destination": "/api/pharmacy?view=duty&district=:district"
+    },
+    {
+      "source": "/nobetci-eczaneler",
+      "destination": "/api/pharmacy?view=duty"
+    },
+    {
+      "source": "/eczaneler/:slug",
+      "destination": "/api/pharmacy?view=detail&slug=:slug"
+    },
+    {
+      "source": "/eczaneler",
+      "destination": "/api/pharmacy?view=index"
+    },
+    {
+      "source": "/anlik-haber/:id",
+      "destination": "/api/live-news?id=:id"
+    },
+    {
+      "source": "/live-news/:id",
+      "destination": "/api/live-news?id=:id"
+    },
+    {
+      "source": "/sitemap-live-news.xml",
+      "destination": "/api/sitemap?type=live-news"
+    },
+    {
+      "source": "/trabzonspor/bildirimler",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/trabzonspor/mac/:id",
+      "destination": "/api/match?id=:id"
+    },
+    {
+      "source": "/trabzonspor",
+      "destination": "/api/match"
+    },
+    {
+      "source": "/sitemap-sports.xml",
+      "destination": "/api/sitemap?type=sports"
+    },
+    {
+      "source": "/blog/:slug",
+      "destination": "/api/blog?slug=:slug"
+    },
+    {
+      "source": "/blog",
+      "destination": "/api/blog"
+    },
+    {
+      "source": "/p/:type/:key",
+      "destination": "/api/share?type=:type&key=:key"
+    },
+    {
+      "source": "/trabzon/:p1/:p2/:p3",
+      "destination": "/api/hub?p1=:p1&p2=:p2&p3=:p3"
+    },
+    {
+      "source": "/trabzon/:p1/:p2",
+      "destination": "/api/hub?p1=:p1&p2=:p2"
+    },
+    {
+      "source": "/trabzon/:p1",
+      "destination": "/api/hub?p1=:p1"
+    },
+    {
+      "source": "/trabzon",
+      "destination": "/api/hub"
+    },
+    {
+      "source": "/rize/:p1/:p2/:p3",
+      "destination": "/api/hub?city=rize&p1=:p1&p2=:p2&p3=:p3"
+    },
+    {
+      "source": "/rize/:p1/:p2",
+      "destination": "/api/hub?city=rize&p1=:p1&p2=:p2"
+    },
+    {
+      "source": "/rize/:p1",
+      "destination": "/api/hub?city=rize&p1=:p1"
+    },
+    {
+      "source": "/rize",
+      "destination": "/api/hub?city=rize"
+    },
+    {
+      "source": "/giresun/:p1/:p2/:p3",
+      "destination": "/api/hub?city=giresun&p1=:p1&p2=:p2&p3=:p3"
+    },
+    {
+      "source": "/giresun/:p1/:p2",
+      "destination": "/api/hub?city=giresun&p1=:p1&p2=:p2"
+    },
+    {
+      "source": "/giresun/:p1",
+      "destination": "/api/hub?city=giresun&p1=:p1"
+    },
+    {
+      "source": "/giresun",
+      "destination": "/api/hub?city=giresun"
+    },
+    {
+      "source": "/ordu/:p1/:p2/:p3",
+      "destination": "/api/hub?city=ordu&p1=:p1&p2=:p2&p3=:p3"
+    },
+    {
+      "source": "/ordu/:p1/:p2",
+      "destination": "/api/hub?city=ordu&p1=:p1&p2=:p2"
+    },
+    {
+      "source": "/ordu/:p1",
+      "destination": "/api/hub?city=ordu&p1=:p1"
+    },
+    {
+      "source": "/ordu",
+      "destination": "/api/hub?city=ordu"
+    },
+    {
+      "source": "/artvin/:p1/:p2/:p3",
+      "destination": "/api/hub?city=artvin&p1=:p1&p2=:p2&p3=:p3"
+    },
+    {
+      "source": "/artvin/:p1/:p2",
+      "destination": "/api/hub?city=artvin&p1=:p1&p2=:p2"
+    },
+    {
+      "source": "/artvin/:p1",
+      "destination": "/api/hub?city=artvin&p1=:p1"
+    },
+    {
+      "source": "/artvin",
+      "destination": "/api/hub?city=artvin"
+    },
+    {
+      "source": "/gumushane/:p1/:p2/:p3",
+      "destination": "/api/hub?city=gumushane&p1=:p1&p2=:p2&p3=:p3"
+    },
+    {
+      "source": "/gumushane/:p1/:p2",
+      "destination": "/api/hub?city=gumushane&p1=:p1&p2=:p2"
+    },
+    {
+      "source": "/gumushane/:p1",
+      "destination": "/api/hub?city=gumushane&p1=:p1"
+    },
+    {
+      "source": "/gumushane",
+      "destination": "/api/hub?city=gumushane"
+    },
+    {
+      "source": "/marketplace/real-estate/create",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/real-estate/my-listings",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/real-estate",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/cart",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/catalog",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/categories",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/create",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/map",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/my-listings",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/orders",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/places",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/saved-searches",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/search",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/marketplace/real-estate/:id",
+      "destination": "/api/listing?kind=real_estate&id=:id"
+    },
+    {
+      "source": "/marketplace/:id",
+      "destination": "/api/listing?kind=market&id=:id"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/_expo/static/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/fonts/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/hero-trabzon-1800.webp",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/og-image.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/favicon-32.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    },
+    {
+      "source": "/favicon-192.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    },
+    {
+      "source": "/apple-touch-icon.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    },
+    {
+      "source": "/icon-512.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    },
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/robots.txt",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/site.webmanifest",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/admin/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/settings/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/chat/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/call/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/support/my-requests",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/legal/consent",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/feed",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/reels",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/discover",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/messages",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/notifications",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/profile/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/login",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/auth/callback",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/register",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/forgot-password",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/verify",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/complete-profile",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/compose/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/p/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, follow"
+        }
+      ]
+    },
+    {
+      "source": "/.well-known/apple-app-site-association",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ]
+    },
+    {
+      "source": "/.well-known/(.*)",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ]
+    },
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000; includeSubDomains; preload"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'sha256-RlYiZdgfVg6qX6lsvp5v3jyJSmjTOX6Tb/Qb200Zwig='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https: wss:; media-src 'self' https: blob:; worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+        }
+      ]
+    }
+  ]
+}

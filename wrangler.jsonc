@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "trabzone-web",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-11-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    // Vercel'deki header/rewrite kurallarının varlıklara da uygulanması için
+    // istek önce worker'a düşer; worker env.ASSETS üzerinden dosyayı çeker.
+    "run_worker_first": true
+  },
+  "observability": {
+    "enabled": true
+  },
+  "routes": [
+    { "pattern": "trabzoneapp.com", "custom_domain": true },
+    { "pattern": "www.trabzoneapp.com", "custom_domain": true }
+  ],
+  "vars": {
+    "SUPABASE_URL": "https://nzvoufcywppavaioirac.supabase.co",
+    "EXPO_PUBLIC_SUPABASE_URL": "https://nzvoufcywppavaioirac.supabase.co",
+    "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_ZYQM1T9P20NsEIDcoZTQdw_fWG69C96",
+    "EXPO_PUBLIC_R2_PUBLIC_URL": "https://media.trabzoneapp.com",
+    "VERCEL_URL": "trabzone-web.bitter-fog-95d5.workers.dev"
+  }
+}

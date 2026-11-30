@@ -37,6 +37,7 @@ import type {
   RideAdminVerification,
   RideAdminWaitlist,
   RideBookingMode,
+  RideDiscoverRequestsResponse,
   RideFavorite,
   RideMemberProfile,
   RideMode,
@@ -97,6 +98,8 @@ export const rideQueryKeys = {
   myOffers: ['ride', 'offers', 'mine'] as const,
   offerReservations: (id: string) => ['ride', 'offer', id, 'reservations'] as const,
   requests: ['ride', 'requests'] as const,
+  discoverRequests: (filters: Record<string, unknown>) =>
+    ['ride', 'discover', 'requests', filters] as const,
   favorites: ['ride', 'favorites'] as const,
   recurring: ['ride', 'recurring'] as const,
   contacts: ['ride', 'contacts'] as const,
@@ -834,6 +837,23 @@ export const getMyRequests = () =>
 
 export const closeRideRequest = (requestId: string) =>
   call<{ ok: boolean }>('ride_close_request', { p_request_id: requestId });
+
+/**
+ * Keşfet akışı — açık yolcu talepleri.
+ *
+ * Sürücü ilanları `ride_search` ile gelir; bu RPC yalnızca talepleri döndürür.
+ * Sunucu her çağrıda süresi geçen ilan/talepleri kapatır.
+ */
+export const getDiscoverRequests = (input: {
+  scope?: RideScope | 'all';
+  limit?: number;
+  offset?: number;
+} = {}) =>
+  call<RideDiscoverRequestsResponse>('ride_discover_requests', {
+    p_scope: input.scope ?? 'all',
+    p_limit: input.limit ?? 20,
+    p_offset: input.offset ?? 0,
+  });
 
 // ---------------------------------------------------------------------------
 // Rezervasyonlar

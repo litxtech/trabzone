@@ -13,6 +13,7 @@ import {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useReduceMotion } from '@/perf/use-reduce-motion';
 
@@ -29,11 +30,32 @@ const SHOW_EVENT = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow
 const HIDE_EVENT = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
 
 /**
+ * Android'de klavye olayı (`keyboardDidShow`) klavye **tamamlandıktan sonra**
+ * gelir. Bu yüzden ayrılan boşluğu animasyonla büyütmek, klavye çoktan yerine
+ * oturduktan sonra içeriği 200 ms boyunca yukarı kaydırmak demekti: her
+ * form/sohbet ekranında görünen "titreme"nin kaynağı buydu. Ayrıca animasyonlu
+ * `paddingBottom` her karede tüm ekranın yeniden ölçülmesine (Yoga relayout)
+ * yol açar; uzun listelerde bu doğrudan kare düşmesidir.
+ *
+ * iOS'ta olay animasyonun başında geldiği için orada animasyon korunur.
+ */
+const ANIMATE_KEYBOARD_INSET = Platform.OS === 'ios';
+
+/**
  * Tek bir klavye aboneligi tum uygulamayi besler.
  *
  * Android'de edge-to-edge zorunlu oldugu icin pencere artik klavye acilinca
  * kuculmuyor; bu yuzden yuksekligi biz yonetiyoruz. Klavye olaylari gercek
  * olcuyu verdigi icin hem iOS hem Android'de ayni sekilde calisir.
+ *
+ * DIKKAT: Android'de RN'in bildirdigi yukseklik klavyenin sistem cubugu
+ * payini disarida birakir (`imeInsets.bottom - systemBars.bottom`). Bu degeri
+ * dogrudan `paddingBottom` olarak kullanan ekranlar, alt guvenli alani da
+ * kaldirdigi icin o kadar (gesture cubugunda ~24dp, 3 tuslu navigasyonda
+ * ~48dp) eksik kalir ve giris alani klavyenin altina kayar. Bu yuzden
+ * `Screen`, `useKeyboardBottomInset` ve modal tabanlari Android'de
+ * `insets.bottom` payini ekler. Ham `height` degerini kullanacaksaniz ayni
+ * duzeltmeyi siz de uygulayin.
  *
  * Animasyonlari kaldiran kullanicilarda yukseklik dogrudan atanir: klavye
  * acilirken araya giren animasyon kareleri olusmaz.
@@ -45,17 +67,20 @@ export function KeyboardProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     const show = Keyboard.addListener(SHOW_EVENT, (event) => {
+      const next = event.endCoordinates.height;
       height.set(
-        reduceMotion
-          ? event.endCoordinates.height
-          : withTiming(event.endCoordinates.height, { duration: event.duration || 220 }),
+        reduceMotion || !ANIMATE_KEYBOARD_INSET
+          ? next
+          : withTiming(next, { duration: event.duration || 220 }),
       );
       setIsVisible(true);
     });
 
     const hide = Keyboard.addListener(HIDE_EVENT, (event) => {
       height.set(
-        reduceMotion ? 0 : withTiming(0, { duration: event.duration || 180 }),
+        reduceMotion || !ANIMATE_KEYBOARD_INSET
+          ? 0
+          : withTiming(0, { duration: event.duration || 180 }),
       );
       setIsVisible(false);
     });
@@ -100,8 +125,18 @@ export function useKeyboard(): KeyboardContextValue {
  * Modal ayrı bir pencerede açıldığı için Android'de pencere klavye açılınca
  * küçülmüyor; iOS'ta da klavye pencereyi itmiyor. Paneli klavyenin üstünde
  * tutmak için klavye yüksekliğini kök kapsayıcıda ayırıyoruz.
+ *
+ * Android'de RN'in `keyboardDidShow` yüksekliği sistem çubuğu payını düşer
+ * (`imeInsets.bottom - systemBars.bottom`); panel kökünde alttan güvenli alan
+ * ayrıca verilmediği için o pay kadar eksik kalıp içerik klavyenin altına
+ * kayıyordu. Eksik payı burada ekliyoruz.
  */
 export function useKeyboardBottomInset() {
   const { height } = useKeyboard();
-  return useAnimatedStyle(() => ({ paddingBottom: height.value }));
+  const insets = useSafeAreaInsets();
+  const barInset = Platform.OS === 'android' ? insets.bottom : 0;
+  return useAnimatedStyle(() => {
+    const heightValue = height.value;
+    return { paddingBottom: heightValue > 0 ? heightValue + barInset : 0 };
+  });
 }

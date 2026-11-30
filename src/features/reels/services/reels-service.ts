@@ -13,6 +13,8 @@ export type Reel = {
   author_last_name: string | null;
   author_avatar_path: string | null;
   author_is_verified: boolean;
+  author_is_supporter?: boolean;
+  author_is_founder?: boolean;
   video_path: string;
   cover_path: string | null;
   storage_bucket?: 'posts' | 'reels';
@@ -69,10 +71,24 @@ export type ReelComment = {
   author_last_name: string | null;
   author_avatar_path: string | null;
   author_is_verified: boolean;
+  author_is_supporter?: boolean;
+  author_is_founder?: boolean;
   body: string;
   created_at: string;
   is_mine: boolean;
   can_delete: boolean;
+};
+
+export type ReelLiker = {
+  user_id: string;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  city: string | null;
+  is_verified: boolean;
+  is_founder?: boolean;
+  liked_at: string;
 };
 
 export const reelQueryKeys = {
@@ -80,6 +96,7 @@ export const reelQueryKeys = {
   reel: (reelId: string) => ['reels', 'item', reelId] as const,
   user: (username: string) => ['reels', 'user', username.toLowerCase()] as const,
   comments: (reelId: string) => ['reels', 'comments', reelId] as const,
+  likers: (reelId: string) => ['reels', 'likers', reelId] as const,
 };
 
 export async function fetchReels(params: {
@@ -216,6 +233,14 @@ export async function toggleReelSave(
     return fail(rpcError(error));
   }
   return ok(data as { saved: boolean; save_count: number });
+}
+
+export async function fetchReelLikers(reelId: string): Promise<Result<ReelLiker[]>> {
+  const { data, error } = await supabase.rpc('reel_likers', { p_reel_id: reelId });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(((data as { items?: ReelLiker[] } | null)?.items ?? []) as ReelLiker[]);
 }
 
 export async function shareReel(reelId: string): Promise<Result<number>> {

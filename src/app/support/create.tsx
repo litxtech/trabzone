@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useMemo, useState } from 'react';
@@ -13,6 +13,7 @@ import {
   SUPPORT_CATEGORY_MAP,
   SUPPORT_EMAIL,
   SUPPORT_RESPONSE_TARGET_HOURS,
+  COPYRIGHT_RESPONSE_TARGET_HOURS,
 } from '@/features/safety/constants';
 import { useCreateTicket } from '@/features/safety/hooks/use-safety-mutations';
 import type { Attachment, SupportCategoryCode, TicketReceipt } from '@/features/safety/types';
@@ -47,6 +48,7 @@ export default function CreateTicketScreen() {
 
   const createTicket = useCreateTicket();
   const isChild = category === 'child_safety';
+  const isCopyright = category === 'ip_copyright';
 
   const submit = async () => {
     const nextErrors: { subject?: string; body?: string } = {};
@@ -102,7 +104,9 @@ export default function CreateTicketScreen() {
           <AppText variant="body" color="textSecondary" align="center">
             {isChild
               ? 'Çocuk güvenliği talebin öncelikli kuyruğa alındı. Ekibimiz en kısa sürede dönüş yapacak.'
-              : `Ekibimiz ${SUPPORT_RESPONSE_TARGET_HOURS} saat içinde yanıtlayacak. Tüm gelişmeleri Başvurularım bölümünden takip edebilirsin.`}
+              : isCopyright
+                ? `Telif bildirimin alındı. İçerik incelemesi ${COPYRIGHT_RESPONSE_TARGET_HOURS} saat içinde tamamlanır.`
+                : `Ekibimiz ${SUPPORT_RESPONSE_TARGET_HOURS} saat içinde yanıtlayacak. Tüm gelişmeleri Başvurularım bölümünden takip edebilirsin.`}
           </AppText>
 
           <View
@@ -117,7 +121,7 @@ export default function CreateTicketScreen() {
             <ReceiptLine label="Oluşturma" value={formatDateTimeTr(receipt.created_at)} />
             {sla ? (
               <ReceiptLine
-                label={isChild ? 'İnceleme hedefi' : 'Yanıt hedefi'}
+                label={isChild ? 'İnceleme hedefi' : isCopyright ? 'Kaldırma hedefi' : 'Yanıt hedefi'}
                 value={`${sla.label} (${formatRelativeTr(receipt.created_at)})`}
                 tone={sla.expired ? 'danger' : 'default'}
               />
@@ -157,6 +161,27 @@ export default function CreateTicketScreen() {
             <AppText variant="caption" color="textSecondary">
               Bu talep 30 dakika içinde incelemeye alınır. Hayati tehlike varsa önce 112&apos;yi ara.
               Talebin gizli tutulur.
+            </AppText>
+          </View>
+        </View>
+      ) : null}
+
+      {isCopyright ? (
+        <View
+          style={[
+            styles.childNotice,
+            { backgroundColor: theme.colors.warningSoft, borderColor: theme.colors.warning },
+          ]}
+        >
+          <Ionicons name="document-lock-outline" size={20} color={theme.colors.warning} />
+          <View style={styles.flex}>
+            <AppText variant="bodyStrong" color="warning">
+              Telif hakkı bildirimi
+            </AppText>
+            <AppText variant="caption" color="textSecondary">
+              Eserin adını, ihlal eden içeriğin bağlantısını veya ekran görüntüsünü ve
+              iyi niyet beyanını ekle. Bildirimler {COPYRIGHT_RESPONSE_TARGET_HOURS} saat
+              içinde incelenir; detaylar için İçerik ve Telif Hakları Politikası&apos;na bak.
             </AppText>
           </View>
         </View>
@@ -280,7 +305,7 @@ export default function CreateTicketScreen() {
 
       <AppText variant="caption" color="textTertiary" align="center">
         Göndererek topluluk kurallarını kabul etmiş olursun. Yanıt süresi hedefi{' '}
-        {isChild ? '30 dakika' : `${SUPPORT_RESPONSE_TARGET_HOURS} saat`}.
+        {isChild ? '30 dakika' : isCopyright ? `${COPYRIGHT_RESPONSE_TARGET_HOURS} saat` : `${SUPPORT_RESPONSE_TARGET_HOURS} saat`}.
       </AppText>
     </Screen>
   );

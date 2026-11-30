@@ -1,16 +1,18 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Avatar, Card, Screen, ScreenHeader, Skeleton } from '@/components/ui';
+import { AppText, Avatar, Card, Screen, ScreenHeader, Skeleton, QuickRefreshControl } from '@/components/ui';
 import {
   useCancelFriendRequest,
   useFriendRequests,
+  useRemoveFriend,
   useRespondFriendRequest,
 } from '@/features/profile/hooks/use-friend-requests';
+import { useFriends } from '@/features/profile/hooks/use-profile-view';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
-import type { FriendRequestItem } from '@/features/profile/services/social-service';
+import type { FriendItem, FriendRequestItem } from '@/features/profile/services/social-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -21,6 +23,8 @@ export default function FriendsScreen() {
   const { data, isLoading, isError, refetch, isFetching } = useFriendRequests();
   const respond = useRespondFriendRequest();
   const cancel = useCancelFriendRequest();
+  const remove = useRemoveFriend();
+  const friends = useFriends(null);
   const [error, setError] = useState<string | null>(null);
 
   const incoming = (data ?? []).filter((item) => item.direction === 'in');
@@ -51,12 +55,41 @@ export default function FriendsScreen() {
     });
   };
 
+  const onRemoveFriend = (item: FriendItem) => {
+    const name =
+      `${item.first_name ?? ''} ${item.last_name ?? ''}`.trim() ||
+      `@${item.username ?? ''}`;
+    Alert.alert(
+      'Bağlantıyı kaldır',
+      `${name} ile olan bağlantı kaldırılsın mı?`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Kaldır',
+          style: 'destructive',
+          onPress: () => {
+            setError(null);
+            remove.mutate(item.user_id, {
+              onSuccess: () => haptics.selection(),
+              onError: (mutationError) => {
+                haptics.error();
+                setError(mutationError.message);
+              },
+            });
+          },
+        },
+      ],
+    );
+  };
+
+  const friendItems = friends.data?.items ?? [];
+
   return (
     <Screen
       edges={['top', 'left', 'right']}
       scroll
       refreshControl={
-        <RefreshControl
+        <QuickRefreshControl
           refreshing={isFetching && !isLoading}
           onRefresh={() => void refetch()}
           tintColor={theme.colors.primary}
@@ -65,7 +98,7 @@ export default function FriendsScreen() {
       }
     >
       <ScreenHeader
-        title="Arkadaşlıklar"
+        title="Bağlantılar"
         subtitle={
           incoming.length > 0
             ? `${incoming.length} bekleyen istek`
@@ -108,7 +141,7 @@ export default function FriendsScreen() {
               <Card tone="muted" elevated={false} style={styles.emptyCard}>
                 <Ionicons name="mail-open-outline" size={24} color={theme.colors.textTertiary} />
                 <AppText variant="body" color="textSecondary" align="center">
-                  Şu an bekleyen arkadaşlık isteğin yok.
+                  Şu an bekleyen bağlantı isteğin yok.
                 </AppText>
               </Card>
             ) : (
@@ -153,6 +186,47 @@ export default function FriendsScreen() {
                     busy={cancel.isPending}
                     onOpen={() => router.push(`/profile/${item.username}` as never)}
                     secondary={{ label: 'İptal et', onPress: () => onCancel(item) }}
+                  />
+                ))}
+              </Card>
+            )}
+          </View>
+
+          <View style={styles.section}>
+            <View style={styles.sectionHead}>
+              <AppText variant="h3">Bağlantılarım</AppText>
+              {remove.isPending ? (
+                <ActivityIndicator size="small" color={theme.colors.textTertiary} />
+              ) : null}
+            </View>
+
+            {friends.isLoading ? (
+              <Card padding={0} style={styles.listCard}>
+                <View style={styles.row}>
+                  <ActivityIndicator size="small" color={theme.colors.textTertiary} />
+                </View>
+              </Card>
+            ) : friendItems.length === 0 ? (
+              <Card tone="muted" elevated={false} style={styles.emptyCard}>
+                <Ionicons name="people-outline" size={24} color={theme.colors.textTertiary} />
+                <AppText variant="body" color="textSecondary" align="center">
+                  Henüz bağlantın yok. İstek gönderdiğinde burada listelenir.
+                </AppText>
+              </Card>
+            ) : (
+              <Card padding={0} style={styles.listCard}>
+                {friendItems.map((item, index) => (
+                  <FriendRow
+                    key={item.user_id}
+                    item={item}
+                    last={index === friendItems.length - 1}
+                    busy={remove.isPending}
+                    onOpen={() =>
+                      item.username
+                        ? router.push(`/profile/${item.username}` as never)
+                        : undefined
+                    }
+                    onRemove={() => onRemoveFriend(item)}
                   />
                 ))}
               </Card>
@@ -280,6 +354,78 @@ function RequestRow({
         >
           <AppText variant="caption" color="textSecondary">
             {secondary.label}
+          </AppText>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function FriendRow({
+  item,
+  last,
+  busy,
+  onOpen,
+  onRemove,
+}: {
+  item: FriendItem;
+  last: boolean;
+  busy: boolean;
+  onOpen: () => void;
+  onRemove: () => void;
+}) {
+  const { theme } = useTheme();
+  const name = `${item.first_name ?? ''} ${item.last_name ?? ''}`.trim() || `@${item.username ?? ''}`;
+
+  return (
+    <View
+      style={[
+        styles.row,
+        {
+          borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth,
+          borderBottomColor: theme.colors.divider,
+        },
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${name} profilini aç`}
+        onPress={onOpen}
+        style={styles.person}
+      >
+        <Avatar uri={mediaPublicUrl('avatar', item.avatar_path)} name={name} size={44} />
+        <View style={styles.personText}>
+          <View style={styles.nameRow}>
+            <AppText variant="bodyStrong" numberOfLines={1} style={styles.name}>
+              {name}
+            </AppText>
+            {item.is_verified ? (
+              <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+            ) : null}
+          </View>
+          <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+            @{item.username}
+            {item.city ? ` · ${item.city}` : ''}
+          </AppText>
+        </View>
+      </Pressable>
+
+      <View style={styles.rowActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${name} bağlantıdan çıkar`}
+          disabled={busy}
+          onPress={onRemove}
+          style={({ pressed }) => [
+            styles.pillSecondary,
+            {
+              borderColor: theme.colors.borderStrong,
+              opacity: pressed || busy ? 0.6 : 1,
+            },
+          ]}
+        >
+          <AppText variant="caption" color="textSecondary">
+            Kaldır
           </AppText>
         </Pressable>
       </View>

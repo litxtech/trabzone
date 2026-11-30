@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from '@/utils/router';
@@ -9,18 +9,16 @@ import {
   Keyboard,
   Modal,
   Pressable,
-  RefreshControl,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 
-import { AppText } from '@/components/ui';
+import { AppText, QuickRefreshControl } from '@/components/ui';
 import { MarketMediaViewerContent } from '@/features/marketplace/components/MarketMediaViewer';
 import type { MarketMediaViewerItem } from '@/features/marketplace/components/MarketMediaViewer';
 import { PremiumSheet } from '@/features/overlay/PremiumSheet';
-import { ProfilePreviewSheet } from '@/features/profile/components/ProfilePreviewSheet';
 import { useBlockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
@@ -46,6 +44,7 @@ import {
   type CommentContentType,
   type CommentMediaInput,
   type CommentNode,
+  type CommentSort,
 } from '../types';
 import { CommentActionMenu, type CommentMenuAction } from './CommentActionMenu';
 import { CommentComposer, type ReplyTarget } from './CommentComposer';
@@ -97,18 +96,24 @@ export function CommentsSheet({
   const [editing, setEditing] = useState<CommentNode | null>(null);
   const [menuComment, setMenuComment] = useState<CommentNode | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
-  const [profileTarget, setProfileTarget] = useState<{ userId: string; username: string | null } | null>(
-    null,
-  );
   const [viewer, setViewer] = useState<{ items: MarketMediaViewerItem[]; index: number } | null>(
     null,
   );
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Sıralama seçiminde efekt yerine anahtar karşılaştırması: içerik değişince
+  // durum sıfırlanır, ek render döngüsü oluşmaz.
+  const contentKey = `${contentType}:${contentId}`;
+  const [sortState, setSortState] = useState<{ key: string; sort: CommentSort }>({
+    key: contentKey,
+    sort: 'supporters',
+  });
+  const sort = sortState.key === contentKey ? sortState.sort : 'supporters';
+  const setSort = (next: CommentSort) => setSortState({ key: contentKey, sort: next });
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const comments = useComments(contentType, contentId, visible);
+  const comments = useComments(contentType, contentId, visible, sort);
   const addComment = useAddComment(contentType, contentId);
   const updateComment = useUpdateComment(contentType, contentId);
   const removeComment = useDeleteComment(contentType, contentId);
@@ -306,12 +311,6 @@ export function CommentsSheet({
     setMenuComment(comment);
   }, []);
 
-  const openProfile = useCallback((authorId: string, username?: string | null) => {
-    Keyboard.dismiss();
-    setMenuComment(null);
-    setProfileTarget({ userId: authorId, username: username ?? null });
-  }, []);
-
   const openMedia = useCallback((comment: CommentNode, index: number) => {
     const items: MarketMediaViewerItem[] = comment.media.map((item) => ({
       id: item.id,
@@ -438,7 +437,6 @@ export function CommentsSheet({
     setReplyTo(null);
     setEditing(null);
     setExpanded([]);
-    setProfileTarget(null);
     setViewer(null);
     setError(null);
     setNotice(null);
@@ -449,10 +447,6 @@ export function CommentsSheet({
     onClose();
   }, [onClose, resetOverlays]);
 
-  const closeFromProfile = useCallback(() => {
-    setProfileTarget(null);
-  }, []);
-
   const goToProfile = useCallback(
     (username: string) => {
       resetOverlays();
@@ -462,13 +456,14 @@ export function CommentsSheet({
     [onClose, resetOverlays, router],
   );
 
-  const goToChat = useCallback(
-    (conversationId: string) => {
-      resetOverlays();
-      onClose();
-      router.push(`/chat/${conversationId}` as never);
+  // Avatar/isim dokunuşu önizleme sheet'i yerine doğrudan tam profil açar.
+  const openProfile = useCallback(
+    (_authorId: string, username?: string | null) => {
+      if (username) {
+        goToProfile(username);
+      }
     },
-    [onClose, resetOverlays, router],
+    [goToProfile],
   );
 
   const handleHardwareBack = useCallback(() => {
@@ -476,16 +471,12 @@ export function CommentsSheet({
       setViewer(null);
       return;
     }
-    if (profileTarget) {
-      setProfileTarget(null);
-      return;
-    }
     if (menuComment) {
       setMenuComment(null);
       return;
     }
     closeAll();
-  }, [closeAll, menuComment, profileTarget, viewer]);
+  }, [closeAll, menuComment, viewer]);
 
   const loadMore = useCallback(() => {
     if (comments.hasNextPage && !comments.isFetchingNextPage) {
@@ -514,6 +505,46 @@ export function CommentsSheet({
             {totalLoaded} yorum yüklendi
           </AppText>
         ) : null}
+        <View style={styles.sortRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Destekçi yorumları önce"
+            onPress={() => setSort('supporters')}
+            style={[
+              styles.sortChip,
+              {
+                backgroundColor:
+                  sort === 'supporters' ? theme.colors.primarySoft : theme.colors.surfaceMuted,
+              },
+            ]}
+          >
+            <AppText
+              variant="caption"
+              color={sort === 'supporters' ? 'primaryDeep' : 'textSecondary'}
+            >
+              Destekçiler
+            </AppText>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="En yeni yorumlar önce"
+            onPress={() => setSort('newest')}
+            style={[
+              styles.sortChip,
+              {
+                backgroundColor:
+                  sort === 'newest' ? theme.colors.primarySoft : theme.colors.surfaceMuted,
+              },
+            ]}
+          >
+            <AppText
+              variant="caption"
+              color={sort === 'newest' ? 'primaryDeep' : 'textSecondary'}
+            >
+              En yeni
+            </AppText>
+          </Pressable>
+        </View>
       </View>
       <View style={styles.headerSide}>
         <Pressable
@@ -694,7 +725,7 @@ export function CommentsSheet({
                   )
                 }
                 refreshControl={
-                  <RefreshControl
+                  <QuickRefreshControl
                     refreshing={comments.isRefetching && !comments.isFetchingNextPage}
                     onRefresh={() => void comments.refetch()}
                     tintColor={theme.colors.primary}
@@ -712,20 +743,6 @@ export function CommentsSheet({
           onClose={() => setMenuComment(null)}
           onAction={handleMenuAction}
         />
-
-        {profileTarget ? (
-          <View style={StyleSheet.absoluteFill}>
-            <ProfilePreviewSheet
-              key={profileTarget.userId}
-              visible
-              userId={profileTarget.userId}
-              username={profileTarget.username}
-              onClose={closeFromProfile}
-              onViewProfile={goToProfile}
-              onOpenChat={goToChat}
-            />
-          </View>
-        ) : null}
 
         <ThreadShareStudio
           visible={Boolean(threadShareId)}
@@ -764,6 +781,8 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   title: { fontSize: 16.5 },
   countPill: { paddingHorizontal: 7, paddingVertical: 1, borderRadius: 999 },
+  sortRow: { flexDirection: 'row', gap: 6, marginTop: 6 },
+  sortChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   closeButton: {
     width: 32,
     height: 32,

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, type ReactNode } from 'react';
 import {
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -141,9 +142,11 @@ export function PremiumSheet({
     opacity: interpolate(height.value, [0, backdropOpacityAt], [0, 1], 'clamp'),
   }));
   const footerStyle = useAnimatedStyle(() => ({
+    // Android'de klavye yüksekliği sistem çubuğu payını dışlar; eklemezsek
+    // panelin alt kısmı klavyenin arkasında kalır.
     paddingBottom:
       keyboard.isVisible && keyboard.height.value > 0
-        ? keyboard.height.value
+        ? keyboard.height.value + (Platform.OS === 'android' ? insets.bottom : 0)
         : Math.max(insets.bottom, 10),
   }));
 

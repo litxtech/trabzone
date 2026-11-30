@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { memo, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -139,19 +139,21 @@ function headerLabel(card: FeedCard, fixture: Fixture): string {
  * Feed'de Hikâyeler ile gönderiler arasında yer alan Trabzonspor maç kartı.
  * Tek kayıt yerinde güncellenir (aynı maç için ikinci kart oluşmaz); canlı
  * durumuna yalnızca sağlayıcı maçın başladığını bildirince geçer.
+ *
+ * Yalnızca gerçek maçlar gösterilir: TEST maçları feed'e hiçbir zaman girmez
+ * (admin simülatörü veri hattını dener, kartı yayınlamaz).
  */
 export const MatchCenterFeedCard = memo(function MatchCenterFeedCard() {
   const router = useRouter();
-  const showTest = useSportsCardStore((state) => state.showTest);
-  const card = useFeedCard(showTest);
+  const card = useFeedCard();
   useSportsLiveInvalidation(true);
   const fixture = card.data?.fixture ?? null;
   const pref = useSportsCardStore((state) => (fixture ? state.cards[fixture.id] : undefined));
   const setHidden = useSportsCardStore((state) => state.setHidden);
   const setMinimized = useSportsCardStore((state) => state.setMinimized);
   useMinuteTick(card.data?.mode === 'preview');
-  // Başlama saatine geri sayım: kart maçtan 30 dk önce açıldığı için burada hep
-  // son bir saatin içinde başlar ve saniye saniye işler.
+  // Başlama saatine geri sayım: kart maçtan 15 dk önce açıldığı için burada hep
+  // son çeyrek saatte başlar ve saniye saniye işler.
   const countdown = useCountdown(fixture?.kickoff_at ?? null, card.data?.mode === 'preview');
 
   if (!card.data?.enabled || !fixture || !card.data.mode) return null;
@@ -218,13 +220,6 @@ export const MatchCenterFeedCard = memo(function MatchCenterFeedCard() {
               {headerLabel(data, fixture)}
             </AppText>
           </View>
-          {fixture.is_test ? (
-            <View style={styles.testPill}>
-              <AppText variant="overline" style={{ color: '#111' }}>
-                TEST
-              </AppText>
-            </View>
-          ) : null}
           <Pressable
             onPress={() => setMinimized(fixture.id, true)}
             hitSlop={10}
@@ -321,7 +316,6 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   topLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   liveDot: { width: 8, height: 8, borderRadius: 4 },
-  testPill: { backgroundColor: '#FBBF24', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 1 },
   teamsRow: { flexDirection: 'row', alignItems: 'center', minHeight: 96 },
   teamCol: { flex: 1, alignItems: 'center', gap: 6 },
   teamName: { color: '#FFFFFF', maxWidth: 120 },

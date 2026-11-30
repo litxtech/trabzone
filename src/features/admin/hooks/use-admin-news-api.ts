@@ -5,6 +5,8 @@ import { unwrap } from '@/utils/result';
 import type {
   NewsCategoryMapping,
   NewsFieldMapping,
+  NewsItem,
+  NewsPublishMode,
   NewsSourceProfile,
 } from '@/features/news-api/types';
 
@@ -77,6 +79,16 @@ export function useNewsApiItem(itemId: string | null) {
     queryKey: adminNewsApiKeys.item(itemId),
     queryFn: async () => unwrap(await newsApi.fetchNewsItem(itemId as string)),
     enabled: Boolean(itemId),
+  });
+}
+
+export function useNewsApiClickStats(connectionId: string | null, days = 30) {
+  return useQuery({
+    queryKey: adminNewsApiKeys.clickStats(connectionId, days),
+    queryFn: async () => unwrap(await newsApi.fetchNewsClickStats(connectionId, days)),
+    enabled: Boolean(connectionId),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 }
 
@@ -266,10 +278,14 @@ export function useNewsApiItemAction() {
   const invalidate = useInvalidateNewsApi();
   return useMutation({
     mutationFn: async (input:
-      | { kind: 'approve'; itemId: string; note?: string | null }
+      | { kind: 'approve'; itemId: string; note?: string | null; includeMedia?: boolean | null }
       | { kind: 'reject'; itemId: string; reason: string }
       | { kind: 'remove'; itemId: string; reason: string }) => {
-      if (input.kind === 'approve') return unwrap(await newsApi.approveNewsItem(input.itemId, input.note));
+      if (input.kind === 'approve') {
+        return unwrap(
+          await newsApi.approveNewsItem(input.itemId, input.note, input.includeMedia),
+        );
+      }
       if (input.kind === 'reject') return unwrap(await newsApi.rejectNewsItem(input.itemId, input.reason));
       return unwrap(await newsApi.removeNewsItem(input.itemId, input.reason));
     },
@@ -309,5 +325,48 @@ export function useNewsApiTest() {
     mutationFn: async (input: Parameters<typeof newsApi.testNewsConnection>[0]) =>
       unwrap(await newsApi.testNewsConnection(input)),
     onSuccess: invalidate,
+  });
+}
+
+export type PendingNewsItem = NewsItem & {
+  connection_name: string;
+  publish_mode: NewsPublishMode;
+};
+
+const REVIEWABLE_STATUSES = new Set(['new', 'pending_review', 'drafted', 'blocked']);
+
+/**
+ * Tüm aktif/duraklatılmış kaynaklardaki onay bekleyen haberler (mobil onay
+ * ekranı için birleşik kuyruk). `enabled` yalnızca admin oturumunda açılır.
+ */
+export function useNewsApiPendingItems(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin', 'news-api', 'pending-queue'],
+    enabled,
+    queryFn: async (): Promise<PendingNewsItem[]> => {
+      const connections = await unwrap(newsApi.fetchNewsConnections({ limit: 50 }));
+      const targets = (connections?.items ?? []).filter(
+        (connection) => connection.status === 'active' || connection.status === 'paused',
+      );
+      const pages = await Promise.all(
+        targets.map(async (connection) => {
+          const page = await unwrap(
+            newsApi.fetchNewsItems({ connectionId: connection.id, limit: 60 }),
+          );
+          return (page?.items ?? [])
+            .filter((item) => REVIEWABLE_STATUSES.has(item.status) && !item.post_id)
+            .map((item) => ({
+              ...item,
+              connection_name: connection.name,
+              publish_mode: connection.publish_mode,
+            }));
+        }),
+      );
+      return pages
+        .flat()
+        .sort((a, b) => (a.first_seen_at < b.first_seen_at ? 1 : -1));
+    },
+    staleTime: 15_000,
+    refetchInterval: 60_000,
   });
 }

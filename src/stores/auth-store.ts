@@ -2,8 +2,10 @@ import type { Session } from '@supabase/supabase-js';
 import { create } from 'zustand';
 
 import { rememberAccountFromSession } from '@/features/auth/saved-accounts';
+import { primeAccountAuth, syncAccountAuth } from '@/features/accounts/account-sessions';
 import { clearAllChatDrafts } from '@/features/messaging/drafts/draft-store';
 import { unregisterPush } from '@/features/notifications/push/push-registration';
+import { clearPersistedQueryCache } from '@/providers/query-persistence';
 import { getCurrentSession, signOut as signOutRequest } from '@/services/supabase/auth';
 import { supabase } from '@/services/supabase/client';
 
@@ -35,16 +37,20 @@ export const useAuthStore = create<AuthState>()((set) => ({
     set({ session, status: session ? 'authenticated' : 'unauthenticated' });
     // Cihazda oturumu açık hesap, giriş ekranındaki avatarlı listede görünür.
     rememberAccountFromSession(session);
+    // Çoklu hesap kaydı: mevcut oturum da hesap listesine işlenir.
+    primeAccountAuth(session);
 
     if (unsubscribe) {
       return;
     }
 
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data } = supabase.auth.onAuthStateChange((event, nextSession) => {
       set({ session: nextSession, status: nextSession ? 'authenticated' : 'unauthenticated' });
       // Başka sekmede/açılışta yenilenen oturum da listeye işlenir. Çıkışta
       // kayıt silinmez: kullanıcı hesabını tek dokunuşla yeniden seçebilir.
       rememberAccountFromSession(nextSession);
+      // Çoklu hesap: her hesabın oturumu ayrı SecureStore anahtarında tutulur.
+      syncAccountAuth(event, nextSession);
     });
     unsubscribe = () => data.subscription.unsubscribe();
   },
@@ -62,6 +68,9 @@ export const useAuthStore = create<AuthState>()((set) => ({
     }
     // Başka bir hesap aynı cihazda açılabilir; yarım mesajlar cihazda kalmaz.
     clearAllChatDrafts();
+    // Diskteki sorgu önbelleği de temizlenir: bir sonraki açılışta başka
+    // hesabın akışı/profili bir an bile görünmemeli.
+    void clearPersistedQueryCache();
   },
 }));
 

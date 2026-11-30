@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Platform, Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
@@ -25,6 +25,7 @@ export function MapLayersSheet({
   density,
   onToggle,
   onDensity,
+  hiddenLayers,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -32,6 +33,8 @@ export function MapLayersSheet({
   density: MapDensity;
   onToggle: (key: MapLayerKey) => void;
   onDensity: (density: MapDensity) => void;
+  /** Yönetici bayrağıyla kapatılan katmanlar listede hiç görünmez. */
+  hiddenLayers?: MapLayerKey[];
 }) {
   const { theme } = useTheme();
   const tokenReady = hasMapboxToken();
@@ -44,7 +47,7 @@ export function MapLayersSheet({
       subtitle="Görünümü ve yoğunluğu yönet"
     >
       <View style={styles.list}>
-        {MAP_LAYER_LIST.map((layer) => {
+        {MAP_LAYER_LIST.filter((layer) => !hiddenLayers?.includes(layer.key)).map((layer) => {
           const tone = toneColor(theme, layer.tone);
           return (
             <View key={layer.key} style={[styles.row, { borderColor: theme.colors.divider }]}>
