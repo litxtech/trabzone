@@ -792,7 +792,7 @@ export default function ChatScreen() {
         beginCall(kind);
         return;
       }
-      const granted = await callPermissionsGranted(kind);
+      const granted = await callPermissionsGranted(kind).catch(() => false);
       if (granted) {
         beginCall(kind);
       } else {

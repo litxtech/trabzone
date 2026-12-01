@@ -10,12 +10,14 @@ import {
   type AdminViewAnalytics,
   type ViewContentType,
   type ViewOwnerStats,
+  type ContentViewersResult,
   type ViewRegistration,
   type ViewSettings,
 } from './types';
 import {
   fetchAdminViewAnalytics,
   fetchContentViewCounts,
+  fetchContentViewers,
   fetchOwnViewStats,
   fetchPublicViewSettings,
   registerContentViews as registerContentViewsRequest,
@@ -252,6 +254,29 @@ export function useOwnViewStats(
         return null;
       }
       return unwrap(await fetchOwnViewStats(type, id));
+    },
+    enabled: enabled && Boolean(type && id),
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * İçeriği görüntüleyen hesaplar — `report.view` yetkisi gerekir.
+ * Yetkisi olmayan çağrıda sunucu `insufficient_privilege` döndürür.
+ */
+export function useContentViewers(
+  type: ViewContentType | null,
+  id: string | null,
+  enabled = true,
+  limit = 60,
+) {
+  return useQuery<ContentViewersResult>({
+    queryKey: ['views', 'viewers', type, id, limit],
+    queryFn: async () => {
+      if (!type || !id) {
+        return { items: [] };
+      }
+      return unwrap(await fetchContentViewers(type, id, limit));
     },
     enabled: enabled && Boolean(type && id),
     staleTime: 30_000,

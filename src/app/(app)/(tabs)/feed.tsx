@@ -3,7 +3,13 @@ import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-lis
 import { useRouter } from '@/utils/router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import { FeedHeader } from '@/components/navigation/FeedHeader';
 import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
@@ -15,11 +21,15 @@ import { ActivityCard } from '@/features/activity/components/ActivityCard';
 import { JoinRequestsSheet } from '@/features/activity/components/ActivitySection';
 import type { ActivityEntry } from '@/features/activity/types';
 import { LiveNewsRail } from '@/features/live-news/components/LiveNewsRail';
+import { LiveRail } from '@/features/live/components/LiveRail';
+import { AudioRoomsRail } from '@/features/audio-rooms/components/AudioRoomsRail';
+import { SmartComposer } from '@/features/feed/components/SmartComposer';
 import { StoriesRail } from '@/features/feed/components/StoriesRail';
 import { WelcomeCard } from '@/features/welcome/components/WelcomeCard';
 import { StoryViewer } from '@/features/feed/components/StoryViewer';
 import { useTabScrollTop } from '@/features/navigation/tab-scroll';
 import { MatchCenterFeedCard } from '@/features/sports/components/MatchCenterFeedCard';
+import { PollsSection } from '@/features/polls/components/PollsSection';
 import { fetchReels, reelQueryKeys } from '@/features/reels/services/reels-service';
 import { unwrap } from '@/utils/result';
 import { useFeed } from '@/features/feed/hooks/use-feed';
@@ -27,6 +37,11 @@ import type { FeedPost } from '@/features/feed/services/feed-service';
 import type { StoryGroup } from '@/features/feed/services/stories-service';
 import { prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { trackContentViews, useViewSettings } from '@/features/views/use-content-views';
+import {
+  clearFeedVideoStates,
+  setFeedVideoStates,
+  type FeedVideoState,
+} from '@/features/feed/video/feed-video-store';
 import { perf } from '@/perf';
 import {
   AdPlacementSlot,
@@ -48,6 +63,9 @@ export default function FeedScreen() {
 
   const [story, setStory] = useState<{ group: StoryGroup; index: number } | null>(null);
   const [requestsEntry, setRequestsEntry] = useState<ActivityEntry | null>(null);
+  // Smart Composer kapatilinca yerine kucuk bir "paylas" hapı gelir;
+  // bos alana dokunma veya X ile kapatilir, hap ile geri acilir.
+  const [composerHidden, setComposerHidden] = useState(false);
 
   const feed = useFeed('all', null);
   const viewSettings = useViewSettings();
@@ -105,6 +123,34 @@ export default function FeedScreen() {
     [ads.positions, posts],
   );
 
+  // Tek videolu gönderilerin akıştaki sırası: görünürlük değişiminde en üstteki
+  // videoyu `active`, komşularını `warm` (ön yükleme) olarak işaretlemek için.
+  const videoPostOrder = useMemo(() => {
+    const ids: string[] = [];
+    for (const row of rows) {
+      if (row.type !== 'item') {
+        continue;
+      }
+      const media = row.item.media;
+      // Yalnızca normal gönderi kartları FeedVideoSurface kullanır; aktivite,
+      // anlık gelişme ve haber kartları kendi medya bloklarına sahiptir —
+      // bunlar "active" slot'unu boşa harcamasın diye dışarıda bırakılır.
+      const isPlainPost =
+        !row.item.activity &&
+        !row.item.live_news &&
+        !row.item.news?.title &&
+        !row.item.source?.title;
+      if (isPlainPost && media?.length === 1 && media[0]?.media_type === 'video') {
+        ids.push(row.item.id);
+      }
+    }
+    return ids;
+  }, [rows]);
+  const videoOrderRef = useRef(videoPostOrder);
+  useEffect(() => {
+    videoOrderRef.current = videoPostOrder;
+  }, [videoPostOrder]);
+
   // Gerçek görüntüleme: kart en az %50 görünür ve eşik süresi kadar ekranda
   // kalmalı. Arka plan sekmesinde zamanlayıcı çalışmaz; kayıt sunucuda
   // hesap bazlı olarak tekilleştirilir.
@@ -130,9 +176,34 @@ export default function FeedScreen() {
       if (visible.length > 0) {
         void trackContentViews(visible);
       }
+
+      // Akıllı video oynatma: en üstteki görünür video `active` (tek sesli
+      // oynatıcı), bir önceki ve bir sonraki video `warm` (tamponlanır,
+      // duraklatılmış kalır); gerisi `hidden` (poster, oynatıcı yok).
+      const order = videoOrderRef.current;
+      if (order.length > 0) {
+        const viewableIds = new Set(visible.map((entry) => entry.id));
+        const activeIndex = order.findIndex((id) => viewableIds.has(id));
+        setFeedVideoStates(
+          order.map((id, index) => ({
+            id,
+            state: (activeIndex >= 0
+              ? index === activeIndex
+                ? 'active'
+                : index === activeIndex - 1 || index === activeIndex + 1
+                  ? 'warm'
+                  : 'hidden'
+              : 'hidden') as FeedVideoState,
+          })),
+        );
+      }
     },
     [],
   );
+
+  // Akış ekranı kapanınca video durumlarını temizle; kartlar zaten sökülür
+  // ve oynatıcılar leave ederken duraklatılır.
+  useEffect(() => () => clearFeedVideoStates(), []);
 
   const refresh = useCallback(() => {
     void feed.refetch();
@@ -189,9 +260,53 @@ export default function FeedScreen() {
         </View>
       ) : null}
 
+      {/* Smart Composer: hikayelerin hemen altında, Anlık Gelişmeler'in
+          üstünde. Input'a dokununca liste başa kayar ki klavye kartı
+          örtmesin. Kapatılınca küçük açma hapı kalır. */}
+      {feedOn('composer') ? (
+        // Kendi dokunuşlarını isteyen bir alan: kart bosluklarina veya
+        // hapin disinda kalan padding'e dokunmak composer'i kapatmasin.
+        <View
+          style={styles.composerWrap}
+          onStartShouldSetResponder={() => true}
+        >
+          {composerHidden ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Paylaşım alanını aç"
+              onPress={() => setComposerHidden(false)}
+              style={({ pressed }) => [
+                styles.composerReopen,
+                {
+                  backgroundColor: theme.colors.glass,
+                  borderColor: theme.colors.glassBorder,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="create-outline" size={15} color={theme.colors.primaryDeep} />
+              <AppText variant="label" color="primaryDeep">
+                Ne paylaşmak istersin?
+              </AppText>
+            </Pressable>
+          ) : (
+            <SmartComposer
+              onFocusRequest={scrollToTop}
+              onDismiss={() => setComposerHidden(true)}
+            />
+          )}
+        </View>
+      ) : null}
+
       {feedOn('live_news') ? <LiveNewsRail /> : null}
 
+      {feedOn('live') ? <LiveRail /> : null}
+
+      {feedOn('audio_rooms') ? <AudioRoomsRail /> : null}
+
       {feedOn('match_center') ? <MatchCenterFeedCard /> : null}
+
+      {feedOn('polls') ? <PollsSection /> : null}
     </View>
   );
 
@@ -242,6 +357,21 @@ export default function FeedScreen() {
       {/* Sabit kompakt baslik: kaydirma listesinin disinda yasar, bu yuzden
           akis kaydirilirken yerinden oynamaz ve scroll konumu korunur. */}
       <FeedHeader />
+
+      <View style={styles.body}>
+      {/* Composer acikken listenin bos alanlarina dokunmak karti kapatir.
+          Arkada durur: kartlarin ve kontrollerin kendi dokunuslari once
+          onlara gider, yalnizca bosluklar buraya duser. */}
+      {feedOn('composer') && !composerHidden ? (
+        <Pressable
+          accessibilityLabel="Paylaşım alanını kapat"
+          onPress={() => {
+            Keyboard.dismiss();
+            setComposerHidden(true);
+          }}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
 
       {feed.isLoading ? (
         <View style={styles.loading}>
@@ -304,6 +434,7 @@ export default function FeedScreen() {
           }
         />
       )}
+      </View>
 
       <JoinRequestsSheet entry={requestsEntry} onClose={() => setRequestsEntry(null)} />
       <StoryViewer
@@ -317,10 +448,22 @@ export default function FeedScreen() {
 }
 
 const styles = StyleSheet.create({
+  body: { flex: 1 },
   // Geniş ekranlarda akış tüm pencereye yayılmaz; okunabilir bir sütunda kalır.
   list: { width: '100%', maxWidth: 680, alignSelf: 'center' },
   // Hikayeler basligin hemen altindan baslar; arada bos bir bant yok.
   storiesWrap: { paddingHorizontal: 20, paddingTop: 0, paddingBottom: 10 },
+  composerWrap: { paddingHorizontal: 20, paddingBottom: 12 },
+  composerReopen: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   listContent: { paddingBottom: 28 },
   cardWrap: { paddingHorizontal: 20 },
   adSlot: { paddingVertical: 14 },

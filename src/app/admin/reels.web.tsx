@@ -18,6 +18,7 @@ import { useAdminToast } from '@/features/admin/components/AdminToast';
 import { useAdminReels, useContentAction } from '@/features/admin/hooks/use-admin';
 import type { ContentAction, ContentReel } from '@/features/admin/types';
 import { publicMediaUrl } from '@/features/media/media-service';
+import { ContentViewersList } from '@/features/views/components/ContentViewersList';
 import { StatCard, StatGrid } from '@/features/admin/components/StatCard';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTr } from '@/utils/date';
@@ -349,6 +350,14 @@ export default function AdminReelsScreen() {
                 ) : null}
 
                 {videoUri ? <InlineReelVideo uri={videoUri} /> : null}
+
+                <View style={{ gap: 6 }}>
+                  <AppText variant="bodyStrong">Görüntüleyenler</AppText>
+                  <AppText variant="caption" color="textTertiary">
+                    Tekil görüntüleme yapan hesaplar; yalnızca report.view yetkisiyle görünür.
+                  </AppText>
+                  <ContentViewersList type="reel" id={selected.id} limit={50} />
+                </View>
 
                 <View style={styles.actionGrid}>
                   <ActionButton

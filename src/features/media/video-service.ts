@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
-import { releaseTempFile } from './local-file';
+import { releaseTempFile, loadLegacyFileSystem } from './local-file';
 
 /**
  * Video hazırlama yardımcıları.
@@ -964,6 +964,161 @@ export async function generateVideoPoster(
     });
     posterCache.set(key, sized.uri);
     return sized;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Kırpma ekranındaki şerit için videodan eşit aralıklı kareler üretir.
+ * `expo-video-thumbnails` kare başına ayrı bir native çağrı yaptığı için
+ * istekler sıralı değil paralel gönderilir; her biri bağımsız zaman aşımına
+ * bağlıdır, biri takılırsa şerit yine de çizilir (`null` → yer tutucu).
+ */
+export async function generateVideoFrames(
+  uri: string,
+  durationMs: number,
+  count = 8,
+): Promise<(string | null)[]> {
+  const thumbnails = loadVideoThumbnails();
+  if (!thumbnails || !durationMs || durationMs <= 0) {
+    return [];
+  }
+  const total = Math.max(2, Math.min(count, 12));
+  const times = Array.from(
+    { length: total },
+    (_, index) => Math.round((durationMs * (index + 0.5)) / total),
+  );
+  return Promise.all(
+    times.map((time) =>
+      runExclusiveNativeVideo(() =>
+        withTimeout(
+          thumbnails.getThumbnailAsync(uri, { time, quality: 0.6 }),
+          POSTER_TIMEOUT_MS,
+          'frame',
+        ),
+      )
+        .then((thumb) => thumb.uri)
+        .catch(() => null),
+    ),
+  );
+}
+
+type FFmpegKitModule = typeof import('ffmpeg-kit-react-native');
+
+let ffmpegKitPromise: Promise<FFmpegKitModule | null> | null = null;
+
+/**
+ * ffmpeg-kit'i tembel ve güvenli yükler. Modül bu derlemede yoksa (eski
+ * dev client) `null` döner; çağıran orijinal dosyayla devam eder.
+ */
+function loadFFmpegKit(): Promise<FFmpegKitModule | null> {
+  if (Platform.OS === 'web') {
+    return Promise.resolve(null);
+  }
+  if (!ffmpegKitPromise) {
+    ffmpegKitPromise = Promise.resolve()
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- native modul yoksa statik import bundle'i cokertiyor
+      .then(() => require('ffmpeg-kit-react-native') as FFmpegKitModule)
+      .catch(() => null);
+  }
+  return ffmpegKitPromise;
+}
+
+/**
+ * Kaydedilen videoyu [startMs, endMs) araligina kirpar.
+ *
+ * Çıktı cache'e `trim-*.mp4` olarak yazılır; `-ss/-to` girdi tarafında
+ * verildiği için sadece gerekli segment decode edilir, ses AAC 128k ile
+ * yeniden kodlanır. Başarısızlıkta veya ffmpeg-kit yokluğunda `null`
+ * döner — çağıran taraf orijinal dosyayla devam edebilir.
+ */
+export async function trimVideo(
+  uri: string,
+  startMs: number,
+  endMs: number,
+): Promise<{ uri: string; durationMs: number } | null> {
+  const ffmpeg = await loadFFmpegKit();
+  const fs = await loadLegacyFileSystem();
+  if (!ffmpeg || !fs?.cacheDirectory) {
+    return null;
+  }
+  const safeStart = Math.max(0, startMs);
+  const safeEnd = Math.max(safeStart + 250, endMs);
+  const input = uri.replace(/^file:\/\//, '');
+  const output = `${fs.cacheDirectory}trim-${Date.now()}.mp4`;
+  try {
+    const session = await runExclusiveNativeVideo(() =>
+      ffmpeg.FFmpegKit.executeWithArguments([
+        '-y',
+        '-ss',
+        (safeStart / 1000).toFixed(3),
+        '-to',
+        (safeEnd / 1000).toFixed(3),
+        '-i',
+        input,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '23',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k',
+        '-movflags',
+        '+faststart',
+        output,
+      ]),
+    );
+    const returnCode = await session.getReturnCode();
+    if (!returnCode || !returnCode.isValueSuccess()) {
+      return null;
+    }
+    const info = await fs.getInfoAsync(output);
+    if (!info.exists) {
+      return null;
+    }
+    return { uri: output, durationMs: safeEnd - safeStart };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Videonun ses parcasini ffmpeg `-an` ile kaldirir (stream copy —
+ * yeniden kodlama yok, milisaniyeler surer). Basarisizlıkta `null`.
+ */
+export async function muteVideoAudio(uri: string): Promise<{ uri: string } | null> {
+  const ffmpeg = await loadFFmpegKit();
+  const fs = await loadLegacyFileSystem();
+  if (!ffmpeg || !fs?.cacheDirectory) {
+    return null;
+  }
+  const input = uri.replace(/^file:\/\//, '');
+  const output = `${fs.cacheDirectory}mute-${Date.now()}.mp4`;
+  try {
+    const session = await runExclusiveNativeVideo(() =>
+      ffmpeg.FFmpegKit.executeWithArguments([
+        '-y',
+        '-i',
+        input,
+        '-c',
+        'copy',
+        '-an',
+        output,
+      ]),
+    );
+    const returnCode = await session.getReturnCode();
+    if (!returnCode || !returnCode.isValueSuccess()) {
+      return null;
+    }
+    const info = await fs.getInfoAsync(output);
+    if (!info.exists) {
+      return null;
+    }
+    return { uri: output };
   } catch {
     return null;
   }

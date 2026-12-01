@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,6 +25,7 @@ import {
 } from '@/components/ui';
 import { MarkdownView } from '@/features/blog/components/MarkdownView';
 import { CommentsSheet } from '@/features/comments/components/CommentsSheet';
+import { prefetchComments } from '@/features/comments/prefetch';
 import { MediaViewer, type ViewerMedia } from '@/features/feed/components/MediaViewer';
 import {
   usePost,
@@ -77,6 +79,7 @@ export function NewsReaderScreen({
 }) {
   const { theme } = useTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { openReport } = useReportSheet();
   const { height: viewportHeight, width: viewportWidth } = useWindowDimensions();
   const post = usePost(detail.post_id);
@@ -596,7 +599,10 @@ export function NewsReaderScreen({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Yorumları aç, ${commentCount} yorum`}
-          onPress={() => setCommentsOpen(true)}
+          onPress={() => {
+            prefetchComments(queryClient, 'post', detail.post_id);
+            setCommentsOpen(true);
+          }}
           style={styles.action}
         >
           <Ionicons name="chatbubble-outline" size={20} color={theme.colors.textSecondary} />

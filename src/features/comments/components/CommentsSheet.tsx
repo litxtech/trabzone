@@ -38,7 +38,7 @@ import {
   useToggleCommentLike,
   useUpdateComment,
 } from '../hooks/use-comments';
-import { commentDeepLink } from '../links';
+import { commentDeepLink, openSafeLink } from '../links';
 import {
   commentQueryKeys,
   type CommentContentType,
@@ -51,6 +51,14 @@ import { CommentComposer, type ReplyTarget } from './CommentComposer';
 import { CommentRow } from './CommentRow';
 import { CommentSkeleton } from './CommentSkeleton';
 import { ThreadShareStudio } from './ThreadShareStudio';
+
+/**
+ * Yorum kartı bir React Native Modal'ıdır. Modal açıkken ikinci bir Modal
+ * (uygulama içi tarayıcı) veya ekran itme, Android'de yeni pencereyi kartın
+ * altında bırakıp dokunuşları yutuyor; profil/link "donmuş" gibi görünüyordu.
+ * Bu yüzden kart kapandıktan kısa bir süre sonra eylem çalıştırılır.
+ */
+const SHEET_DISMISS_MS = 380;
 
 type Row =
   | { kind: 'comment'; key: string; comment: CommentNode; depth: 0 | 1 }
@@ -451,9 +459,26 @@ export function CommentsSheet({
     (username: string) => {
       resetOverlays();
       onClose();
-      router.push(`/profile/${username}` as never);
+      setTimeout(() => {
+        router.push(`/profile/${username}` as never);
+      }, SHEET_DISMISS_MS);
     },
     [onClose, resetOverlays, router],
+  );
+
+  /**
+   * Yorumdaki bağlantıyı (metin içi ya da önizleme kartı) açar. Tarayıcı
+   * kartı ayrı bir Modal olduğu için önce yorum kartı kapanır.
+   */
+  const openCommentLink = useCallback(
+    (href: string) => {
+      resetOverlays();
+      onClose();
+      setTimeout(() => {
+        void openSafeLink(href);
+      }, SHEET_DISMISS_MS);
+    },
+    [onClose, resetOverlays],
   );
 
   // Avatar/isim dokunuşu önizleme sheet'i yerine doğrudan tam profil açar.
@@ -687,6 +712,7 @@ export function CommentsSheet({
                       onMenu={openMenu}
                       onOpenProfile={openProfile}
                       onOpenMedia={openMedia}
+                      onOpenLink={openCommentLink}
                     />
                   );
                 }}

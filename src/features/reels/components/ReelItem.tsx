@@ -8,6 +8,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-nat
 
 import { ActionSheet, AppImage, AppText, Avatar } from '@/components/ui';
 import { useToggleFollow } from '@/features/profile/hooks/use-follow';
+import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
 import { useBlockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
@@ -120,6 +121,7 @@ export const ReelItem = memo(function ReelItem({
   const [statsOpen, setStatsOpen] = useState(false);
   const [likersOpen, setLikersOpen] = useState(false);
   const [following, setFollowing] = useState(reel.following_author);
+  const isAdmin = useIsAdmin();
 
   // Tekil görüntüleme yalnızca video gerçekten oynarken ve yönetici eşiği
   // kadar (varsayılan 2 sn) kesintisiz oynatıldığında kaydedilir. Duraklatma,
@@ -265,7 +267,9 @@ export const ReelItem = memo(function ReelItem({
         <VideoView
           player={player}
           style={StyleSheet.absoluteFill}
-          contentFit="cover"
+          // 'cover' videoyu ekranı doldurmak için kırpıyordu; 'contain' tüm
+          // kareyi gösterir, kenarlarda siyah bant kalır (arka plan zaten siyah).
+          contentFit="contain"
           nativeControls={false}
           allowsPictureInPicture={false}
           // Drawer/sekme kapsayicisi donusum uyguladigi icin SurfaceView bazi
@@ -278,6 +282,7 @@ export const ReelItem = memo(function ReelItem({
         <AppImage
           source={{ uri: posterUri }}
           style={StyleSheet.absoluteFill}
+          contentFit="contain"
           recycleKey={reel.id}
         />
       ) : !posterUri && showPoster ? (
@@ -530,6 +535,16 @@ export const ReelItem = memo(function ReelItem({
                   },
                 ]
             : [
+                ...(isAdmin
+                  ? [
+                      {
+                        key: 'stats',
+                        label: 'Video istatistikleri',
+                        icon: 'eye-outline' as const,
+                        description: 'Tekil görüntüleme ve görüntüleyenler',
+                      },
+                    ]
+                  : []),
                 { key: 'profile', label: 'Profili görüntüle', icon: 'person-outline' as const },
                 {
                   key: 'block',
@@ -576,7 +591,7 @@ export const ReelItem = memo(function ReelItem({
         }}
       />
 
-      {reel.is_mine ? (
+      {reel.is_mine || isAdmin ? (
         <ContentStatsSheet
           visible={statsOpen}
           onClose={() => setStatsOpen(false)}

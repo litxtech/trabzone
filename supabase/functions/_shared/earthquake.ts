@@ -332,7 +332,9 @@ export function expoMessage(item: PushItem) {
     data: item.data ?? {},
     // Android'de ses kanaldan gelir; yük "default" taşırsa expo-notifications
     // bunu özel ses dosyası sanıp hata loglar (bkz. push-dispatch).
-    sound: isAndroid ? undefined : item.sound ? 'default' : null,
+    // iOS'ta özel ses dosya adı gönderilir; dosya uygulama paketine
+    // `sounds` config'i ile gömülüdür (assets/sounds/earthquake_alert.wav).
+    sound: isAndroid ? undefined : item.sound ? 'earthquake_alert.wav' : null,
     priority: item.priority === 'high' ? 'high' : 'default',
     channelId: item.priority === 'high' ? 'earthquake-important' : 'earthquake',
     ttl: item.is_test ? 600 : 3600,

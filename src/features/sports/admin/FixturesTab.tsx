@@ -8,6 +8,7 @@ import { SettingSwitch, useReasonAction } from '@/features/earthquake/admin/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from '@/utils/router';
 
+import { POLL_ACTION_COPY, POLL_STATUS_META, pollUiActions } from '../poll-admin';
 import { eventLabel, matchTitle, minuteLabel, scoreText, statusLine } from '../utils/format';
 import {
   invokeSportsWorker,
@@ -17,7 +18,9 @@ import {
   useSportsAdminFixtures,
   useSportsAdminMutation,
   useSportsAdminPolls,
+  useSportsAdminPollScopes,
   type AdminFixture,
+  type AdminPoll,
 } from './api';
 import { authorLabel, fmtTime, ListRow, Muted, sharedStyles, StatusBadge } from './shared';
 
@@ -39,7 +42,7 @@ const TEST_STEPS: { key: string; label: string }[] = [
   { key: 'postpone', label: 'Ertele' },
 ];
 
-export function FixturesTab({ canData, canModerate }: { canData: boolean; canModerate: boolean }) {
+export function FixturesTab({ canData, canModerate, canPolls, canManagePolls }: { canData: boolean; canModerate: boolean; canPolls: boolean; canManagePolls: boolean }) {
   const toast = useAdminToast();
   const [scope, setScope] = useState<Scope>('recent');
   const [search, setSearch] = useState('');
@@ -107,7 +110,7 @@ export function FixturesTab({ canData, canModerate }: { canData: boolean; canMod
         ))
       )}
 
-      {selected != null ? <FixtureDetail id={selected} canData={canData} canModerate={canModerate} onDeleted={() => setSelected(null)} /> : null}
+      {selected != null ? <FixtureDetail id={selected} canData={canData} canModerate={canModerate} canPolls={canPolls} canManagePolls={canManagePolls} onDeleted={() => setSelected(null)} /> : null}
     </View>
   );
 }
@@ -139,11 +142,15 @@ function FixtureDetail({
   id,
   canData,
   canModerate,
+  canPolls,
+  canManagePolls,
   onDeleted,
 }: {
   id: number;
   canData: boolean;
   canModerate: boolean;
+  canPolls: boolean;
+  canManagePolls: boolean;
   onDeleted: () => void;
 }) {
   const router = useRouter();
@@ -383,7 +390,7 @@ function FixtureDetail({
         )}
       </AdminSection>
 
-      {canModerate ? <PollsAdmin fixtureId={id} /> : null}
+      {canModerate || canPolls ? <PollsAdmin fixtureId={id} canManagePolls={canManagePolls} /> : null}
 
       {canModerate ? (
         <AdminSection title="Bağlı haber" subtitle="Herkese açık bir Trabzone Haber gönderisini bu maça bağla.">
@@ -463,11 +470,12 @@ function FixtureDetail({
   );
 }
 
-function PollsAdmin({ fixtureId }: { fixtureId: number }) {
+function PollsAdmin({ fixtureId, canManagePolls }: { fixtureId: number; canManagePolls: boolean }) {
   const { ask, dialog } = useReasonAction();
   const polls = useSportsAdminPolls(fixtureId);
   const create = useSportsAdminMutation(sportsAdminApi.createPoll);
   const pollAction = useSportsAdminMutation(sportsAdminApi.pollAction);
+  const deleteReview = useSportsAdminMutation(sportsAdminApi.pollDeleteReview);
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState('');
   const [allowChange, setAllowChange] = useState(false);
@@ -478,48 +486,98 @@ function PollsAdmin({ fixtureId }: { fixtureId: number }) {
     .map((item) => item.trim())
     .filter(Boolean);
 
+  const pollNote = (poll: AdminPoll) =>
+    [
+      poll.end_reason === 'manual_end' ? 'erken bitirildi' : null,
+      poll.end_reason === 'expired' ? 'süresi doldu' : null,
+      poll.paused_at ? `duraklatıldı ${fmtTime(poll.paused_at)}` : null,
+      poll.hidden_reason ? `gizleme: ${poll.hidden_reason}` : null,
+      poll.cancelled_reason ? `iptal: ${poll.cancelled_reason}` : null,
+      poll.deletion_reason ? `silme talebi: ${poll.deletion_reason}` : null,
+      poll.deleted_at ? `silindi ${fmtTime(poll.deleted_at)}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
   return (
+    <>
     <AdminSection title="Anketler" subtitle="Kullanıcı başına tek oy veritabanında zorunludur. Bahis veya ödül yoktur.">
       {dialog}
-      {(polls.data ?? []).map((poll) => (
-        <ListRow key={poll.id}>
-          <View style={sharedStyles.rowLine}>
-            <AppText variant="label" style={sharedStyles.flex}>
-              {poll.question}
-            </AppText>
-            <StatusBadge status={poll.status} />
-            {poll.auto_key ? <Badge label="Otomatik" tone="neutral" /> : null}
-          </View>
-          <Muted>
-            {poll.real_total} oy · {poll.changed_votes} değiştirilmiş · {poll.new_account_votes} yeni hesap oyu · sonuç görünürlüğü{' '}
-            {poll.results_visibility} · {poll.allow_change ? 'oy değiştirilebilir' : 'oy değiştirilemez'}
-          </Muted>
-          {poll.real_options.map((option) => (
-            <AppText key={option.id} variant="caption">
-              {option.label}: {option.votes}
-            </AppText>
-          ))}
-          <View style={sharedStyles.actions}>
-            {(['close', 'disable', 'activate'] as const)
-              .filter((name) => (name === 'activate' ? poll.status !== 'active' : poll.status === 'active'))
-              .map((name) => (
+      {polls.isError ? <Muted>{polls.error.message}</Muted> : null}
+      {(polls.data ?? []).map((poll) => {
+        const meta = POLL_STATUS_META[poll.status] ?? { label: poll.status, tone: 'neutral' as const };
+        return (
+          <ListRow key={poll.id}>
+            <View style={sharedStyles.rowLine}>
+              <AppText variant="label" style={sharedStyles.flex}>
+                {poll.question}
+              </AppText>
+              <Badge label={meta.label} tone={meta.tone} />
+              {poll.auto_key ? <Badge label="Otomatik" tone="neutral" /> : null}
+            </View>
+            <Muted>
+              {poll.real_total} oy · {poll.changed_votes} değiştirilmiş · {poll.new_account_votes} yeni hesap oyu · sonuç görünürlüğü{' '}
+              {poll.results_visibility} · {poll.allow_change ? 'oy değiştirilebilir' : 'oy değiştirilemez'}
+            </Muted>
+            {pollNote(poll) ? <Muted>{pollNote(poll)}</Muted> : null}
+            {poll.real_options.map((option) => (
+              <AppText key={option.id} variant="caption">
+                {option.label}: {option.votes}
+              </AppText>
+            ))}
+            <View style={sharedStyles.actions}>
+              {pollUiActions(poll.status).map((item) => (
                 <Button
-                  key={name}
-                  label={{ close: 'Kapat', disable: 'Devre dışı', activate: 'Etkinleştir' }[name]}
+                  key={item.key}
+                  label={item.label}
                   size="sm"
-                  variant="outline"
+                  variant={item.destructive ? 'danger' : 'outline'}
                   fullWidth={false}
                   onPress={() =>
                     ask({
-                      title: 'Anket durumu değiştirilsin mi?',
-                      run: (reason) => pollAction.mutateAsync({ id: poll.id, action: name, reason }),
+                      title: POLL_ACTION_COPY[item.action]?.title ?? 'Anket durumu değiştirilsin mi?',
+                      description: POLL_ACTION_COPY[item.action]?.description,
+                      destructive: item.destructive,
+                      run: (reason) => pollAction.mutateAsync({ id: poll.id, action: item.action, reason }),
                     })
                   }
                 />
               ))}
-          </View>
-        </ListRow>
-      ))}
+              {poll.status === 'deletion_requested' && canManagePolls ? (
+                <>
+                  <Button
+                    label="Silme talebini onayla"
+                    size="sm"
+                    variant="danger"
+                    fullWidth={false}
+                    onPress={() =>
+                      ask({
+                        title: 'Silme talebi onaylansın mı?',
+                        description: 'Anket kalıcı olarak silinecek (soft delete). Oy ve yorum kayıtları veri saklama kuralları gereği korunur. Bu işlem ikinci onaydır ve geri alınamaz.',
+                        destructive: true,
+                        run: (reason) => deleteReview.mutateAsync({ id: poll.id, decision: 'approve', reason, confirm: true }),
+                      })
+                    }
+                  />
+                  <Button
+                    label="Talebi reddet"
+                    size="sm"
+                    variant="outline"
+                    fullWidth={false}
+                    onPress={() =>
+                      ask({
+                        title: 'Silme talebi reddedilsin mi?',
+                        description: 'Anket talep öncesi durumuna döner.',
+                        run: (reason) => deleteReview.mutateAsync({ id: poll.id, decision: 'reject', reason }),
+                      })
+                    }
+                  />
+                </>
+              ) : null}
+            </View>
+          </ListRow>
+        );
+      })}
       <TextField label="Yeni anket sorusu" value={question} onChangeText={setQuestion} maxLength={200} />
       <TextField label="Seçenekler (her satıra bir)" value={options} onChangeText={setOptions} multiline />
       <TextField
@@ -560,6 +618,77 @@ function PollsAdmin({ fixtureId }: { fixtureId: number }) {
               setQuestion('');
               setOptions('');
               setClosesIn('');
+            },
+          })
+        }
+      />
+    </AdminSection>
+      {canManagePolls ? <PollScopeAdmin fixtureId={fixtureId} /> : null}
+    </>
+  );
+}
+
+function PollScopeAdmin({ fixtureId }: { fixtureId: number }) {
+  const { ask, dialog } = useReasonAction();
+  const scopes = useSportsAdminPollScopes(fixtureId, true);
+  const scopeSet = useSportsAdminMutation(sportsAdminApi.pollScopeSet);
+  const [username, setUsername] = useState('');
+
+  return (
+    <AdminSection
+      title="Sayfa anket yetkilileri"
+      subtitle="page_manager rolündeki kullanıcılar yalnızca burada yetkilendirildikleri maç sayfalarının anketlerini yönetebilir."
+    >
+      {dialog}
+      {(scopes.data ?? []).length === 0 ? <Muted>Yetkili yok.</Muted> : null}
+      {(scopes.data ?? []).map((scope) => (
+        <ListRow key={scope.user?.id ?? scope.granted_at}>
+          <View style={sharedStyles.rowLine}>
+            <AppText variant="label" style={sharedStyles.flex}>
+              {authorLabel(scope.user)}
+            </AppText>
+            <Button
+              label="Kaldır"
+              size="sm"
+              variant="outline"
+              fullWidth={false}
+              onPress={() =>
+                ask({
+                  title: 'Sayfa yetkisi kaldırılsın mı?',
+                  destructive: true,
+                  run: (reason) =>
+                    scopeSet.mutateAsync({ username: scope.user?.username ?? '', fixture: fixtureId, add: false, reason }),
+                })
+              }
+            />
+          </View>
+          <Muted>
+            {fmtTime(scope.granted_at)}
+            {scope.granted_by ? ` · veren: ${authorLabel(scope.granted_by)}` : ''}
+            {scope.reason ? ` · “${scope.reason}”` : ''}
+          </Muted>
+        </ListRow>
+      ))}
+      <TextField
+        label="Kullanıcı adı"
+        value={username}
+        onChangeText={setUsername}
+        autoCapitalize="none"
+        placeholder="@kullanici"
+      />
+      <Button
+        label="Sayfa yetkisi ver"
+        size="sm"
+        fullWidth={false}
+        disabled={username.trim().length < 2}
+        loading={scopeSet.isPending}
+        onPress={() =>
+          ask({
+            title: 'Sayfa anket yetkisi verilsin mi?',
+            description: 'Kullanıcının page_manager rolü olması gerekir; yetki yalnızca bu maç sayfasını kapsar.',
+            run: async (reason) => {
+              await scopeSet.mutateAsync({ username: username.trim(), fixture: fixtureId, add: true, reason });
+              setUsername('');
             },
           })
         }

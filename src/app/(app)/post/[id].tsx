@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
@@ -6,6 +7,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Screen, ScreenHeader, Skeleton } from '@/components/ui';
 import { CommentsSheet } from '@/features/comments/components/CommentsSheet';
+import { prefetchComments } from '@/features/comments/prefetch';
 import { PostCard } from '@/features/feed/components/PostCard';
 import { usePost } from '@/features/feed/hooks/use-feed';
 import { NewsReaderScreen } from '@/features/news/components/NewsReaderScreen';
@@ -17,6 +19,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 export default function PostDetailScreen() {
   const { theme } = useTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ id: string; comment?: string }>();
   const postId = typeof params.id === 'string' ? params.id : '';
   const initialCommentId = typeof params.comment === 'string' ? params.comment : undefined;
@@ -75,7 +78,10 @@ export default function PostDetailScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Yorumları aç, ${post.data.comment_count} yorum`}
-            onPress={() => setCommentsOpen(true)}
+            onPress={() => {
+              prefetchComments(queryClient, 'post', post.data?.id ?? '');
+              setCommentsOpen(true);
+            }}
             style={({ pressed }) => [
               styles.commentCta,
               {

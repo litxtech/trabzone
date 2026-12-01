@@ -4,6 +4,7 @@ import { fail, ok, type Result } from '@/utils/result';
 
 import type {
   AdminViewAnalytics,
+  ContentViewersResult,
   ViewContentType,
   ViewCountResult,
   ViewRegisterResult,
@@ -117,6 +118,26 @@ export async function fetchOwnViewStats(
     return fail(rpcError(error));
   }
   return ok((data as ViewOwnerStats | null) ?? null);
+}
+
+/**
+ * İçeriği görüntüleyen hesaplar — yalnızca `report.view` yetkisi olan
+ * yöneticiler için. Sunucu sahiplik/görünürlük kontrolü yapmaz.
+ */
+export async function fetchContentViewers(
+  type: ViewContentType,
+  id: string,
+  limit = 60,
+): Promise<Result<ContentViewersResult>> {
+  const { data, error } = await supabase.rpc('content_view_viewers', {
+    p_content_type: type,
+    p_content_id: id,
+    p_limit: limit,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok((data as ContentViewersResult | null) ?? { items: [] });
 }
 
 export async function fetchAdminViewAnalytics(): Promise<Result<AdminViewAnalytics>> {

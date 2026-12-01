@@ -6,10 +6,12 @@ import {
   changeUsername,
   fetchMyPrivacySettings,
   fetchUsernameChangeStatus,
+  updateMyGender,
   updateMyPrivacySettings,
   updateMyProfile,
   type PrivacySettings,
   type Profile,
+  type ProfileGender,
   type ProfilePatch,
   type UsernameChangeStatus,
 } from '../services/profile-service';
@@ -47,6 +49,21 @@ export function useUpdateProfile() {
       void queryClient.invalidateQueries({ queryKey: profileQueryKeys.me });
       void queryClient.invalidateQueries({ queryKey: ['profile-view'] });
       void queryClient.invalidateQueries({ queryKey: ['social', 'suggested'] });
+    },
+  });
+}
+
+export function useUpdateGender() {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, ProfileGender | null>({
+    mutationFn: async (gender) => {
+      const result = await updateMyGender(gender);
+      if (!result.ok) {
+        throw result.error;
+      }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['my-gender'] });
     },
   });
 }

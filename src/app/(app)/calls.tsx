@@ -11,6 +11,9 @@ import {
 } from 'react-native';
 
 import { ActionSheet, AppText, Avatar, IconButton, Screen, ScreenHeader, QuickRefreshControl } from '@/components/ui';
+import { callPermissionsGranted } from '@/features/calls/call-permissions';
+import { CallPermissionSheet } from '@/features/calls/components/CallPermissionSheet';
+import type { CallKind } from '@/features/calls/call-permissions';
 import { useActiveCall } from '@/features/calls/active-call-context';
 import {
   flattenCallHistory,
@@ -44,6 +47,7 @@ export default function CallHistoryScreen() {
 
   const [menuTarget, setMenuTarget] = useState<CallHistoryItem | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [pendingCall, setPendingCall] = useState<{ conversationId: string; kind: CallKind } | null>(null);
 
   const items = useMemo(() => flattenCallHistory(history.data), [history.data]);
 
@@ -90,18 +94,30 @@ export default function CallHistoryScreen() {
     );
   };
 
-  const redial = (item: CallHistoryItem, kind: 'audio' | 'video') => {
-    if (activeCall.hasActiveCall) {
-      Alert.alert('Devam eden arama', 'Önce mevcut aramayı bitirmelisin.');
-      return;
-    }
+  const beginRedial = (conversationId: string, kind: CallKind) => {
     startCall.mutate(
-      { conversationId: item.conversation_id, kind },
+      { conversationId, kind },
       {
         onSuccess: ({ id }) => activeCall.open(id),
         onError: (error) => Alert.alert('Arama başlatılamadı', error.message),
       },
     );
+  };
+
+  const redial = (item: CallHistoryItem, kind: CallKind) => {
+    if (activeCall.hasActiveCall) {
+      Alert.alert('Devam eden arama', 'Önce mevcut aramayı bitirmelisin.');
+      return;
+    }
+    void callPermissionsGranted(kind)
+      .then((granted) => {
+        if (granted) {
+          beginRedial(item.conversation_id, kind);
+        } else {
+          setPendingCall({ conversationId: item.conversation_id, kind });
+        }
+      })
+      .catch(() => setPendingCall({ conversationId: item.conversation_id, kind }));
   };
 
   const toggleBlock = (item: CallHistoryItem) => {
@@ -304,6 +320,19 @@ export default function CallHistoryScreen() {
               onSuccess: () => haptics.selection(),
               onError: (error) => Alert.alert('Kayıt silinemedi', error.message),
             });
+          }
+        }}
+      />
+
+      <CallPermissionSheet
+        visible={pendingCall !== null}
+        kind={pendingCall?.kind ?? 'audio'}
+        onClose={() => setPendingCall(null)}
+        onProceed={() => {
+          const pending = pendingCall;
+          setPendingCall(null);
+          if (pending) {
+            beginRedial(pending.conversationId, pending.kind);
           }
         }}
       />

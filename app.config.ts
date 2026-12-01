@@ -94,7 +94,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Trabzone',
   slug: 'trabzone',
   owner: 'trabzone',
-  version: '1.1.0',
+  version: '1.1.1',
   orientation: 'portrait',
   scheme: APP_SCHEME,
   userInterfaceStyle: 'automatic',
@@ -102,7 +102,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   assetBundlePatterns: ['**/*'],
   ios: {
     bundleIdentifier: BUNDLE_ID,
-    buildNumber: '1',
+    buildNumber: '2',
     supportsTablet: false,
     usesAppleSignIn: APPLE_NATIVE_SIGNIN_ENABLED,
     // Yalnızca ilgili yetki hazır olduğunda eklenir (yukarıdaki nota bakın).
@@ -111,6 +111,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       : {}),
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
+      // Ses odası / canlı yayın arka planda da dinlenebilsin (LiveKit ses).
+      UIBackgroundModes: ['audio'],
       NSCameraUsageDescription:
         'Trabzone, profil fotoğrafı, gönderi ve görüntülü arama için kameranı kullanır.',
       NSMicrophoneUsageDescription:
@@ -127,7 +129,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: BUNDLE_ID,
-    versionCode: 1,
+    versionCode: 2,
     googleServicesFile: GOOGLE_SERVICES_FILE,
     predictiveBackGestureEnabled: true,
     // Paylaşım bağlantıları `/p/*` altında toplanır; diğer web sayfaları
@@ -219,6 +221,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         defaultChannel: 'social',
         mode: NOTIFICATIONS_MODE,
         enableBackgroundRemoteNotifications: false,
+        // Özel bildirim sesleri: deprem uyarıları bu dosyayı çalar.
+        // Android'de res/raw, iOS'ta uygulama paketine kopyalanır.
+        sounds: ['./assets/sounds/earthquake_alert.wav'],
       },
     ],
     [
@@ -253,6 +258,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     './plugins/with-mapbox-android',
+    // ffmpeg-kit emekliye ayrildi: iOS pod indirme URL'si 404, Android AAR'i
+    // Maven Central'dan silindi. Podfile/Gradle yamalari calisan aynalara
+    // yonlendirir (bkz. plugins/with-ffmpeg-kit-fix.js).
+    './plugins/with-ffmpeg-kit-fix',
     // LiveKit (sesli/görüntülü arama). WebRTC çekirdeği native derleme gerektirir;
     // Expo Go yerine development build kullanılır.
     '@livekit/react-native-expo-plugin',

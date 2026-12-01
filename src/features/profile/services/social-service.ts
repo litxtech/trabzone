@@ -1,5 +1,6 @@
 import { appError } from '@/services/errors';
 import { supabase } from '@/services/supabase/client';
+import type { ProfileLink } from '@/features/profile/services/profile-service';
 import { fail, ok, type Result } from '@/utils/result';
 
 export type DirectoryProfile = {
@@ -157,6 +158,7 @@ export type ProfileView = {
   city: string | null;
   district: string | null;
   website: string | null;
+  links?: ProfileLink[] | null;
   avatar_path: string | null;
   cover_path: string | null;
   is_verified: boolean;

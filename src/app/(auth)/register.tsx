@@ -188,7 +188,7 @@ function RegisterScreen() {
               onChangeText={field.onChange}
               onBlur={field.onBlur}
               error={fieldState.error?.message}
-              hint="13 yaşından küçük hesaplar oluşturulamaz."
+              hint="İsteğe bağlı · 13 yaşından küçük hesaplar oluşturulamaz."
               keyboardType="numbers-and-punctuation"
               maxLength={10}
               textContentType="birthdate"

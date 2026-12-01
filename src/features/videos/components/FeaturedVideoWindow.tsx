@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppImage, AppText, Avatar, TextField } from '@/components/ui';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -263,6 +264,7 @@ function FeaturedFullscreenPlayer({
   const [uiHidden, setUiHidden] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
+  const isAdmin = useIsAdmin();
   const [uiNonce, setUiNonce] = useState(0);
 
   // Beğeni/kaydetme durumu için detay kaydı; liste kartında `liked` yok.
@@ -312,7 +314,7 @@ function FeaturedFullscreenPlayer({
     const start = touchStart.current;
     touchStart.current = null;
     const wasSwipe = swipeUp.current;
-    if (!start || !wasSwipe || !d?.is_mine) {
+    if (!start || !wasSwipe || !(d?.is_mine || isAdmin)) {
       return;
     }
     const dx = event.nativeEvent.pageX - start.x;
@@ -568,7 +570,7 @@ function FeaturedFullscreenPlayer({
         locked={d?.comments_locked}
         onClose={() => setCommentsOpen(false)}
       />
-      {d?.is_mine ? (
+      {d?.is_mine || isAdmin ? (
         <VideoViewersSheet
           videoId={viewersOpen ? video.id : null}
           visible={viewersOpen}

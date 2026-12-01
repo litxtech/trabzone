@@ -796,7 +796,7 @@ begin
 
                   peer.username,
 
-                  'Trabzone Ãœyesi'
+                  'Trabzone Üyesi'
 
                 )
 

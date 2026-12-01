@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, AppText, Avatar, Button, IconButton, Skeleton } from '@/components/ui';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
 import { listingShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
@@ -158,6 +159,7 @@ export default function MarketListingDetailScreen() {
   const detail = query.data;
   const listing = detail?.listing;
   const seller = detail?.seller;
+  const isAdmin = useIsAdmin();
   const viewCount = useContentViewCount({
     type: 'marketplace_listing',
     id: listingId || null,
@@ -356,6 +358,16 @@ export default function MarketListingDetailScreen() {
         { key: 'delete', label: 'İlanı sil', icon: 'trash-outline' as const, destructive: true },
       ]
     : [
+        ...(isAdmin
+          ? [
+              {
+                key: 'stats',
+                label: 'İlan istatistikleri',
+                icon: 'eye-outline' as const,
+                description: 'Tekil görüntüleme ve görüntüleyenler',
+              },
+            ]
+          : []),
         { key: 'share', label: 'Paylaş', icon: 'share-social-outline' as const },
         {
           key: 'report',
@@ -900,7 +912,7 @@ export default function MarketListingDetailScreen() {
         }}
       />
 
-      {listing.is_mine ? (
+      {listing.is_mine || isAdmin ? (
         <ContentStatsSheet
           visible={statsOpen}
           onClose={() => setStatsOpen(false)}

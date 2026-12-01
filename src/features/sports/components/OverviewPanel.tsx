@@ -22,22 +22,45 @@ function pollPolicy(poll: Poll): string {
   return `${change} · ${visibility}`;
 }
 
+const POLL_STATE_LABEL: Record<Poll['state'], string> = {
+  draft: 'Taslak',
+  disabled: 'Kapalı',
+  scheduled: 'Yakında',
+  active: 'Açık',
+  paused: 'Duraklatıldı',
+  completed: 'Tamamlandı',
+  cancelled: 'İptal edildi',
+  hidden: 'Gizli',
+  deleted: 'Silindi',
+};
+
 function PollCard({ poll, fixtureId }: { poll: Poll; fixtureId: number }) {
   const { theme } = useTheme();
   const session = useSession();
   const vote = useVotePoll(fixtureId);
   const [error, setError] = useState<string | null>(null);
   const canVote = poll.state === 'active' && Boolean(session?.user) && (poll.my_vote == null || poll.allow_change);
+  const stateColor = poll.state === 'active' ? 'success' : poll.state === 'paused' ? 'warning' : 'textTertiary';
 
   return (
     <SectionCard
       title={poll.question}
       right={
-        <AppText variant="caption" color={poll.state === 'active' ? 'success' : 'textTertiary'}>
-          {poll.state === 'active' ? 'Açık' : poll.state === 'scheduled' ? 'Yakında' : 'Kapandı'}
+        <AppText variant="caption" color={stateColor}>
+          {POLL_STATE_LABEL[poll.state] ?? 'Kapandı'}
         </AppText>
       }
     >
+      {poll.state === 'cancelled' ? (
+        <AppText variant="caption" color="textSecondary">
+          Bu anket iptal edildi; sonuç açıklanmayacak.
+        </AppText>
+      ) : null}
+      {poll.state === 'paused' ? (
+        <AppText variant="caption" color="textSecondary">
+          Oy verme geçici olarak durduruldu.
+        </AppText>
+      ) : null}
       {poll.options.map((option) => {
         const mine = poll.my_vote === option.id;
         const pct = poll.results_visible ? (option.pct ?? 0) : null;

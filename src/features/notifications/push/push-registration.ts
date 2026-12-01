@@ -49,15 +49,29 @@ export type PushRegistrationResult =
  * HIGH önemli kanallar uygulama arka plandayken de başlık (heads-up) olarak
  * görünür; bu yüzden günlük ve zamana duyarlı türler HIGH'dır.
  */
-const CHANNELS = [
+type ChannelDef = {
+  id: string;
+  name: string;
+  description: string;
+  importance: 'HIGH' | 'DEFAULT';
+  /** Android kanal sesi: `res/raw` altındaki özel ses dosyası. */
+  sound?: string;
+};
+
+const CHANNELS: ChannelDef[] = [
   { id: 'social', name: 'Sosyal etkileşimler', description: 'Beğeni, yorum, takip ve davetler', importance: 'DEFAULT' },
   { id: 'messages', name: 'Mesajlar', description: 'Sohbet ve pazaryeri mesajları', importance: 'HIGH' },
   { id: 'alerts', name: 'Sipariş, destek ve güvenlik', description: 'Sipariş, destek, güvenlik ve yolculuk bildirimleri', importance: 'HIGH' },
   { id: 'pharmacy', name: 'Nöbetçi eczane', description: 'Günlük nöbetçi eczane duyuruları', importance: 'HIGH' },
-  { id: 'earthquake', name: 'Deprem bildirimleri', description: 'Trabzone Deprem Merkezi kayıt bildirimleri', importance: 'DEFAULT' },
-  { id: 'earthquake-important', name: 'Önemli deprem kayıtları', description: 'Büyüklüğü 4,0 ve üzeri deprem kayıtları', importance: 'HIGH' },
+  { id: 'earthquake', name: 'Deprem bildirimleri', description: 'Trabzone Deprem Merkezi kayıt bildirimleri', importance: 'DEFAULT', sound: 'earthquake_alert.wav' },
+  { id: 'earthquake-important', name: 'Önemli deprem kayıtları', description: 'Büyüklüğü 4,0 ve üzeri deprem kayıtları', importance: 'HIGH', sound: 'earthquake_alert.wav' },
   { id: 'sports', name: 'Trabzonspor maç bildirimleri', description: 'Gol, kart, başlama ve sonuç bildirimleri', importance: 'HIGH' },
-] as const;
+];
+
+/** Özel ses taşıyan kanallar — ses değişikliğinde yeniden yaratılmaları gerekir. */
+const SOUND_CHANNEL_IDS = new Set(CHANNELS.filter((c) => c.sound).map((c) => c.id));
+/** Android kanal sesi oluşturulduktan sonra değiştirilemez; tek seferlik geçiş. */
+const SOUND_MIGRATION_KEY = 'trabzone.push.channelSoundV1';
 
 let channelsReady = false;
 
@@ -71,7 +85,27 @@ export async function ensureNotificationChannels(): Promise<void> {
     // üstelik bu çağrı her açılışta native tarafta hata logu üretiyordu.
     const existing = await Notifications.getNotificationChannelsAsync().catch(() => []);
     const known = new Set((existing ?? []).map((channel) => channel.id));
-    const missing = CHANNELS.filter((channel) => !known.has(channel.id));
+    let missing = CHANNELS.filter((channel) => !known.has(channel.id));
+
+    // Android'de kanal sesi sonradan değiştirilemez: özel sesli kanallar
+    // bir kez silinip yeniden oluşturulur. Bu, o kanallardaki kullanıcı
+    // özelleştirmelerini sıfırlar (önem/ses bizde tanımlı zaten).
+    let soundMigrated = true;
+    try {
+      soundMigrated = (await AsyncStorage.getItem(SOUND_MIGRATION_KEY)) === '1';
+    } catch {
+      soundMigrated = true;
+    }
+    if (!soundMigrated) {
+      for (const id of SOUND_CHANNEL_IDS) {
+        await Notifications.deleteNotificationChannelAsync(id).catch(() => undefined);
+      }
+      const already = new Set(missing.map((channel) => channel.id));
+      missing = [
+        ...missing,
+        ...CHANNELS.filter((channel) => SOUND_CHANNEL_IDS.has(channel.id) && !already.has(channel.id)),
+      ];
+    }
 
     await Promise.all(
       missing.map((channel) =>
@@ -82,13 +116,10 @@ export async function ensureNotificationChannels(): Promise<void> {
             channel.importance === 'HIGH'
               ? Notifications.AndroidImportance.HIGH
               : Notifications.AndroidImportance.DEFAULT,
-          // Sessiz saatler ve tercihler sunucuda uygulanır; kanal tarafında
-          // ek kısıt konmaz, böylece kullanıcı cihaz ayarlarını korur.
-          //
-          // `sound` BİLİNÇLİ olarak verilmez: Android kanalında bu alan bir
-          // ses dosyası adıdır; `'default'` de dosya adı sanıldığı için native
-          // tarafta "Custom sound 'default' not found" hatası basılıyordu.
-          // Alan yokken kanal sistemin varsayılan bildirim sesini kullanır.
+          // Özel ses dosyası `res/raw` altında; SoundResolver uzantıyı atıp
+          // kaynak adını çözer. 'default' yazmak native tarafta "dosya yok"
+          // hatası ürettiği için yalnızca gerçek dosya adı verilir.
+          ...(channel.sound ? { sound: channel.sound } : {}),
           enableVibrate: true,
           // Simge rozeti: destekleyen başlatıcılarda okunmamış sayısını gösterir.
           showBadge: true,
@@ -97,6 +128,13 @@ export async function ensureNotificationChannels(): Promise<void> {
         }),
       ),
     );
+    if (!soundMigrated) {
+      try {
+        await AsyncStorage.setItem(SOUND_MIGRATION_KEY, '1');
+      } catch {
+        // Depolama yoksa geçiş bir sonraki açılışta tekrar dener; zararsız.
+      }
+    }
     channelsReady = true;
   } catch {
     // Kanal oluşturma başarısız olsa da push gönderimi "social" varsayılanına düşer.
@@ -204,7 +242,11 @@ async function storeToken(token: string): Promise<void> {
  * sırasında istek düşebilir. 12 saat içinde aynı token için RPC tekrarlanmaz;
  * eşzamanlı çağrılar tek istekte birleşir.
  */
-export async function registerForPush(options: { prompt: boolean }): Promise<PushRegistrationResult> {
+export async function registerForPush(options: {
+  prompt: boolean;
+  /** Tazelik penceresini atla: öne gelme gibi kurtarma anlarında token'ı hemen yeniden kaydet. */
+  force?: boolean;
+}): Promise<PushRegistrationResult> {
   if (inFlight) return inFlight;
 
   inFlight = (async (): Promise<PushRegistrationResult> => {
@@ -235,8 +277,10 @@ export async function registerForPush(options: { prompt: boolean }): Promise<Pus
     }
 
     const stored = await readStoredToken();
-    const freshInMemory = lastSynced?.token === token && Date.now() - lastSynced.at < RESYNC_AFTER_MS;
-    const freshOnDisk = stored.token === token && Date.now() - stored.syncedAt < RESYNC_AFTER_MS;
+    const freshInMemory =
+      !options.force && lastSynced?.token === token && Date.now() - lastSynced.at < RESYNC_AFTER_MS;
+    const freshOnDisk =
+      !options.force && stored.token === token && Date.now() - stored.syncedAt < RESYNC_AFTER_MS;
     if (freshInMemory || freshOnDisk) {
       lastSynced = { token, at: Date.now() };
       return { ok: true, token };
@@ -271,10 +315,15 @@ export async function registerForPush(options: { prompt: boolean }): Promise<Pus
   return inFlight;
 }
 
-/** Oturum açıkken sessiz tazeleme; hata yutulur (akış bloklanmaz). */
-export async function refreshPushRegistration(): Promise<void> {
+/**
+ * Oturum açıkken sessiz tazeleme; hata yutulur (akış bloklanmaz).
+ * `force: true` tazelik penceresini atlar — uygulama öne geldiğinde sunucuda
+ * `DeviceNotRegistered` ile düşmüş token'ların bir saat beklemeden hemen
+ * yeniden kaydolmasını sağlar.
+ */
+export async function refreshPushRegistration(options?: { force?: boolean }): Promise<void> {
   try {
-    await registerForPush({ prompt: false });
+    await registerForPush({ prompt: false, force: options?.force });
   } catch {
     // Sessiz tazeleme başarısızsa bir sonraki tetikte tekrar denenir.
   }

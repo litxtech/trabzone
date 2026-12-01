@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useCallback, useMemo, useState } from 'react';
@@ -23,6 +24,7 @@ import type { ActivityEntry, VenueActivePerson } from '@/features/activity/types
 import { ActivityCard } from '@/features/activity/components/ActivityCard';
 import { JoinRequestsSheet } from '@/features/activity/components/ActivitySection';
 import { CommentsSheet } from '@/features/feed/components/CommentsSheet';
+import { prefetchComments } from '@/features/comments/prefetch';
 import { PostCard } from '@/features/feed/components/PostCard';
 import { togglePostLike } from '@/features/feed/services/feed-service';
 import type { FeedPost } from '@/features/feed/services/feed-service';
@@ -73,6 +75,7 @@ export default function VenueSocialScreen() {
   const params = useLocalSearchParams<{ id?: string; tab?: string }>();
   const placeId = typeof params.id === 'string' ? params.id : null;
   const router = useRouter();
+  const queryClient = useQueryClient();
   const theme = useThemeTokens();
   const insets = useSafeAreaInsets();
   const keyboardInset = useKeyboardBottomInset();
@@ -386,7 +389,10 @@ export default function VenueSocialScreen() {
           startIndex={viewerIndex}
           width={width}
           onClose={() => setViewerIndex(null)}
-          onComments={(postId) => setCommentsPost(postId)}
+          onComments={(postId) => {
+            prefetchComments(queryClient, 'post', postId);
+            setCommentsPost(postId);
+          }}
           onReport={(item) =>
             openReport({
               targetType: 'post',

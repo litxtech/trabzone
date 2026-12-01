@@ -22,6 +22,7 @@ import { DataTable, type Column } from '@/features/admin/components/DataTable';
 import { MediaThumb, PersonCell } from '@/features/admin/components/Media';
 import { ReasonDialog } from '@/features/admin/components/ReasonDialog';
 import { useAdminToast } from '@/features/admin/components/AdminToast';
+import { ContentViewersList } from '@/features/views/components/ContentViewersList';
 import {
   useAdminComments,
   useAdminPosts,
@@ -358,6 +359,14 @@ function PostDrawer({
                     value={post.report_count}
                     danger={post.report_count > 0}
                   />
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <AppText variant="bodyStrong">Görüntüleyenler</AppText>
+                  <AppText variant="caption" color="textTertiary">
+                    Tekil görüntüleme yapan hesaplar; yalnızca report.view yetkisiyle görünür.
+                  </AppText>
+                  <ContentViewersList type="post" id={post.id} limit={50} />
                 </View>
 
                 <View style={styles.actionGrid}>

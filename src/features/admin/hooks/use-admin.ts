@@ -93,6 +93,15 @@ export function useAdminUserSessions(userId: string | null | undefined) {
   });
 }
 
+export function useAdminOnlineUsers(limit = 50) {
+  return useQuery({
+    queryKey: ['admin', 'online-users', limit],
+    queryFn: async () => unwrap(await admin.fetchOnlineUsers(limit)),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+}
+
 export function useAdminUserAction() {
   const client = useQueryClient();
   return useMutation({

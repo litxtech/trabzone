@@ -71,6 +71,23 @@ export type ViewOwnerStats = {
   series: { date: string; views: number }[];
 };
 
+export type ContentViewer = {
+  user_id: string;
+  username: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  is_verified?: boolean | null;
+  account_status?: string | null;
+  is_self?: boolean;
+  viewed_at: string;
+  surface?: string | null;
+};
+
+export type ContentViewersResult = {
+  items: ContentViewer[];
+};
+
 export type AdminViewTypeBreakdown = {
   content_type: ViewContentType;
   label: string;

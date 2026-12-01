@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -10,8 +10,10 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
 import { useActiveCall, useActiveCallState } from '../active-call-context';
+import { callPermissionsGranted } from '../call-permissions';
 import { formatCallElapsed, isCallFinished } from '../constants';
 import { CallBubble } from './CallBubble';
+import { CallPermissionSheet } from './CallPermissionSheet';
 
 /** Küçültülmüş arama baloncuğu; tam ekran kart ise burada çizilir. */
 export function ActiveCallOverlay() {
@@ -20,9 +22,41 @@ export function ActiveCallOverlay() {
   const { data, media, elapsed, minimized, live, mediaMessage, tokenError, respondPending } =
     useActiveCallState();
   const { close, minimize, hangUp, respond, toggleMic, toggleCamera, retryToken } = useActiveCall();
+  const [permSheetOpen, setPermSheetOpen] = useState(false);
+  const permCheckedFor = useRef<string | null>(null);
 
   const finished = isCallFinished(data?.status);
   const incoming = Boolean(data && !data.is_caller && data.status === 'ringing');
+
+  // Gelen aramada mikrofon/kamera izni yoksa onay kartı arama ekranının
+  // üstünde açılır; kart kapanınca "aranıyor" ekranı görünür kalır.
+  useEffect(() => {
+    if (!incoming || !data || permCheckedFor.current === data.id) {
+      return;
+    }
+    permCheckedFor.current = data.id;
+    void callPermissionsGranted(data.kind)
+      .then((granted) => {
+        if (!granted) {
+          setPermSheetOpen(true);
+        }
+      })
+      .catch(() => setPermSheetOpen(true));
+  }, [incoming, data]);
+
+  const handleAccept = () => {
+    haptics.selection();
+    const kind = data?.kind ?? 'audio';
+    void callPermissionsGranted(kind)
+      .then((granted) => {
+        if (granted) {
+          respond(true);
+        } else {
+          setPermSheetOpen(true);
+        }
+      })
+      .catch(() => setPermSheetOpen(true));
+  };
 
   // Android donanım geri tuşu aramayı kapatmaz; baloncuğa küçültür.
   // Bitmiş aramada kart zaten kısa süre içinde kendiliğinden kapanır.
@@ -88,13 +122,8 @@ export function ActiveCallOverlay() {
         />
       )}
 
-      <View
-        style={[
-          styles.top,
-          { paddingTop: insets.top + 14 },
-          showRemoteVideo && styles.topScrim,
-        ]}
-      >
+      {showRemoteVideo ? null : (
+      <View style={[styles.top, { paddingTop: insets.top + 14 }]}>
         <View style={[styles.kindPill, { backgroundColor: 'rgba(255,255,255,0.12)' }]}>
           <Ionicons name={video ? 'videocam-outline' : 'call-outline'} size={13} color="#E7ECF9" />
           <AppText variant="caption" color="#E7ECF9">
@@ -102,9 +131,7 @@ export function ActiveCallOverlay() {
           </AppText>
         </View>
 
-        {showRemoteVideo ? null : (
-          <Avatar uri={mediaPublicUrl('avatar', data.peer_avatar_path)} name={peerName} size={128} />
-        )}
+        <Avatar uri={mediaPublicUrl('avatar', data.peer_avatar_path)} name={peerName} size={128} />
 
         <AppText variant="h2" color="#FFFFFF" align="center" numberOfLines={1}>
           {peerName}
@@ -122,6 +149,7 @@ export function ActiveCallOverlay() {
           </AppText>
         </View>
       </View>
+      )}
 
       {mediaMessage ? (
         <View style={[styles.mediaNotice, { borderColor: 'rgba(255,255,255,0.14)' }]}>
@@ -156,10 +184,7 @@ export function ActiveCallOverlay() {
               icon="call"
               label="Kabul et"
               background="#2FBF71"
-              onPress={() => {
-                haptics.selection();
-                respond(true);
-              }}
+              onPress={handleAccept}
               busy={respondPending}
             />
           </View>
@@ -223,6 +248,19 @@ export function ActiveCallOverlay() {
           </>
         )}
       </View>
+
+      {data ? (
+        <CallPermissionSheet
+          visible={permSheetOpen}
+          kind={data.kind}
+          incoming
+          onClose={() => setPermSheetOpen(false)}
+          onProceed={() => {
+            setPermSheetOpen(false);
+            respond(true);
+          }}
+        />
+      ) : null}
 
       {incoming || finished ? null : (
         <View style={[styles.minimize, { top: insets.top + 8 }]}>
@@ -292,9 +330,7 @@ const styles = StyleSheet.create({
     elevation: 1000,
   },
   transparent: { backgroundColor: 'transparent' },
-  top: { alignItems: 'center', gap: 6, paddingHorizontal: 30, paddingBottom: 18 },
-  topScrim: { backgroundColor: 'rgba(9, 13, 26, 0.55)' },
-  kindPill: {
+  top: { alignItems: 'center', gap: 6, paddingHorizontal: 30, paddingBottom: 18 },  kindPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,

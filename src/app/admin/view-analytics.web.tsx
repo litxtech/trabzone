@@ -1,6 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import { AppText, Badge, Button, TextField } from '@/components/ui';
 import {
@@ -13,6 +20,7 @@ import { useAdminToast } from '@/features/admin/components/AdminToast';
 import { Distribution, TrendChart } from '@/features/admin/components/Charts';
 import { StatCard, StatGrid } from '@/features/admin/components/StatCard';
 import { useAdminMe } from '@/features/admin/hooks/use-admin';
+import { ContentViewersList } from '@/features/views/components/ContentViewersList';
 import { formatViewCount } from '@/features/views/format';
 import {
   useAdminViewAnalytics,
@@ -21,6 +29,7 @@ import {
 import type {
   AdminViewTopItem,
   AdminViewTypeBreakdown,
+  ViewContentType,
   ViewSettings,
 } from '@/features/views/types';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -35,6 +44,25 @@ const RANK_LABELS: Record<RankKey, string> = {
   reels: 'Reels',
   places: 'İşletmeler',
 };
+
+const RANK_TYPES: Record<RankKey, ViewContentType> = {
+  posts: 'post',
+  news: 'post',
+  marketplace: 'marketplace_listing',
+  reels: 'reel',
+  places: 'place',
+};
+
+const LOOKUP_TYPES: { key: ViewContentType; label: string }[] = [
+  { key: 'post', label: 'Gönderi' },
+  { key: 'reel', label: 'Reels' },
+  { key: 'marketplace_listing', label: 'Marketplace' },
+  { key: 'real_estate_listing', label: 'Emlak' },
+  { key: 'place', label: 'İşletme' },
+  { key: 'ride_offer', label: 'Yolculuk' },
+  { key: 'profile', label: 'Profil' },
+  { key: 'blog_post', label: 'Blog' },
+];
 
 const formatNumber = (value: number) => Math.round(value).toLocaleString('tr-TR');
 
@@ -61,7 +89,13 @@ const formatDate = (value: string | null | undefined) => {
   return date.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
-function RankList({ items }: { items: AdminViewTopItem[] }) {
+function RankList({
+  items,
+  onSelect,
+}: {
+  items: AdminViewTopItem[];
+  onSelect?: (item: AdminViewTopItem) => void;
+}) {
   const { theme } = useTheme();
   if (items.length === 0) {
     return (
@@ -73,9 +107,15 @@ function RankList({ items }: { items: AdminViewTopItem[] }) {
   return (
     <View style={styles.rankList}>
       {items.map((item, index) => (
-        <View
+        <Pressable
           key={item.id}
-          style={[styles.rankRow, index > 0 && { borderTopColor: theme.colors.divider }]}
+          accessibilityRole={onSelect ? 'button' : undefined}
+          onPress={onSelect ? () => onSelect(item) : undefined}
+          style={({ pressed }) => [
+            styles.rankRow,
+            index > 0 && { borderTopColor: theme.colors.divider },
+            pressed && onSelect ? { opacity: 0.7 } : null,
+          ]}
         >
           <View
             style={[
@@ -110,7 +150,8 @@ function RankList({ items }: { items: AdminViewTopItem[] }) {
               </AppText>
             ) : null}
           </View>
-        </View>
+          <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
+        </Pressable>
       ))}
     </View>
   );
@@ -126,6 +167,13 @@ export default function AdminViewAnalyticsScreen() {
   const [rank, setRank] = useState<RankKey>('posts');
   const [range, setRange] = useState<RangeKey>('all');
   const [overrides, setOverrides] = useState<Partial<ViewSettings>>({});
+  const [viewerTarget, setViewerTarget] = useState<{
+    type: ViewContentType;
+    id: string;
+    title: string;
+  } | null>(null);
+  const [lookupType, setLookupType] = useState<ViewContentType>('post');
+  const [lookupId, setLookupId] = useState('');
 
   const data = analytics.data;
   const permissions = me.data?.permissions ?? [];
@@ -319,7 +367,55 @@ export default function AdminViewAnalyticsScreen() {
                 onChange={setRank}
               />
             </AdminToolbar>
-            <RankList items={topItems} />
+            <RankList
+              items={topItems}
+              onSelect={(item) =>
+                setViewerTarget({
+                  type: RANK_TYPES[rank],
+                  id: item.id,
+                  title: item.title || 'İçerik',
+                })
+              }
+            />
+            <AppText variant="caption" color="textTertiary">
+              Bir satıra dokunarak o içeriği görüntüleyen hesapları görebilirsiniz.
+            </AppText>
+          </AdminSection>
+
+          <AdminSection
+            title="Görüntüleyen sorgusu"
+            subtitle="Herhangi bir içerik kimliğiyle görüntüleyen hesap listesi; tüm içerik türleri ve tüm kullanıcılar için geçerlidir."
+          >
+            <AdminToolbar>
+              <FilterChips
+                options={LOOKUP_TYPES.map((item) => ({ key: item.key, label: item.label }))}
+                value={lookupType}
+                onChange={setLookupType}
+              />
+            </AdminToolbar>
+            <AdminToolbar>
+              <TextField
+                label="İçerik kimliği (UUID)"
+                value={lookupId}
+                onChangeText={setLookupId}
+                placeholder="örn. 3f6c…"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <Button
+                label="Görüntüleyenleri getir"
+                size="sm"
+                fullWidth={false}
+                disabled={!lookupId.trim()}
+                onPress={() =>
+                  setViewerTarget({
+                    type: lookupType,
+                    id: lookupId.trim(),
+                    title: `${LOOKUP_TYPES.find((t) => t.key === lookupType)?.label ?? ''} görüntüleyenleri`,
+                  })
+                }
+              />
+            </AdminToolbar>
           </AdminSection>
 
           <AdminSection
@@ -488,6 +584,65 @@ export default function AdminViewAnalyticsScreen() {
               </AppText>
             )}
           </AdminSection>
+
+          <Modal
+            visible={Boolean(viewerTarget)}
+            transparent
+            animationType="fade"
+            onRequestClose={() => setViewerTarget(null)}
+          >
+            <View style={styles.viewerModalRoot}>
+              <Pressable
+                accessibilityLabel="Kapat"
+                style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.overlay }]}
+                onPress={() => setViewerTarget(null)}
+              />
+              <View
+                style={[
+                  styles.viewerModal,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radius.xl,
+                  },
+                ]}
+              >
+                <View style={styles.viewerModalHead}>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <AppText variant="h3" numberOfLines={1}>
+                      Görüntüleyenler
+                    </AppText>
+                    <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                      {viewerTarget?.title}
+                    </AppText>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Kapat"
+                    hitSlop={8}
+                    onPress={() => setViewerTarget(null)}
+                    style={[styles.viewerClose, { backgroundColor: theme.colors.surfaceMuted }]}
+                  >
+                    <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
+                  </Pressable>
+                </View>
+                <ScrollView
+                  style={{ flexGrow: 0, maxHeight: 420 }}
+                  contentContainerStyle={{ padding: 14, paddingTop: 4 }}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {viewerTarget ? (
+                    <ContentViewersList
+                      key={`${viewerTarget.type}:${viewerTarget.id}`}
+                      type={viewerTarget.type}
+                      id={viewerTarget.id}
+                      limit={100}
+                    />
+                  ) : null}
+                </ScrollView>
+              </View>
+            </View>
+          </Modal>
         </>
       )}
     </AdminPage>
@@ -528,4 +683,32 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   fields: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  viewerModalRoot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  viewerModal: {
+    width: '100%',
+    maxWidth: 520,
+    maxHeight: '80%',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  viewerModalHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 8,
+  },
+  viewerClose: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

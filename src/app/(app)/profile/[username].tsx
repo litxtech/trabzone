@@ -27,6 +27,7 @@ import {
 import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { ProfileContentTabs } from '@/features/profile/components/ProfileContentTabs';
+import { openUrl } from '@/features/in-app-browser/open-url';
 import { useToggleFollow } from '@/features/profile/hooks/use-follow';
 import {
   useCancelFriendRequest,
@@ -37,6 +38,10 @@ import {
 import { useFriendCount, useProfileView } from '@/features/profile/hooks/use-profile-view';
 import { useBlockUser, useUnblockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import {
+  detectLinkPlatform,
+  sanitizeProfileLinks,
+} from '@/features/profile/utils/profile-links';
 import { ChildProtectedBadge } from '@/features/safety/components/ChildProtectedBadge';
 import { FounderBadge } from '@/features/founder/FounderBadge';
 
@@ -429,6 +434,39 @@ export default function PublicProfileScreen() {
                 <AppText variant="caption" color="primaryDeep" numberOfLines={1}>
                   {profile.website}
                 </AppText>
+              </View>
+            ) : null}
+
+            {profile.links && profile.links.length > 0 ? (
+              <View style={styles.linksWrap}>
+                {sanitizeProfileLinks(profile.links).map((link, index) => {
+                  const meta = detectLinkPlatform(link);
+                  return (
+                    <Pressable
+                      key={`${link.url}-${index}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${link.title} bağlantısını aç`}
+                      onPress={() => {
+                        haptics.tap();
+                        void openUrl(link.url, { title: link.title });
+                      }}
+                      style={({ pressed }) => [
+                        styles.linkChip,
+                        {
+                          backgroundColor: `${meta.color}14`,
+                          borderColor: `${meta.color}33`,
+                          borderRadius: theme.radius.md,
+                          opacity: pressed ? 0.75 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name={meta.icon} size={15} color={meta.color} />
+                      <AppText variant="caption" color="text" numberOfLines={1} style={styles.linkChipText}>
+                        {link.title}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
               </View>
             ) : null}
 
@@ -866,6 +904,17 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 8 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   websiteRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 },
+  linksWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  linkChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: '100%',
+  },
+  linkChipText: { flexShrink: 1 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 16 },
   actionButton: { flex: 1 },
   messageButton: { marginTop: 10 },

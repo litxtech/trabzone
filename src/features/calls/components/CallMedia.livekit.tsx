@@ -1,9 +1,9 @@
+import { setupLiveKitGlobals } from '@/utils/livekit-globals';
 import {
   AudioSession,
   LiveKitRoom,
   VideoTrack,
   isTrackReference,
-  registerGlobals,
   useLocalParticipant,
   useParticipants,
   useRoomContext,
@@ -29,7 +29,7 @@ import {
 
 // WebRTC köprüsü (RTCPeerConnection, mediaDevices, ...) LiveKit'e bağlanmadan
 // önce kurulmalı. Modül yüklenirken bir kez çalışır.
-registerGlobals();
+setupLiveKitGlobals();
 
 /**
  * Gerçek native görüşme katmanı: `@livekit/react-native` + native WebRTC.

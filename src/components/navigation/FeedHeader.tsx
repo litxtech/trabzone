@@ -1,13 +1,16 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { memo, useCallback, useEffect } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppText, BrandWordmark } from '@/components/ui';
+import { AppText, Avatar, BrandWordmark } from '@/components/ui';
 import { useUnreadMessageCount } from '@/features/messaging/hooks/use-chat';
+import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
+import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useDrawer } from '@/features/navigation/drawer-context';
 import { useUnreadNotifications } from '@/features/notifications/hooks/use-notifications';
 import { useTheme } from '@/theme/ThemeProvider';
+import { WeatherPeek } from '@/features/weather/components/WeatherPeek';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
 
@@ -94,6 +97,12 @@ export const FeedHeader = memo(function FeedHeader() {
   const insets = useSafeAreaInsets();
   const unreadMessages = useUnreadMessageCount();
   const { data: unreadNotifications } = useUnreadNotifications();
+  const { data: profile } = useMyProfile();
+  const avatarUrl = mediaPublicUrl('avatar', profile?.avatar_path);
+  const [weatherOpen, setWeatherOpen] = useState(false);
+  const displayName = profile
+    ? `${profile.first_name} ${profile.last_name}`.trim() || profile.username
+    : 'Profil';
 
   const openSearch = useCallback(() => {
     router.push('/search' as never);
@@ -139,9 +148,23 @@ export const FeedHeader = memo(function FeedHeader() {
             onPress={() => open('main')}
             style={({ pressed }) => [styles.menu, pressed ? styles.actionPressed : null]}
           >
-            <Ionicons name="menu-outline" size={ICON_SIZE} color={theme.colors.text} />
+            <Avatar uri={avatarUrl} name={displayName} size={30} />
           </Pressable>
-          <BrandWordmark size={BRAND_SIZE} />
+          {/* Marka yazisi + canli nokta: dokununca hava durumu onizlemesi. */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Hava durumunu göster"
+            onPress={() => {
+              haptics.tap();
+              setWeatherOpen(true);
+            }}
+            style={({ pressed }) => [
+              styles.brandPress,
+              pressed ? styles.actionPressed : null,
+            ]}
+          >
+            <BrandWordmark size={BRAND_SIZE} live />
+          </Pressable>
         </View>
 
         <View style={styles.actions}>
@@ -161,6 +184,7 @@ export const FeedHeader = memo(function FeedHeader() {
           />
         </View>
       </View>
+      <WeatherPeek visible={weatherOpen} onClose={() => setWeatherOpen(false)} />
     </View>
   );
 });
@@ -180,7 +204,7 @@ const styles = StyleSheet.create({
   left: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 10,
     flexShrink: 1,
     minWidth: 0,
   },
@@ -189,6 +213,10 @@ const styles = StyleSheet.create({
     height: ACTION_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  brandPress: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   actions: {
     flexDirection: 'row',

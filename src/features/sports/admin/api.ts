@@ -270,6 +270,15 @@ export type AdminPoll = Poll & {
   status: string;
   auto_key: string | null;
   created_at: string;
+  end_reason: string | null;
+  closed_at: string | null;
+  paused_at: string | null;
+  hidden_reason: string | null;
+  cancelled_reason: string | null;
+  deletion_reason: string | null;
+  deletion_requested_at: string | null;
+  prev_status: string | null;
+  deleted_at: string | null;
   real_total: number;
   real_options: { id: string; label: string; votes: number }[];
   new_account_votes: number;
@@ -334,6 +343,7 @@ export const sportsAdminKeys = {
   comments: (status: string | null) => ['sports-admin', 'comments', status] as const,
   media: (status: string | null) => ['sports-admin', 'media', status] as const,
   polls: (id: number) => ['sports-admin', 'polls', id] as const,
+  pollScopes: (id: number) => ['sports-admin', 'poll-scopes', id] as const,
   notifications: (offset: number) => ['sports-admin', 'notifications', offset] as const,
   logs: (status: string | null, offset: number) => ['sports-admin', 'logs', status, offset] as const,
   audit: (offset: number) => ['sports-admin', 'audit', offset] as const,
@@ -434,6 +444,21 @@ export function useSportsAdminPolls(id: number | null) {
   });
 }
 
+export type PollScope = {
+  user: SportsAuthor | null;
+  granted_by: SportsAuthor | null;
+  granted_at: string;
+  reason: string | null;
+};
+
+export function useSportsAdminPollScopes(fixture: number | null, enabled: boolean) {
+  return useQuery({
+    queryKey: sportsAdminKeys.pollScopes(fixture ?? 0),
+    queryFn: () => call<PollScope[]>('sports_admin_poll_scopes', { p_fixture: fixture }),
+    enabled: enabled && fixture != null,
+  });
+}
+
 export function useSportsAdminNotifications(offset: number, enabled: boolean) {
   return useQuery({
     queryKey: sportsAdminKeys.notifications(offset),
@@ -528,22 +553,48 @@ export const sportsAdminApi = {
     fixture: number;
     question: string;
     options: string[];
+    opensAt?: string | null;
     closesAt: string | null;
     allowChange: boolean;
     visibility: 'after_vote' | 'always' | 'after_close';
     reason: string;
+    draft?: boolean;
   }) =>
     call<AdminPoll[]>('sports_admin_poll_create', {
       p_fixture: input.fixture,
       p_question: input.question,
       p_options: input.options,
+      p_opens_at: input.opensAt ?? null,
       p_closes_at: input.closesAt,
       p_allow_change: input.allowChange,
       p_visibility: input.visibility,
       p_reason: input.reason,
+      p_draft: input.draft ?? false,
     }),
-  pollAction: (input: { id: string; action: 'close' | 'disable' | 'activate'; reason: string }) =>
+  pollAction: (input: {
+    id: string;
+    action:
+      | 'close' | 'disable' | 'activate'
+      | 'end' | 'pause' | 'resume' | 'unhide' | 'hide' | 'cancel' | 'delete_request';
+    reason: string;
+  }) =>
     call<AdminPoll[]>('sports_admin_poll_action', { p_poll: input.id, p_action: input.action, p_reason: input.reason }),
+  pollDeleteRequest: (input: { id: string; reason: string }) =>
+    call<AdminPoll[]>('sports_admin_poll_delete_request', { p_poll: input.id, p_reason: input.reason }),
+  pollDeleteReview: (input: { id: string; decision: 'approve' | 'reject'; reason: string; confirm?: boolean }) =>
+    call<AdminPoll[]>('sports_admin_poll_delete_review', {
+      p_poll: input.id,
+      p_decision: input.decision,
+      p_reason: input.reason,
+      p_confirm: input.confirm ?? false,
+    }),
+  pollScopeSet: (input: { username: string; fixture: number; add: boolean; reason: string }) =>
+    call<PollScope[]>('sports_admin_poll_scope_set', {
+      p_username: input.username,
+      p_fixture: input.fixture,
+      p_add: input.add,
+      p_reason: input.reason,
+    }),
   announcement: (input: { fixture: number | null; title: string; body: string; reason: string }) =>
     call<{ id: string }>('sports_admin_announcement', {
       p_fixture: input.fixture,

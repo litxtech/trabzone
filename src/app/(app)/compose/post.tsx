@@ -19,12 +19,8 @@ import { SelectSheet } from '@/components/ui/SelectSheet';
 import { MediaViewer } from '@/features/feed/components/MediaViewer';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
-import {
-  publicMediaUrl,
-  uploadMedia,
-  uploadVideoWithPoster,
-  type UploadedMedia,
-} from '@/features/media/media-service';
+import { publicMediaUrl, type UploadedMedia } from '@/features/media/media-service';
+import { uploadPostAssets } from '@/features/media/post-upload';
 import {
   cancelVideoPreparation,
   formatVideoSize,
@@ -584,137 +580,21 @@ function ComposePostForm({
     });
   }, []);
 
+  // Yükleme kuyruğu SmartComposer ile ortak: `uploadPostAssets`.
   const uploadAll = useCallback(
-    async (userId: string, signal: AbortSignal): Promise<UploadedMedia[] | null> => {
-      const total = assets.length;
-      if (total === 0) {
-        return [];
-      }
-      if (signal.aborted) {
-        return null;
-      }
-
-      const uploaded: (UploadedMedia | null)[] = new Array<UploadedMedia | null>(total).fill(null);
-      const ratios = new Array<number>(total).fill(0);
-      let nextIndex = 0;
-      let failed = false;
-
-      const flushProgress = () => {
-        const sum = ratios.reduce((acc, value) => acc + value, 0);
-        setUploadProgress(Math.min(1, sum / total));
-      };
-
-      setUploadProgress(0);
-      setProgressLabel('Medya hazırlanıyor');
-
-      const uploadOne = async (index: number) => {
-        const asset = assets[index]!;
-        const slot = index + 1;
-        const setRatio = (ratio: number) => {
-          // Aynı medya için ilerleme geri gitmesin.
-          ratios[index] = Math.min(1, Math.max(ratios[index] ?? 0, ratio));
-          flushProgress();
-        };
-
-        if (asset.mediaType === 'video') {
-          const result = await uploadVideoWithPoster({
-            bucket: 'posts',
-            folder: userId,
-            uri: asset.uri,
-            mime: asset.mimeType,
-            fileName: asset.fileName,
-            durationMs: asset.durationMs,
-            width: asset.width,
-            height: asset.height,
-            fileSize: asset.fileSize,
-            signal,
-            onProgress: (stage, ratio) => {
-              if (signal.aborted) {
-                return;
-              }
-              setProgressLabel(
-                stage === 'preparing'
-                  ? `Video hazırlanıyor ${slot}/${total}`
-                  : `Video yükleniyor ${slot}/${total}`,
-              );
-              setRatio(stage === 'preparing' ? ratio * 0.9 : 0.9 + ratio * 0.1);
-            },
-          });
-          if (!result.ok) {
-            // İptal bir hata değil: kullanıcı bilinçli olarak vazgeçti.
-            if (result.error.code !== 'cancelled') {
-              Alert.alert('Yükleme başarısız', result.error.message);
-            }
-            return null;
+    (userId: string, signal: AbortSignal) =>
+      uploadPostAssets({
+        assets,
+        userId,
+        signal,
+        onProgress: ({ ratio, label: stageLabel }) => {
+          setUploadProgress(ratio);
+          if (stageLabel) {
+            setProgressLabel(stageLabel);
           }
-          return result.data.video;
-        }
-
-        setProgressLabel(`Medya yükleniyor ${slot}/${total}`);
-        const result = await uploadMedia({
-          bucket: 'posts',
-          folder: userId,
-          uri: asset.uri,
-          mime: asset.mimeType,
-          fileName: asset.fileName,
-          width: asset.width,
-          height: asset.height,
-          signal,
-          onProgress: (_stage, ratio) => {
-            if (!signal.aborted) {
-              setRatio(ratio);
-            }
-          },
-        });
-        if (!result.ok) {
-          if (result.error.code !== 'cancelled') {
-            Alert.alert('Yükleme başarısız', result.error.message);
-          }
-          return null;
-        }
-        return result.data;
-      };
-
-      // Birden fazla fotoğrafı sırayla yüklemek, ağ ve kodlayıcı boşta
-      // beklerken süreyi katlıyordu. Video varsa CPU'yu boğmamak için
-      // eşzamanlılık düşük tutulur.
-      const concurrency = Math.min(
-        total,
-        assets.some((asset) => asset.mediaType === 'video') ? 2 : 3,
-      );
-
-      const worker = async () => {
-        while (!failed && !signal.aborted) {
-          const index = nextIndex;
-          nextIndex += 1;
-          if (index >= total) {
-            return;
-          }
-          const result = await uploadOne(index);
-          if (!result) {
-            failed = true;
-            return;
-          }
-          uploaded[index] = result;
-          ratios[index] = 1;
-          flushProgress();
-        }
-      };
-
-      await Promise.all(Array.from({ length: concurrency }, worker));
-
-      if (failed) {
-        return null;
-      }
-
-      const results = uploaded.filter((item): item is UploadedMedia => item !== null);
-      if (results.length !== total) {
-        return null;
-      }
-
-      setUploadProgress(1);
-      return results;
-    },
+        },
+        onError: (message) => Alert.alert('Yükleme başarısız', message),
+      }),
     [assets],
   );
 

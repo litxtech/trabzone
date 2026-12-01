@@ -5,6 +5,7 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { ActionSheet, AppText, Badge, Button } from '@/components/ui';
 import { ReasonDialog } from '@/features/admin/components/ReasonDialog';
+import { ContentViewersList } from '@/features/views/components/ContentViewersList';
 import { LocationPickerModal } from '@/features/explore/components/LocationPickerModal';
 import * as api from '@/features/explore/services/explore-service';
 import {
@@ -181,6 +182,13 @@ export function PlaceDetailModal({ placeId, canManage, canModerate, onClose }: P
                   </AppText>
                 </View>
               ) : null}
+
+              <Section title="Görüntüleyenler">
+                <AppText variant="caption" color="textTertiary">
+                  Tekil görüntüleme yapan hesaplar; yalnızca report.view yetkisiyle görünür.
+                </AppText>
+                <ContentViewersList type="place" id={data.id} limit={50} />
+              </Section>
 
               <Section title={`Medya (${data.media.length})`}>
                 {data.media.length === 0 ? (

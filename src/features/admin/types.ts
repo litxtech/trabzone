@@ -244,6 +244,18 @@ export type AdminUserDetail = {
   }[];
 };
 
+export type AdminOnlineUser = {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_path: string | null;
+  account_status: string | null;
+  platform: string | null;
+  app_version: string | null;
+  session_started_at: string | null;
+  last_seen_at: string;
+};
+
 export type AdminUserSession = {
   id: string;
   platform: string | null;
@@ -749,12 +761,21 @@ export type RoleOverview = {
   }[];
 };
 
+export type StaffAssignment = {
+  role_key: string;
+  role_name: string | null;
+  granted_at: string | null;
+  expires_at: string | null;
+  granted_by_name: string | null;
+};
+
 export type StaffMember = {
   user_id: string;
   display_name: string;
   username: string;
   email: string;
   roles: string[];
+  assignments?: StaffAssignment[];
   last_seen_at: string | null;
   active_sessions: number;
 };

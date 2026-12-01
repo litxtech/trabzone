@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, Linking, Modal, StyleSheet, View } from 'react-native';
 
 import { AppText, Button } from '@/components/ui';
@@ -17,8 +17,10 @@ type Props = {
   visible: boolean;
   kind: CallKind;
   onClose: () => void;
-  /** İzinler alındıktan sonra aramayı başlatmak için çağrılır. */
+  /** İzinler alındıktan sonra aramayı başlatmak/kabul etmek için çağrılır. */
   onProceed: () => void;
+  /** Gelen aramada true: metinler "aramayı açmak/kabul etmek" üzerinden yazılır. */
+  incoming?: boolean;
 };
 
 /**
@@ -26,17 +28,19 @@ type Props = {
  * bağlam olmadan çıkmasın diye önce kart gösterilir; "İzin ver" basılınca
  * gerçek istek yapılır. İzin kalıcı reddedildiyse ayarlara yönlendirilir.
  */
-export function CallPermissionSheet({ visible, kind, onClose, onProceed }: Props) {
+export function CallPermissionSheet({ visible, kind, onClose, onProceed, incoming }: Props) {
   const { theme } = useTheme();
   const [requesting, setRequesting] = useState(false);
   const [result, setResult] = useState<CallPermissionRequestResult | null>(null);
+  const [wasVisible, setWasVisible] = useState(visible);
 
-  useEffect(() => {
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (visible) {
       setRequesting(false);
       setResult(null);
     }
-  }, [visible]);
+  }
 
   const video = kind === 'video';
   const blocked = result !== null && !result.granted && !result.canAskAgain;
@@ -51,6 +55,8 @@ export function CallPermissionSheet({ visible, kind, onClose, onProceed }: Props
         onProceed();
         onClose();
       }
+    } catch {
+      setResult({ granted: false, canAskAgain: true });
     } finally {
       setRequesting(false);
     }
@@ -94,8 +100,12 @@ export function CallPermissionSheet({ visible, kind, onClose, onProceed }: Props
           </AppText>
           <AppText variant="body" color="textSecondary" align="center">
             {video
-              ? 'Karşı tarafın seni görmesi ve duyması için mikrofon ve kamera izni gerekir. İzin yalnızca arama sırasında kullanılır.'
-              : 'Karşı tarafın seni duyması için mikrofon izni gerekir. İzin yalnızca arama sırasında kullanılır.'}
+              ? incoming
+                ? 'Seni görebilmemiz ve duymamız için mikrofon ve kamera izni gerekir. İzin yalnızca arama sırasında kullanılır.'
+                : 'Karşı tarafın seni görmesi ve duyması için mikrofon ve kamera izni gerekir. İzin yalnızca arama sırasında kullanılır.'
+              : incoming
+                ? 'Seni duyabilmemiz için mikrofon izni gerekir. İzin yalnızca arama sırasında kullanılır.'
+                : 'Karşı tarafın seni duyması için mikrofon izni gerekir. İzin yalnızca arama sırasında kullanılır.'}
           </AppText>
 
           {result && !result.granted ? (
@@ -115,7 +125,7 @@ export function CallPermissionSheet({ visible, kind, onClose, onProceed }: Props
               />
             ) : (
               <Button
-                label="İzin ver ve ara"
+                label={incoming ? 'İzin ver ve kabul et' : 'İzin ver ve ara'}
                 loading={requesting}
                 onPress={() => void handleAllow()}
                 style={styles.action}

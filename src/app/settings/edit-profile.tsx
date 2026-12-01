@@ -26,16 +26,32 @@ import {
   TextField,
 } from '@/components/ui';
 import { PROVINCES } from '@/features/profile/constants/regions';
-import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
+import { LinkEditorSheet } from '@/features/profile/components/LinkEditorSheet';
+import { useMyGender, useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import {
   useChangeUsername,
   useRemoveProfileMedia,
+  useUpdateGender,
   useUpdateProfile,
   useUploadProfileMedia,
   useUsernameChangeStatus,
 } from '@/features/profile/hooks/use-profile-mutations';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import type { ProfileGender, ProfileLink } from '@/features/profile/services/profile-service';
+import { useSafetyState } from '@/features/safety/hooks/use-safety';
+import { useSetBirthDate } from '@/features/safety/hooks/use-safety-mutations';
+import {
+  detectLinkPlatform,
+  linkDomain,
+  PROFILE_LINK_LIMIT,
+  sanitizeProfileLinks,
+} from '@/features/profile/utils/profile-links';
 import { useTheme } from '@/theme/ThemeProvider';
+import {
+  ageFromBirthDate,
+  birthDateToInput,
+  inputToBirthDate,
+} from '@/utils/date';
 import { haptics } from '@/utils/haptics';
 
 type Draft = {
@@ -45,11 +61,26 @@ type Draft = {
   city: string | null;
   district: string;
   website: string;
+  links: ProfileLink[];
+  gender: ProfileGender | null;
+  birthDate: string;
 };
 
-type FieldErrors = Partial<Record<'firstName' | 'lastName' | 'bio' | 'website', string>>;
+type FieldErrors = Partial<
+  Record<'firstName' | 'lastName' | 'bio' | 'website' | 'birthDate', string>
+>;
 
 const BIO_LIMIT = 300;
+
+const GENDER_OPTIONS: { value: ProfileGender; label: string }[] = [
+  { value: 'female', label: 'Kadın' },
+  { value: 'male', label: 'Erkek' },
+  { value: 'other', label: 'Diğer' },
+  { value: 'undisclosed', label: 'Belirtmek istemiyorum' },
+];
+
+const genderLabel = (gender: ProfileGender | null) =>
+  GENDER_OPTIONS.find((option) => option.value === gender)?.label ?? null;
 
 const EMPTY: Draft = {
   firstName: '',
@@ -58,6 +89,9 @@ const EMPTY: Draft = {
   city: null,
   district: '',
   website: '',
+  links: [],
+  gender: null,
+  birthDate: '',
 };
 
 function formatCooldown(nextChangeAt: string | null): string {
@@ -87,14 +121,20 @@ export default function EditProfileScreen() {
   const removeMedia = useRemoveProfileMedia();
   const { data: usernameStatus } = useUsernameChangeStatus();
   const changeUsername = useChangeUsername();
+  const { data: gender } = useMyGender();
+  const { data: safetyState } = useSafetyState();
+  const updateGender = useUpdateGender();
+  const setBirthDate = useSetBirthDate();
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [actionError, setActionError] = useState<string | null>(null);
   const [mediaSheet, setMediaSheet] = useState<'avatar' | 'cover' | null>(null);
   const [cityOpen, setCityOpen] = useState(false);
+  const [genderOpen, setGenderOpen] = useState(false);
   const [usernameDraft, setUsernameDraft] = useState<string | null>(null);
   const [usernameError, setUsernameError] = useState<string | null>(null);
+  const [linkSheet, setLinkSheet] = useState<{ index: number | null } | null>(null);
 
   const base = useMemo<Draft>(
     () =>
@@ -106,14 +146,24 @@ export default function EditProfileScreen() {
             city: profile.city ?? null,
             district: profile.district ?? '',
             website: profile.website ?? '',
+            links: sanitizeProfileLinks(profile.links),
+            gender: gender ?? null,
+            birthDate: safetyState?.birth_date
+              ? birthDateToInput(safetyState.birth_date)
+              : '',
           }
         : EMPTY,
-    [profile],
+    [profile, gender, safetyState],
   );
 
   const value = draft ?? base;
   const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(base);
-  const saving = updateProfile.isPending || uploadMedia.isPending || removeMedia.isPending;
+  const saving =
+    updateProfile.isPending ||
+    uploadMedia.isPending ||
+    removeMedia.isPending ||
+    updateGender.isPending ||
+    setBirthDate.isPending;
 
   const patch = (next: Partial<Draft>) => {
     setDraft((current) => ({ ...(current ?? base), ...next }));
@@ -159,6 +209,12 @@ export default function EditProfileScreen() {
     if (site.length > 0 && !/^https?:\/\/[^\s]+\.[^\s]+/.test(site)) {
       next.website = 'https:// ile başlayan geçerli bir adres gir.';
     }
+    const birthInput = value.birthDate.trim();
+    if (birthInput.length > 0 && !inputToBirthDate(birthInput)) {
+      next.birthDate = 'Geçerli bir tarih gir (GG.AA.YYYY).';
+    } else if (birthInput.length === 0 && base.birthDate.length > 0) {
+      next.birthDate = 'Kayıtlı doğum tarihini boş bırakamazsın.';
+    }
     return next;
   };
 
@@ -178,13 +234,26 @@ export default function EditProfileScreen() {
         city: value.city,
         district: value.district,
         website: value.website,
+        links: value.links,
       });
+      if (value.gender !== base.gender) {
+        await updateGender.mutateAsync(value.gender);
+      }
+      const birthIso = inputToBirthDate(value.birthDate.trim());
+      const baseBirthIso = inputToBirthDate(base.birthDate);
+      if (birthIso && birthIso !== baseBirthIso) {
+        await setBirthDate.mutateAsync(birthIso);
+      }
       haptics.success();
       setDraft(null);
       router.back();
     } catch (error) {
       haptics.error();
-      setActionError(error instanceof Error ? error.message : 'Profil kaydedilemedi.');
+      setActionError(
+        error && typeof error === 'object' && 'message' in error
+          ? String((error as { message: unknown }).message)
+          : 'Profil kaydedilemedi.',
+      );
     }
   };
 
@@ -282,9 +351,30 @@ export default function EditProfileScreen() {
     }
   };
 
+  const saveLink = (link: ProfileLink) => {
+    const index = linkSheet?.index ?? null;
+    patch({
+      links:
+        index === null
+          ? [...value.links, link].slice(0, PROFILE_LINK_LIMIT)
+          : value.links.map((item, i) => (i === index ? link : item)),
+    });
+    setLinkSheet(null);
+  };
+
+  const deleteLink = () => {
+    const index = linkSheet?.index;
+    if (index === null || index === undefined) {
+      return;
+    }
+    patch({ links: value.links.filter((_, i) => i !== index) });
+    setLinkSheet(null);
+  };
+
   const avatarUrl = mediaPublicUrl('avatar', profile?.avatar_path);
   const coverUrl = mediaPublicUrl('cover', profile?.cover_path);
   const fullName = `${value.firstName} ${value.lastName}`.trim();
+  const birthAge = ageFromBirthDate(inputToBirthDate(value.birthDate.trim()));
 
   if (isLoading) {
     return (
@@ -313,7 +403,30 @@ export default function EditProfileScreen() {
   }
 
   return (
-    <Screen edges={['top', 'left', 'right']} scroll keyboardAware>
+    <Screen
+      edges={['top', 'left', 'right']}
+      scroll
+      keyboardAware
+      footer={
+        <View
+          style={[
+            styles.footer,
+            {
+              backgroundColor: theme.colors.background,
+              borderTopColor: theme.colors.divider,
+              paddingHorizontal: theme.layout.screenPadding,
+            },
+          ]}
+        >
+          <Button
+            label="Değişiklikleri kaydet"
+            onPress={() => void save()}
+            loading={saving}
+            disabled={!dirty && !saving}
+          />
+        </View>
+      }
+    >
       <ScreenHeader title="Profili düzenle" onBack={confirmDiscard} />
 
       {/* Kapak + avatar */}
@@ -476,6 +589,63 @@ export default function EditProfileScreen() {
       </View>
 
       <View style={styles.section}>
+        <AppText variant="h3">Kişisel</AppText>
+        <Card style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Cinsiyet seç"
+            onPress={() => setGenderOpen(true)}
+            style={[
+              styles.selectRow,
+              {
+                backgroundColor: theme.colors.inputBackground,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radius.md,
+              },
+            ]}
+          >
+            <Ionicons name="people-outline" size={19} color={theme.colors.textTertiary} />
+            <View style={styles.selectText}>
+              <AppText variant="caption" color="textSecondary">
+                Cinsiyet
+              </AppText>
+              <AppText variant="body" color={value.gender ? 'text' : 'textTertiary'}>
+                {genderLabel(value.gender) ?? 'Seçilmedi'}
+              </AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
+          </Pressable>
+
+          <TextField
+            label="Doğum tarihi"
+            placeholder="GG.AA.YYYY"
+            value={value.birthDate}
+            onChangeText={(text) => patch({ birthDate: text })}
+            keyboardType="numbers-and-punctuation"
+            leftIcon="calendar-outline"
+            error={errors.birthDate}
+            hint={
+              birthAge !== null
+                ? `Yaş: ${birthAge}`
+                : 'Örn. 14.03.2011'
+            }
+            maxLength={10}
+          />
+
+          <View style={styles.locationNote}>
+            <Ionicons name="lock-closed-outline" size={13} color={theme.colors.textTertiary} />
+            <AppText variant="caption" color="textTertiary" style={styles.flex}>
+              Cinsiyetin ve doğum tarihin yalnızca senin hesabında saklanır, profilde
+              gösterilmez.
+              {safetyState?.birth_date_set
+                ? ' Doğum tarihi ilk kayıttan sonra 24 saat içinde düzeltilebilir.'
+                : ` Minimum yaş ${safetyState?.min_age ?? 13}.`}
+            </AppText>
+          </View>
+        </Card>
+      </View>
+
+      <View style={styles.section}>
         <AppText variant="h3">Hakkında</AppText>
         <Card style={styles.card}>
           <TextField
@@ -489,18 +659,82 @@ export default function EditProfileScreen() {
             placeholder="Kendini birkaç cümleyle anlat."
             containerStyle={styles.bioField}
           />
-          <TextField
-            label="Web sitesi"
-            value={value.website}
-            onChangeText={(text) => patch({ website: text })}
-            error={errors.website}
-            placeholder="https://ornek.com"
-            keyboardType="url"
-            autoCapitalize="none"
-            autoCorrect={false}
-            leftIcon="link-outline"
-            maxLength={120}
-          />
+        </Card>
+      </View>
+
+      <View style={styles.section}>
+        <AppText variant="h3">Bağlantılar</AppText>
+        <Card style={styles.card}>
+          {value.links.map((link, index) => {
+            const meta = detectLinkPlatform(link);
+            return (
+              <Pressable
+                key={`${link.url}-${index}`}
+                accessibilityRole="button"
+                accessibilityLabel={`${link.title} bağlantısını düzenle`}
+                onPress={() => {
+                  haptics.tap();
+                  setLinkSheet({ index });
+                }}
+                style={({ pressed }) => [
+                  styles.linkRow,
+                  {
+                    backgroundColor: pressed
+                      ? theme.colors.surfaceMuted
+                      : theme.colors.inputBackground,
+                    borderRadius: theme.radius.md,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.linkIcon,
+                    {
+                      backgroundColor: `${meta.color}1F`,
+                      borderRadius: theme.radius.sm,
+                    },
+                  ]}
+                >
+                  <Ionicons name={meta.icon} size={18} color={meta.color} />
+                </View>
+                <View style={styles.lockedText}>
+                  <AppText variant="bodyStrong" numberOfLines={1}>
+                    {link.title}
+                  </AppText>
+                  <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                    {meta.label} · {linkDomain(link.url)}
+                  </AppText>
+                </View>
+                <Ionicons name="pencil-outline" size={15} color={theme.colors.textTertiary} />
+              </Pressable>
+            );
+          })}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Bağlantı ekle"
+            accessibilityState={{ disabled: value.links.length >= PROFILE_LINK_LIMIT }}
+            disabled={value.links.length >= PROFILE_LINK_LIMIT}
+            onPress={() => {
+              haptics.tap();
+              setLinkSheet({ index: null });
+            }}
+            style={({ pressed }) => [
+              styles.addLinkRow,
+              {
+                borderColor: theme.colors.border,
+                borderRadius: theme.radius.md,
+                opacity: value.links.length >= PROFILE_LINK_LIMIT ? 0.45 : pressed ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="add-circle-outline" size={18} color={theme.colors.primaryDeep} />
+            <AppText variant="label" color="primaryDeep">
+              {value.links.length >= PROFILE_LINK_LIMIT
+                ? `En fazla ${PROFILE_LINK_LIMIT} bağlantı eklenebilir`
+                : 'Bağlantı ekle'}
+            </AppText>
+          </Pressable>
         </Card>
       </View>
 
@@ -565,14 +799,6 @@ export default function EditProfileScreen() {
         </View>
       ) : null}
 
-      <Button
-        label="Değişiklikleri kaydet"
-        onPress={() => void save()}
-        loading={saving}
-        disabled={!dirty && !saving}
-        style={styles.saveButton}
-      />
-
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Gizlilik ayarlarını aç"
@@ -623,6 +849,30 @@ export default function EditProfileScreen() {
             return;
           }
           void removePhoto(kind, kind === 'avatar' ? profile.avatar_path : profile.cover_path);
+        }}
+      />
+
+      <LinkEditorSheet
+        visible={linkSheet !== null}
+        link={linkSheet?.index != null ? value.links[linkSheet.index] ?? null : null}
+        atLimit={value.links.length >= PROFILE_LINK_LIMIT}
+        onClose={() => setLinkSheet(null)}
+        onSave={saveLink}
+        onDelete={deleteLink}
+      />
+
+      <SelectSheet
+        visible={genderOpen}
+        title="Cinsiyet seç"
+        options={GENDER_OPTIONS.map((option) => option.label)}
+        value={genderLabel(value.gender)}
+        onClose={() => setGenderOpen(false)}
+        onSelect={(label) => {
+          const option = GENDER_OPTIONS.find((item) => item.label === label);
+          if (option) {
+            patch({ gender: option.value });
+          }
+          setGenderOpen(false);
         }}
       />
 
@@ -698,6 +948,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   selectText: { flex: 1, gap: 1 },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  linkIcon: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+  },
   locationNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   errorBox: {
     flexDirection: 'row',
@@ -708,7 +980,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginTop: 18,
   },
-  saveButton: { marginTop: 22 },
+  footer: {
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   privacyLink: {
     flexDirection: 'row',
     alignItems: 'center',

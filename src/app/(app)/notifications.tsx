@@ -281,34 +281,6 @@ export default function NotificationsScreen() {
         </View>
       ) : null}
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Bildirim türlerini yönet"
-        onPress={() => {
-          haptics.tap();
-          router.push('/notification-settings' as never);
-        }}
-        style={({ pressed }) => [
-          styles.prefsCard,
-          {
-            backgroundColor: theme.colors.surface,
-            borderColor: theme.colors.border,
-            opacity: pressed ? 0.7 : 1,
-          },
-        ]}
-      >
-        <View style={[styles.prefsIcon, { backgroundColor: theme.colors.primarySoft }]}>
-          <Ionicons name="options-outline" size={18} color={theme.colors.primaryDeep} />
-        </View>
-        <View style={styles.flex}>
-          <AppText variant="bodyStrong">Bildirim türlerini yönet</AppText>
-          <AppText variant="caption" color="textSecondary">
-            İstediğin bildirimleri tek tek aç veya kapat
-          </AppText>
-        </View>
-        <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
-      </Pressable>
-
       {remove.isError ? (
         <View style={[styles.errorBar, { backgroundColor: theme.colors.dangerSoft }]}>
           <Ionicons name="alert-circle-outline" size={16} color={theme.colors.danger} />
@@ -630,23 +602,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 14,
     marginTop: 8,
-  },
-  prefsCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginTop: 10,
-  },
-  prefsIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   errorBar: {
     flexDirection: 'row',

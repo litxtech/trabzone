@@ -7,6 +7,7 @@ import { fail, ok, type Result } from '@/utils/result';
 
 import type {
   AdminMe,
+  AdminOnlineUser,
   AdminOrderDetail,
   AdminOrderRow,
   AdminSession,
@@ -214,6 +215,9 @@ export const fetchUserDetail = (userId: string) =>
 
 export const fetchUserSessions = (userId: string) =>
   rpc<AdminUserSession[]>('admin_user_sessions', { p_user_id: userId });
+
+export const fetchOnlineUsers = (limit = 50) =>
+  rpc<AdminOnlineUser[]>('admin_online_users', { p_limit: limit });
 
 export const userAction = (
   userId: string,

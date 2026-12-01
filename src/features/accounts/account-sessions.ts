@@ -4,6 +4,7 @@ import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import { create } from 'zustand';
 
 import { restoreQueryCache } from '@/providers/query-persistence';
+import { hydrateAccountProfiles } from '@/features/accounts/account-profile-cache';
 import { fetchMyProfile } from '@/features/profile/services/profile-service';
 import { secureStorage } from '@/services/storage/secure-storage';
 import { supabase } from '@/services/supabase/client';
@@ -353,6 +354,7 @@ async function enrichAccountProfile(userId: string): Promise<void> {
 /** Soğuk açılışta mevcut oturumu da kayıt defterine işler. */
 export function primeAccountAuth(session: Session | null): void {
   void useAccountStore.getState().hydrate();
+  void hydrateAccountProfiles();
   if (!session?.user?.id) {
     return;
   }

@@ -47,6 +47,7 @@ import {
 import { shareSalesReport } from '@/features/marketplace/services/order-pdf';
 import { SafetyEmptyState } from '@/features/safety/components/SafetyEmptyState';
 import { SafetyHeader } from '@/features/safety/components/SafetyHeader';
+import { ContentViewersList } from '@/features/views/components/ContentViewersList';
 import { useStaffInfo } from '@/features/safety/hooks/use-safety';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -1517,6 +1518,14 @@ function ListingDetailBody({
           ))}
         </Card>
       ) : null}
+
+      <Card padding={13} style={styles.attributeCard}>
+        <AppText variant="bodyStrong">Görüntüleyenler</AppText>
+        <AppText variant="caption" color="textTertiary">
+          Tekil görüntüleme yapan hesaplar; yalnızca report.view yetkisiyle görünür.
+        </AppText>
+        <ContentViewersList type="marketplace_listing" id={listing.id} limit={50} />
+      </Card>
 
       {pendingAction === 'reject' || pendingAction === 'remove' ? (
         <Card padding={13} style={styles.reasonCard}>

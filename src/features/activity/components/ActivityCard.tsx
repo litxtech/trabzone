@@ -1,10 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@/utils/router';
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import { Alert, Pressable, Share, StyleSheet, View } from 'react-native';
 
 import { ActionSheet, AppImage, AppText, Avatar, Button } from '@/components/ui';
 import { CommentsSheet } from '@/features/feed/components/CommentsSheet';
+import { prefetchComments } from '@/features/comments/prefetch';
 import { PostLikersSheet } from '@/features/feed/components/PostLikersSheet';
 import { deletePost, togglePostLike } from '@/features/feed/services/feed-service';
 import { publicMediaUrl } from '@/features/media/media-service';
@@ -67,6 +69,7 @@ export function ActivityCard({
 }) {
   const { theme } = useTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { post, activity } = entry;
 
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -698,7 +701,10 @@ export function ActivityCard({
           {iconButton(
             'chatbox-outline',
             false,
-            () => setCommentsOpen(true),
+            () => {
+              prefetchComments(queryClient, 'post', post.id);
+              setCommentsOpen(true);
+            },
             'Yorum yap',
             post.comment_count,
           )}

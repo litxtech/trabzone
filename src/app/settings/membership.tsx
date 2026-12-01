@@ -152,12 +152,16 @@ export default function MembershipScreen() {
                 />
               </Animated.View>
               <Animated.View entering={FadeInDown.duration(420).delay(200)}>
-                <ManagementCard
-                  restoring={restoring}
-                  notice={notice}
-                  onManage={() => void Linking.openURL(MANAGE_URL)}
-                  onRestore={() => void restore()}
-                />
+                {/* Deneme sunucu hediyesi: mağazada yönetilecek/iptal edilecek
+                    bir abonelik yoksa yönetim alanı gösterilmez. */}
+                {!(status?.is_trial && !subscription) ? (
+                  <ManagementCard
+                    restoring={restoring}
+                    notice={notice}
+                    onManage={() => void Linking.openURL(MANAGE_URL)}
+                    onRestore={() => void restore()}
+                  />
+                ) : null}
               </Animated.View>
             </>
           ) : (
@@ -569,7 +573,10 @@ function JourneyCard({
 }) {
   const { theme } = useTheme();
   const isTrial = Boolean(status?.is_trial);
-  const autoRenew = subscription?.auto_renew !== false && status?.status !== 'canceled';
+  // Deneme mağaza aboneliği değildir; ücretli üyelik satırları yalnızca
+  // gerçek abonelik varken gösterilir.
+  const autoRenew =
+    !isTrial && subscription?.auto_renew !== false && status?.status !== 'canceled';
   // Gün hesabı ekran açılışındaki ana göre yapılır; render'da Date.now çağrılmaz.
   const [nowTs] = useState(() => Date.now());
 
@@ -601,17 +608,19 @@ function JourneyCard({
     rows.push({ label: 'Deneme başlangıcı', value: formatDateTr(status.trial_started_at) });
     rows.push({ label: 'Deneme bitişi', value: formatDateTr(status.trial_ends_at) });
   }
-  if (subscription?.started_at) {
+  if (!isTrial && subscription?.started_at) {
     rows.push({ label: 'Üyelik başlangıcı', value: formatDateTr(subscription.started_at) });
   }
-  if (periodEnd) {
+  if (!isTrial && periodEnd) {
     rows.push({
       label: autoRenew ? 'Sonraki yenileme' : 'Üyelik bitişi',
       value: `${formatDateTr(periodEnd)} · ${displayPrice}`,
     });
   }
-  rows.push({ label: 'Otomatik yenileme', value: autoRenew ? 'Açık' : 'Kapalı' });
-  if (subscription?.platform) {
+  if (!isTrial) {
+    rows.push({ label: 'Otomatik yenileme', value: autoRenew ? 'Açık' : 'Kapalı' });
+  }
+  if (!isTrial && subscription?.platform) {
     rows.push({
       label: 'Ödeme kanalı',
       value: subscription.platform === 'ios' ? 'App Store' : 'Google Play',
@@ -643,7 +652,10 @@ function JourneyCard({
           <View style={styles.timeline}>
             <TimelineNode label="Başlangıç" value={formatDateTr(startIso)} />
             <TimelineNode label="Bugün" value="" highlight />
-            <TimelineNode label="Bitiş" value={formatDateTr(endIso)} />
+            <TimelineNode
+              label={isTrial ? 'Deneme bitişi' : 'Bitiş'}
+              value={formatDateTr(endIso)}
+            />
           </View>
         ) : null}
 
@@ -652,9 +664,11 @@ function JourneyCard({
           <InfoRow key={row.label} label={row.label} value={row.value} />
         ))}
         <AppText variant="caption" color="textTertiary" style={styles.journeyNote}>
-          {autoRenew
-            ? `Aboneliğin ${formatDateTr(periodEnd)} tarihinde ${displayPrice} tutarında yenilenir.`
-            : 'Otomatik yenileme kapalı; üyeliğin bitiş tarihinde yenilenmez.'}
+          {isTrial
+            ? `Deneme ${formatDateTr(endIso)} tarihinde sona erer. Bu süre boyunca ücret alınmaz ve ödeme otomatik başlamaz; devam etmek istersen dilediğin zaman abone olabilirsin.`
+            : autoRenew
+              ? `Aboneliğin ${formatDateTr(periodEnd)} tarihinde ${displayPrice} tutarında yenilenir.`
+              : 'Otomatik yenileme kapalı; üyeliğin bitiş tarihinde yenilenmez.'}
         </AppText>
       </Card>
     </View>

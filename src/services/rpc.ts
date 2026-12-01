@@ -59,7 +59,7 @@ const TOKENS: Record<string, Mapping> = {
   invalid_stock: { code: 'invalid_input', message: 'Adet geçersiz.' },
   invalid_condition: { code: 'invalid_input', message: 'Ürün durumu geçersiz.' },
   invalid_title: { code: 'invalid_input', message: 'Başlık 3-120 karakter olmalı.' },
-  invalid_category: { code: 'invalid_input', message: 'Kategori bulunamadı.' },
+  invalid_category: { code: 'invalid_input', message: 'Geçersiz kategori.' },
   invalid_name: { code: 'invalid_input', message: 'Kategori adı 2-60 karakter olmalı.' },
   invalid_slug: {
     code: 'invalid_input',
@@ -109,10 +109,28 @@ const TOKENS: Record<string, Mapping> = {
   invalid_status: { code: 'invalid_input', message: 'Geçersiz durum.' },
   invalid_body: { code: 'invalid_input', message: 'Mesaj 1-4000 karakter olmalı.' },
   unsupported_kind: { code: 'invalid_input', message: 'Yalnızca metin mesajları düzenlenebilir.' },
+  already_live: { code: 'duplicate', message: 'Zaten aktif bir canlı yayının var.' },
+  stream_not_found: {
+    code: 'not_found',
+    message: 'Yayın bulunamadı veya sona erdi.',
+  },
+  account_restricted: {
+    code: 'forbidden',
+    message: 'Hesabın kısıtlı olduğu için canlı yayın başlatamazsın.',
+  },
+  comment_banned: {
+    code: 'forbidden',
+    message: 'Bu yayında yorum yapman engellendi.',
+  },
+  invalid_description: { code: 'invalid_input', message: 'Açıklama 500 karakteri aşamaz.' },
 
   rate_limited: {
     code: 'rate_limited',
     message: 'Çok fazla işlem yaptın. Biraz sonra tekrar dene.',
+  },
+  comment_rate_limited: {
+    code: 'rate_limited',
+    message: 'Üst üste çok hızlı yorum gönderiyorsun. Biraz bekleyip tekrar dene.',
   },
 
   // --- Yolculuk paylaşımı -------------------------------------------------

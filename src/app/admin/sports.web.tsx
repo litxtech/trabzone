@@ -26,6 +26,8 @@ export default function AdminSportsScreen() {
   const canManage = permissions.includes('sports.manage');
   const canData = permissions.includes('sports.data');
   const canModerate = permissions.includes('sports.moderate');
+  const canPolls = canModerate || permissions.includes('sports.polls.manage');
+  const canManagePolls = permissions.includes('sports.manage');
   const canNotify = permissions.includes('sports.notify');
   const [tab, setTab] = useState<TabKey>('overview');
   const overview = useSportsAdminOverview(canView && tab === 'overview');
@@ -85,7 +87,7 @@ export default function AdminSportsScreen() {
               {settings.data ? <SettingsTab settings={settings.data} canManage={canManage} /> : null}
             </AdminQueryState>
           ) : null}
-          {tab === 'fixtures' ? <FixturesTab canData={canData} canModerate={canModerate} /> : null}
+          {tab === 'fixtures' ? <FixturesTab canData={canData} canModerate={canModerate} canPolls={canPolls} canManagePolls={canManagePolls} /> : null}
           {tab === 'moderation' && canModerate ? <ModerationTab /> : null}
           {tab === 'notifications' ? <NotificationsTab canNotify={canNotify} /> : null}
           {tab === 'logs' ? <LogsTab /> : null}

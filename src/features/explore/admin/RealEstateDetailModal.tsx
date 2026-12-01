@@ -12,6 +12,7 @@ import {
 import * as api from '@/features/explore/services/explore-service';
 import { formatPrice } from '@/features/explore/utils/format';
 import { publicMediaUrl } from '@/features/media/media-service';
+import { ContentViewersList } from '@/features/views/components/ContentViewersList';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { AdminDetailModal, AdminEmptyState, AdminQueryState, DetailField } from './AdminExploreShared';
@@ -269,6 +270,17 @@ export function RealEstateDetailModal({ listingId, canPublish, canModerate, onCl
                     })}
                   </View>
                 )}
+              </Section>
+
+              <Section title="Görüntüleyenler">
+                <AppText variant="caption" color="textTertiary">
+                  Tekil görüntüleme yapan hesaplar; yalnızca report.view yetkisiyle görünür.
+                </AppText>
+                <ContentViewersList
+                  type="real_estate_listing"
+                  id={data.id}
+                  limit={50}
+                />
               </Section>
 
               <Section title={`EİDS doğrulama geçmişi (${data.verifications.length})`}>

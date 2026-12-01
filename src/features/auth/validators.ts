@@ -47,8 +47,14 @@ export type LoginValues = z.infer<typeof loginSchema>;
 export const birthDateSchema = z
   .string()
   .trim()
-  .refine((value) => inputToBirthDate(value) !== null, 'Geçerli bir tarih gir (GG.AA.YYYY)')
+  .refine(
+    (value) => value.length === 0 || inputToBirthDate(value) !== null,
+    'Geçerli bir tarih gir (GG.AA.YYYY)',
+  )
   .refine((value) => {
+    if (value.length === 0) {
+      return true;
+    }
     const iso = inputToBirthDate(value);
     if (!iso) {
       return true;

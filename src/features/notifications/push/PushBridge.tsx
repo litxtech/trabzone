@@ -312,7 +312,7 @@ export function PushBridge() {
       void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.unread });
       if (Date.now() - last < 60_000) return;
       last = Date.now();
-      void refreshPushRegistration();
+      void refreshPushRegistration({ force: true });
     });
 
     return () => subscription.remove();

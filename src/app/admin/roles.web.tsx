@@ -6,8 +6,6 @@ import { AppText, Badge, Button, TextField } from '@/components/ui';
 import {
   AdminPage,
   AdminSection,
-  AdminToolbar,
-  FilterChips,
 } from '@/features/admin/components/AdminPage';
 import { DataTable, type Column } from '@/features/admin/components/DataTable';
 import { ReasonDialog } from '@/features/admin/components/ReasonDialog';
@@ -48,7 +46,6 @@ export default function AdminRolesScreen() {
   const revokeRole = useRevokeRole();
   const assignRole = useAssignRole();
 
-  const [tab, setTab] = useState<'roles' | 'staff'>('roles');
   const [selectedRole, setSelectedRole] = useState<RoleRow | null>(null);
   const [draftPermissions, setDraftPermissions] = useState<string[]>([]);
   const [permissionReason, setPermissionReason] = useState('');
@@ -128,19 +125,46 @@ export default function AdminRolesScreen() {
     },
     {
       key: 'roles',
-      label: 'Roller',
-      width: 1.8,
-      render: (row) => (
-        <View style={styles.chips}>
-          {row.roles.length === 0 ? (
-            <Badge label="Rol yok" tone="neutral" />
-          ) : (
-            row.roles.map((role) => (
-              <Badge key={role} label={roleMap.get(role)?.name ?? role} tone="primary" />
-            ))
-          )}
-        </View>
-      ),
+      label: 'Roller ve yetkiler',
+      width: 2.2,
+      render: (row) => {
+        if (row.roles.length === 0) {
+          return <Badge label="Rol yok" tone="neutral" />;
+        }
+        const assignments = row.assignments ?? [];
+        if (assignments.length === 0) {
+          return (
+            <View style={styles.chips}>
+              {row.roles.map((role) => (
+                <Badge key={role} label={roleMap.get(role)?.name ?? role} tone="primary" />
+              ))}
+            </View>
+          );
+        }
+        return (
+          <View style={{ gap: 6 }}>
+            {assignments.map((assignment) => {
+              const role = roleMap.get(assignment.role_key);
+              const permissionCount = role?.permissions.length ?? 0;
+              return (
+                <View key={assignment.role_key} style={{ gap: 1 }}>
+                  <Badge
+                    label={assignment.role_name ?? role?.name ?? assignment.role_key}
+                    tone="primary"
+                  />
+                  <AppText variant="caption" color="textTertiary" numberOfLines={2}>
+                    {permissionCount} yetki
+                    {assignment.granted_at
+                      ? ` · ${formatRelativeTr(assignment.granted_at)} verildi`
+                      : ''}
+                    {assignment.granted_by_name ? ` · ${assignment.granted_by_name}` : ''}
+                  </AppText>
+                </View>
+              );
+            })}
+          </View>
+        );
+      },
     },
     {
       key: 'sessions',
@@ -230,100 +254,88 @@ export default function AdminRolesScreen() {
       </AdminSection>
 
       <AdminSection
-        title={tab === 'roles' ? 'Rol ve yetki matrisi' : 'Personel dizini'}
-        subtitle={
-          tab === 'roles'
-            ? 'Rollere tıklayarak granular yetkileri düzenleyin.'
-            : 'Yönetici rolleri, oturum durumu ve son etkinlik.'
-        }
+        title="Yetkililer"
+        subtitle="Yönetici rolleri, verilme tarihi, yetki sayısı ve oturum durumu."
       >
-        <AdminToolbar>
-          <FilterChips
-            options={[
-              { key: 'roles' as const, label: 'Roller', count: staffRoles.length },
-              { key: 'staff' as const, label: 'Personel', count: staffRows.length },
-            ]}
-            value={tab}
-            onChange={setTab}
-          />
-        </AdminToolbar>
+        <DataTable
+          columns={columns}
+          rows={staffRows}
+          keyExtractor={(row) => row.user_id}
+          loading={staff.isLoading}
+          empty={
+            <View style={styles.empty}>
+              <Ionicons name="people-outline" size={22} color={theme.colors.textTertiary} />
+              <AppText variant="caption" color="textSecondary">
+                Yönetici bulunamadı.
+              </AppText>
+            </View>
+          }
+        />
+      </AdminSection>
 
-        {tab === 'roles' ? (
-          <View style={styles.roleGrid}>
-            {overview.isLoading ? (
-              <View style={styles.loading}>
-                <ActivityIndicator color={theme.colors.primary} />
-              </View>
-            ) : (
-              staffRoles.map((role) => (
-                <Pressable
-                  key={role.key}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${role.name} yetkilerini düzenle`}
-                  disabled={!canManage || role.key === 'super_admin'}
-                  onPress={() => openRole(role)}
-                  style={[
-                    styles.roleCard,
-                    {
-                      backgroundColor: theme.colors.surfaceMuted,
-                      borderColor: theme.colors.border,
-                      opacity: role.key === 'super_admin' ? 0.85 : 1,
-                    },
-                  ]}
-                >
-                  <View style={styles.roleHead}>
-                    <View style={[styles.roleIcon, { backgroundColor: theme.colors.primarySoft }]}>
-                      <Ionicons
-                        name={ROLE_ICONS[role.key] ?? 'ribbon-outline'}
-                        size={17}
-                        color={theme.colors.primary}
-                      />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <AppText variant="caption" style={{ fontWeight: '700' }}>
-                        {role.name}
-                      </AppText>
-                      <AppText variant="caption" color="textTertiary" numberOfLines={2}>
-                        {role.description ?? 'Yetki grubu'}
-                      </AppText>
-                    </View>
-                    <Badge label={`Sıra ${role.rank}`} tone="neutral" />
+      <AdminSection
+        title="Rol ve yetki matrisi"
+        subtitle="Rollere tıklayarak granular yetkileri düzenleyin."
+      >
+        <View style={styles.roleGrid}>
+          {overview.isLoading ? (
+            <View style={styles.loading}>
+              <ActivityIndicator color={theme.colors.primary} />
+            </View>
+          ) : (
+            staffRoles.map((role) => (
+              <Pressable
+                key={role.key}
+                accessibilityRole="button"
+                accessibilityLabel={`${role.name} yetkilerini düzenle`}
+                disabled={!canManage || role.key === 'super_admin'}
+                onPress={() => openRole(role)}
+                style={[
+                  styles.roleCard,
+                  {
+                    backgroundColor: theme.colors.surfaceMuted,
+                    borderColor: theme.colors.border,
+                    opacity: role.key === 'super_admin' ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <View style={styles.roleHead}>
+                  <View style={[styles.roleIcon, { backgroundColor: theme.colors.primarySoft }]}>
+                    <Ionicons
+                      name={ROLE_ICONS[role.key] ?? 'ribbon-outline'}
+                      size={17}
+                      color={theme.colors.primary}
+                    />
                   </View>
-                  <View style={styles.roleMeta}>
-                    <AppText variant="caption" color="textSecondary">
-                      {role.permissions.length} yetki
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <AppText variant="caption" style={{ fontWeight: '700' }}>
+                      {role.name}
                     </AppText>
-                    <AppText variant="caption" color="textTertiary">
-                      {role.user_count} personel
+                    <AppText variant="caption" color="textTertiary" numberOfLines={2}>
+                      {role.description ?? 'Yetki grubu'}
                     </AppText>
                   </View>
-                  <View style={styles.chips}>
-                    {role.key === 'super_admin' ? (
-                      <Badge label="Korumalı rol" tone="warning" />
-                    ) : (
-                      <Badge label={canManage ? 'Düzenle' : 'Görüntüle'} tone="primary" />
-                    )}
-                  </View>
-                </Pressable>
-              ))
-            )}
-          </View>
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={staffRows}
-            keyExtractor={(row) => row.user_id}
-            loading={staff.isLoading}
-            empty={
-              <View style={styles.empty}>
-                <Ionicons name="people-outline" size={22} color={theme.colors.textTertiary} />
-                <AppText variant="caption" color="textSecondary">
-                  Yönetici bulunamadı.
-                </AppText>
-              </View>
-            }
-          />
-        )}
+                  <Badge label={`Sıra ${role.rank}`} tone="neutral" />
+                </View>
+                <View style={styles.roleMeta}>
+                  <AppText variant="caption" color="textSecondary">
+                    {role.permissions.length} yetki
+                  </AppText>
+                  <AppText variant="caption" color="textTertiary">
+                    {role.user_count} personel
+                  </AppText>
+                </View>
+                <View style={styles.chips}>
+                  {role.key === 'super_admin' ? (
+                    <Badge label="Korumalı rol" tone="warning" />
+                  ) : (
+                    <Badge label={canManage ? 'Düzenle' : 'Görüntüle'} tone="primary" />
+                  )}
+                </View>
+              </Pressable>
+            ))
+          )}
+        </View>
       </AdminSection>
 
       <AdminSection title="Yetki kataloğu" subtitle="Sunucu tarafında tanımlı granular izinler">
@@ -511,14 +523,27 @@ export default function AdminRolesScreen() {
             <AppText variant="caption" color="textTertiary">
               Mevcut roller
             </AppText>
-            <View style={{ gap: 6 }}>
+            <View style={{ gap: 8 }}>
               {(selectedStaff?.roles ?? []).length === 0 ? (
                 <AppText variant="caption" color="textTertiary">
                   Bu personelin atanmış rolü yok.
                 </AppText>
-              ) : (
-                selectedStaff?.roles.map((roleKey) => {
+              ) : null}
+              {(selectedStaff?.assignments?.length
+                ? selectedStaff.assignments
+                : (selectedStaff?.roles ?? []).map((key) => ({
+                    role_key: key,
+                    role_name: roleMap.get(key)?.name ?? key,
+                    granted_at: null,
+                    expires_at: null,
+                    granted_by_name: null,
+                  })))
+                .map((assignment) => {
+                  const roleKey = assignment.role_key;
                   const role = roleMap.get(roleKey);
+                  const permDescriptions = new Map(
+                    permissions.map((permission) => [permission.code, permission.description]),
+                  );
                   return (
                     <View
                       key={roleKey}
@@ -529,13 +554,36 @@ export default function AdminRolesScreen() {
                         size={16}
                         color={theme.colors.primary}
                       />
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
                         <AppText variant="caption" style={{ fontWeight: '600' }}>
-                          {role?.name ?? roleKey}
+                          {assignment.role_name ?? role?.name ?? roleKey}
                         </AppText>
                         <AppText variant="caption" color="textTertiary">
                           {role?.permissions.length ?? 0} yetki
+                          {assignment.granted_at
+                            ? ` · ${formatRelativeTr(assignment.granted_at)} verildi`
+                            : ''}
+                          {assignment.granted_by_name
+                            ? ` · ${assignment.granted_by_name} tarafından`
+                            : ''}
                         </AppText>
+                        {(role?.permissions.length ?? 0) > 0 ? (
+                          <View style={[styles.chips, { marginTop: 4 }]}>
+                            {role!.permissions.slice(0, 6).map((code) => (
+                              <Badge
+                                key={code}
+                                label={permDescriptions.get(code) ?? code}
+                                tone="neutral"
+                              />
+                            ))}
+                            {role!.permissions.length > 6 ? (
+                              <Badge
+                                label={`+${role!.permissions.length - 6}`}
+                                tone="neutral"
+                              />
+                            ) : null}
+                          </View>
+                        ) : null}
                       </View>
                       {canManage ? (
                         <Button
@@ -550,8 +598,7 @@ export default function AdminRolesScreen() {
                       ) : null}
                     </View>
                   );
-                })
-              )}
+                })}
             </View>
 
             <AppText variant="caption" color="textTertiary">

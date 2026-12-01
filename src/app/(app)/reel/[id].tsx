@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { setStatusBarStyle } from 'expo-status-bar';
 import { useRouter } from '@/utils/router';
@@ -17,6 +18,7 @@ import { useReel, registerViewOnce } from '@/features/reels/hooks/use-reels';
 import { ReelCommentsSheet } from '@/features/reels/components/ReelCommentsSheet';
 import { ReelEditSheet } from '@/features/reels/components/ReelEditSheet';
 import { ReelItem } from '@/features/reels/components/ReelItem';
+import { prefetchComments } from '@/features/comments/prefetch';
 import { useTheme } from '@/theme/ThemeProvider';
 
 export default function ReelViewerScreen() {
@@ -24,6 +26,7 @@ export default function ReelViewerScreen() {
   const reelId = typeof params.id === 'string' ? params.id : '';
   const initialCommentId = typeof params.comment === 'string' ? params.comment : undefined;
   const router = useRouter();
+  const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { scheme } = useTheme();
   const { height } = useWindowDimensions();
@@ -56,7 +59,10 @@ export default function ReelViewerScreen() {
           muted={muted}
           height={height}
           bottomInset={insets.bottom}
-          onOpenComments={() => setCommentsOpen(true)}
+          onOpenComments={() => {
+            prefetchComments(queryClient, 'reel', reel?.id ?? '');
+            setCommentsOpen(true);
+          }}
           onEdit={() => setEditing(true)}
           onDeleted={() => router.back()}
         />

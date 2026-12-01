@@ -57,8 +57,14 @@ const webRegisterSchema = z
     birthDate: z
       .string()
       .trim()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Doğum tarihini YYYY-AA-GG biçiminde gir')
+      .refine(
+        (value) => value.length === 0 || /^\d{4}-\d{2}-\d{2}$/.test(value),
+        'Doğum tarihini YYYY-AA-GG biçiminde gir',
+      )
       .refine((value) => {
+        if (value.length === 0) {
+          return true;
+        }
         const age = ageFromIsoDate(value);
         return age !== null && age >= 13 && age <= 120;
       }, 'Trabzone için en az 13 yaşında olmalısın'),
@@ -139,7 +145,7 @@ export function WebRegisterPage() {
       firstName: values.firstName,
       lastName: values.lastName,
       username: values.username,
-      birthDate: values.birthDate,
+      birthDate: values.birthDate || undefined,
       acceptedTerms: values.acceptedTerms,
       marketingOptIn: values.marketingOptIn,
       analyticsOptIn: values.analyticsOptIn,
@@ -281,7 +287,7 @@ export function WebRegisterPage() {
               onChangeText={field.onChange}
               onBlur={field.onBlur}
               error={fieldState.error?.message}
-              hint="Trabzone için en az 13 yaşında olmalısın. 18 yaş altı hesaplarda koruyucu gizlilik ayarları uygulanır."
+              hint="İsteğe bağlı. 13 yaşından küçük hesaplar oluşturulamaz; 18 yaş altı hesaplarda koruyucu gizlilik ayarları uygulanır."
             />
           )}
         />

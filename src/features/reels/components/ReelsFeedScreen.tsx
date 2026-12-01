@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useIsFocused, useRouter } from 'expo-router';
 import { setStatusBarStyle } from 'expo-status-bar';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -15,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui';
+import { prefetchComments } from '@/features/comments/prefetch';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -27,6 +29,7 @@ import { ReelItem } from './ReelItem';
 export function ReelsFeedScreen() {
   const { theme, scheme } = useTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
 
   const { data, isLoading, isError, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
@@ -106,10 +109,14 @@ export function ReelsFeedScreen() {
     [height, reels],
   );
 
-  const openComments = useCallback((reel: Reel) => {
-    haptics.tap();
-    setCommentsId(reel.id);
-  }, []);
+  const openComments = useCallback(
+    (reel: Reel) => {
+      haptics.tap();
+      prefetchComments(queryClient, 'reel', reel.id);
+      setCommentsId(reel.id);
+    },
+    [queryClient],
+  );
 
   const openEditor = useCallback((reel: Reel) => {
     setEditingId(reel.id);

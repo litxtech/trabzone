@@ -71,7 +71,10 @@ export function SafetySheet({
           style={[styles.backdrop, { backgroundColor: theme.colors.overlay }]}
           onPress={onClose}
         />
-        <Animated.View style={[styles.keyboard, keyboardStyle]}>
+        {/* box-none: bu katman tum ekrani kaplar ama kendisi dokunus almaz;
+            sayfa ustundeki bosluga dokunus backdrop'a duser ve kart kapanir.
+            Yalnizca sayfanin kendisi (child) dokunus yakalar. */}
+        <Animated.View pointerEvents="box-none" style={[styles.keyboard, keyboardStyle]}>
           <View
             style={[
               styles.sheet,

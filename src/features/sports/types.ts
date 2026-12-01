@@ -333,7 +333,8 @@ export type Poll = {
   fixture_id: number;
   question: string;
   kind: 'custom' | 'winner' | 'first_half' | 'player_of_match';
-  state: 'draft' | 'disabled' | 'scheduled' | 'active' | 'closed';
+  state: 'draft' | 'disabled' | 'scheduled' | 'active' | 'paused' | 'completed' | 'cancelled' | 'hidden' | 'deleted';
+  end_reason: string | null;
   opens_at: string;
   closes_at: string | null;
   allow_change: boolean;

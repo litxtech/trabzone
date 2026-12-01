@@ -1,5 +1,14 @@
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useEffect } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { useTheme } from '@/theme/ThemeProvider';
 import { fontFamilies } from '@/theme/typography';
@@ -194,6 +203,11 @@ type BrandWordmarkProps = {
   color?: string;
   /** Sondaki marka noktasinin rengi; verilmezse premium mavi kullanilir. */
   accentColor?: string;
+  /**
+   * true ise sondaki nokta yerine nabiz atan gradyan "canli" nokta
+   * cizilir (feed basligi gibi on plana cikan kullanimlar icin).
+   */
+  live?: boolean;
 };
 
 /**
@@ -203,34 +217,153 @@ type BrandWordmarkProps = {
  * mavi vurgu) korurken basligi tek satirda tutar. Sondaki nokta marka
  * vurgusudur; boylece ek bir ikon olmadan yazi kendi basina kimlik tasir.
  */
-export function BrandWordmark({ size = 21, color, accentColor }: BrandWordmarkProps) {
-  const { theme } = useTheme();
+export function BrandWordmark({
+  size = 21,
+  color,
+  accentColor,
+  live = false,
+}: BrandWordmarkProps) {
+  const { theme, scheme } = useTheme();
   const baseColor = color ?? theme.colors.text;
   const accent = accentColor ?? theme.colors.primary;
   // Kucuk puntoda normal harf araligi dagilmis gorunur; optik olarak sikilastir.
   const letterSpacing = size * -0.012;
+  const word = 'trabzone';
+  // Canli modda harfler marka gradyanini soldan saga tasir; koyu zeminde
+  // daha parlak duraklar secilir.
+  const liveStops =
+    scheme === 'dark'
+      ? [theme.colors.primaryDeep, theme.colors.accentBright]
+      : [theme.colors.primary, theme.colors.accent];
+  // "z" harfi (indeks 4) marka aksaniyla ayrilir.
+  const accentLetterIndex = 4;
+
+  const renderLetters = () => {
+    if (!live) {
+      return word;
+    }
+    return word.split('').map((letter, position) => (
+      <Text
+        key={`${letter}-${position}`}
+        style={[
+          styles.brandWord,
+          {
+            color:
+              position === accentLetterIndex
+                ? theme.colors.accentBright
+                : sampleGradient(liveStops, position / (word.length - 1)),
+            fontSize: size,
+            lineHeight: size * 1.16,
+            letterSpacing,
+          },
+        ]}
+      >
+        {letter}
+      </Text>
+    ));
+  };
 
   return (
-    <Text
-      accessibilityRole="image"
-      accessibilityLabel="Trabzone"
-      allowFontScaling={false}
-      numberOfLines={1}
+    <View
       style={[
-        styles.brandWord,
-        {
-          color: baseColor,
-          fontSize: size,
-          lineHeight: size * 1.16,
-          letterSpacing,
-          // Son harften sonra eklenen araligi kirp; yazi sola kaymis gorunmesin.
-          marginRight: -letterSpacing,
-        },
+        styles.brandRow,
+        { height: size * 1.16, marginRight: -letterSpacing },
       ]}
     >
-      trabzone
-      <Text style={[styles.brandDot, { color: accent }]}>.</Text>
-    </Text>
+      <Text
+        accessibilityRole="image"
+        accessibilityLabel="Trabzone"
+        allowFontScaling={false}
+        numberOfLines={1}
+        style={[
+          styles.brandWord,
+          {
+            color: baseColor,
+            fontSize: size,
+            lineHeight: size * 1.16,
+            // Canli modda her harf kendi renk araligini tasidigi icin
+            // harf araligi harf duzeyinde uygulanir (cift aralik olmasin).
+            letterSpacing: live ? 0 : letterSpacing,
+          },
+        ]}
+      >
+        {renderLetters()}
+      </Text>
+      {live ? (
+        <LiveBrandDot size={size} accent={accent} />
+      ) : (
+        <Text
+          style={[
+            styles.brandDot,
+            {
+              color: accent,
+              fontSize: size,
+              lineHeight: size * 1.16,
+              letterSpacing,
+            },
+          ]}
+        >
+          .
+        </Text>
+      )}
+    </View>
+  );
+}
+
+/**
+ * Markanin sondaki noktasinin canli hali: marka gradyaninda dolu cekirdek,
+ * cevresinde sonsuz genlesip sonen pulse halkasi ve hafif parlama.
+ * Nokta, metnin taban cizgisine oturacak sekilde hizalanir.
+ */
+function LiveBrandDot({ size, accent }: { size: number; accent: string }) {
+  const { theme } = useTheme();
+  const pulse = useSharedValue(0);
+
+  useEffect(() => {
+    pulse.set(
+      withRepeat(withTiming(1, { duration: 1700, easing: Easing.out(Easing.quad) }), -1, false),
+    );
+  }, [pulse]);
+
+  const ringStyle = useAnimatedStyle(() => ({
+    opacity: 0.55 * (1 - pulse.get()),
+    transform: [{ scale: 1 + pulse.get() * 1.15 }],
+  }));
+
+  const dot = Math.max(6, size * 0.36);
+  const ring = dot * 2.1;
+
+  return (
+    <View
+      style={[
+        styles.liveDotWrap,
+        { width: ring, height: ring, marginBottom: size * 0.14 },
+      ]}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Animated.View
+        style={[
+          styles.liveDotRing,
+          { width: ring, height: ring, borderRadius: ring / 2, borderColor: accent },
+          ringStyle,
+        ]}
+      />
+      <LinearGradient
+        colors={[theme.colors.primary, accent]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[
+          styles.liveDotCore,
+          {
+            width: dot,
+            height: dot,
+            borderRadius: dot / 2,
+            shadowColor: theme.colors.primary,
+          },
+        ]}
+      />
+    </View>
   );
 }
 
@@ -250,6 +383,25 @@ const styles = StyleSheet.create({
   },
   brandDot: {
     fontFamily: fontFamilies.displayBold,
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+  },
+  liveDotWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 2,
+  },
+  liveDotRing: {
+    position: 'absolute',
+    borderWidth: 1.5,
+  },
+  liveDotCore: {
+    shadowOpacity: 0.55,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 4,
   },
   // Marka harfi: ayni agirlikta kalir; yalnizca rengi degisir.
   accent: {

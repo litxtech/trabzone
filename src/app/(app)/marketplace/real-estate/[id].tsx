@@ -33,6 +33,7 @@ import { useContentViewCount, useContentViewRegistration } from '@/features/view
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
 import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
 import { estateShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import {
@@ -88,6 +89,7 @@ export default function RealEstateDetailScreen() {
   const [reportDetails, setReportDetails] = useState('');
 
   const data = listing.data;
+  const isAdmin = useIsAdmin();
   const viewCount = useContentViewCount({ type: 'real_estate_listing', id: listingId || null });
   useContentViewRegistration({
     type: 'real_estate_listing',
@@ -507,7 +509,7 @@ export default function RealEstateDetailScreen() {
             />
             <InfoLine label="Güncelleme" value={formatDate(data.updated_at)} />
             <InfoLine label="Görüntülenme" value={`${formatViewCount(viewCount)} tekil`} />
-            {data.is_mine ? (
+            {data.is_mine || isAdmin ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Tekil görüntüleme istatistiklerini aç"
@@ -671,7 +673,7 @@ export default function RealEstateDetailScreen() {
         />
       </MapSheet>
 
-      {data.is_mine ? (
+      {data.is_mine || isAdmin ? (
         <ContentStatsSheet
           visible={statsOpen}
           onClose={() => setStatsOpen(false)}

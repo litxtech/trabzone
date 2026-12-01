@@ -135,6 +135,26 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
         ) : null}
       </DrawerSection>
 
+      {moduleOn('live') ? (
+        <DrawerSection title="Canlı Yayın">
+          <DrawerRow
+            icon="radio-outline"
+            label="Canlı yayınlar"
+            hint="Şu an yayında olanlar"
+            tone="primary"
+            onPress={() => go('/live')}
+          />
+          <DrawerDivider />
+          <DrawerRow
+            icon="mic-outline"
+            label="Ses odaları"
+            hint="Canlı sesli sohbet odaları"
+            tone="primary"
+            onPress={() => go('/audio-rooms')}
+          />
+        </DrawerSection>
+      ) : null}
+
       {moduleOn('ride') ? (
       <DrawerSection title="Yolculuk">
         <DrawerRow

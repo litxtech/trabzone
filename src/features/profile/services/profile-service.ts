@@ -2,8 +2,15 @@ import type { PostgrestError } from '@supabase/supabase-js';
 
 import { appError, type AppError } from '@/services/errors';
 import { supabase } from '@/services/supabase/client';
+import { sanitizeProfileLinks } from '@/features/profile/utils/profile-links';
 import { currentUserId } from '@/services/supabase/session-user';
 import { fail, ok, type Result } from '@/utils/result';
+
+export type ProfileLink = {
+  title: string;
+  url: string;
+  platform: 'instagram' | 'x' | 'youtube' | 'tiktok' | 'linkedin' | 'github' | 'web' | null;
+};
 
 export type Profile = {
   id: string;
@@ -14,6 +21,7 @@ export type Profile = {
   city: string | null;
   district: string | null;
   website: string | null;
+  links: ProfileLink[];
   avatar_path: string | null;
   cover_path: string | null;
   is_verified: boolean;
@@ -28,7 +36,7 @@ export type Profile = {
 };
 
 const PROFILE_COLUMNS =
-  'id, username, first_name, last_name, bio, city, district, website, avatar_path, cover_path, is_verified, is_founder_member, founder_number, founder_joined_at, onboarding_completed, followers_count, following_count, posts_count, created_at';
+  'id, username, first_name, last_name, bio, city, district, website, links, avatar_path, cover_path, is_verified, is_founder_member, founder_number, founder_joined_at, onboarding_completed, followers_count, following_count, posts_count, created_at';
 
 const mapProfileError = (error: PostgrestError): AppError => {
   switch (error.message) {
@@ -66,6 +74,43 @@ export async function fetchMyProfile(): Promise<Result<Profile | null>> {
   }
 
   return fetchMyProfileWithId(userId);
+}
+
+export type ProfileGender = 'female' | 'male' | 'other' | 'undisclosed';
+
+export async function fetchMyGender(): Promise<Result<{ gender: ProfileGender | null }>> {
+  const userId = await currentUserId();
+  if (!userId) {
+    return fail(appError('session_missing'));
+  }
+
+  const { data, error } = await supabase
+    .from('profile_private')
+    .select('gender')
+    .eq('user_id', userId)
+    .maybeSingle<{ gender: ProfileGender | null }>();
+
+  if (error) {
+    return fail(appError('network'));
+  }
+  return ok({ gender: data?.gender ?? null });
+}
+
+export async function updateMyGender(gender: ProfileGender | null): Promise<Result<null>> {
+  const userId = await currentUserId();
+  if (!userId) {
+    return fail(appError('session_missing'));
+  }
+
+  const { error } = await supabase
+    .from('profile_private')
+    .update({ gender })
+    .eq('user_id', userId);
+
+  if (error) {
+    return fail(appError('network'));
+  }
+  return ok(null);
 }
 
 export async function fetchMyRoles(): Promise<string[]> {
@@ -180,6 +225,7 @@ export type ProfilePatch = {
   city?: string | null;
   district?: string | null;
   website?: string | null;
+  links?: ProfileLink[] | null;
   avatarPath?: string | null;
   coverPath?: string | null;
 };
@@ -218,7 +264,7 @@ export async function updateMyProfile(patch: ProfilePatch): Promise<Result<Profi
     return fail(appError('session_missing'));
   }
 
-  const payload: Record<string, string | null> = {};
+  const payload: Record<string, unknown> = {};
 
   if (patch.firstName !== undefined) {
     payload.first_name = patch.firstName.trim();
@@ -237,6 +283,10 @@ export async function updateMyProfile(patch: ProfilePatch): Promise<Result<Profi
   }
   if (patch.website !== undefined) {
     payload.website = normalizeText(patch.website);
+  }
+  if (patch.links !== undefined) {
+    // Sunucu tarafı trigger da doğrular; burada biçim temizlenir.
+    payload.links = sanitizeProfileLinks(patch.links);
   }
   if (patch.avatarPath !== undefined) {
     payload.avatar_path = patch.avatarPath;

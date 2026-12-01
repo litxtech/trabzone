@@ -11,6 +11,12 @@ type Props = {
   interactive?: boolean;
   muted?: boolean;
   style?: TextStyle;
+  /**
+   * Bağlantı dokunuşu; verilmezse güvenli varsayılan açıcı kullanılır.
+   * Yorum kartı açıkken tarayıcı Modal'ı çakıştığı için CommentsSheet
+   * kendi "önce kapat, sonra aç" akışını buradan verir.
+   */
+  onPressLink?: (href: string) => void;
 };
 
 /**
@@ -19,7 +25,13 @@ type Props = {
  * - Uzun adresler zero-width space ile satır sonundan bölünür; kart taşmaz.
  * - Etiket metni orijinal adrestir; kopyalanan değer bozulmaz.
  */
-export function RichCommentText({ body, interactive = true, muted, style }: Props) {
+export function RichCommentText({
+  body,
+  interactive = true,
+  muted,
+  style,
+  onPressLink,
+}: Props) {
   const { theme } = useTheme();
   const tokens = useMemo(() => tokenizeComment(body), [body]);
 
@@ -43,7 +55,11 @@ export function RichCommentText({ body, interactive = true, muted, style }: Prop
             onPress={
               interactive
                 ? () => {
-                    void openSafeLink(token.href);
+                    if (onPressLink) {
+                      onPressLink(token.href);
+                    } else {
+                      void openSafeLink(token.href);
+                    }
                   }
                 : undefined
             }

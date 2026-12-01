@@ -12,6 +12,7 @@ import { shareContent } from '@/features/share/share-action';
 import { ChatPanel } from '@/features/sports/components/ChatPanel';
 import { LineupsPanel } from '@/features/sports/components/LineupsPanel';
 import { OverviewPanel } from '@/features/sports/components/OverviewPanel';
+import { PollAdminPanel, usePollAdminAccess } from '@/features/sports/components/PollAdminPanel';
 import { Scoreboard } from '@/features/sports/components/Scoreboard';
 import { MatchCommentComposer, MatchCommentsPanel } from '@/features/sports/components/MatchCommentsPanel';
 import { FansPanel, NewsPanel } from '@/features/sports/components/SocialPanels';
@@ -37,10 +38,10 @@ const TABS = [
   { key: 'news', label: 'Haberler' },
 ] as const;
 
-type TabKey = (typeof TABS)[number]['key'];
+type TabKey = (typeof TABS)[number]['key'] | 'polls';
 
 function isTab(value: unknown): value is TabKey {
-  return typeof value === 'string' && TABS.some((tab) => tab.key === value);
+  return typeof value === 'string' && (TABS.some((tab) => tab.key === value) || value === 'polls');
 }
 
 function parseFixtureId(raw: unknown): number {
@@ -67,6 +68,11 @@ export default function MatchArenaScreen() {
   // eklemezsek giriş alanının alt kısmı klavyenin arkasında kalır.
   const keyboard = useKeyboard();
   const insets = useSafeAreaInsets();
+  const { canManage: canPollAdmin } = usePollAdminAccess(fixtureId);
+  const tabs = useMemo(
+    () => (canPollAdmin ? [...TABS, { key: 'polls' as const, label: 'Anketler' }] : TABS),
+    [canPollAdmin],
+  );
   const androidBarInset = Platform.OS === 'android' ? insets.bottom : 0;
   const keyboardStyle = useAnimatedStyle(() => {
     const height = keyboard.height.value;
@@ -141,6 +147,8 @@ export default function MatchArenaScreen() {
         return <FansPanel fixture={f} />;
       case 'news':
         return <NewsPanel fixture={f} />;
+      case 'polls':
+        return <PollAdminPanel fixtureId={f.id} />;
       default:
         return null;
     }
@@ -192,7 +200,7 @@ export default function MatchArenaScreen() {
               style={styles.tabBar}
               contentContainerStyle={styles.tabBarContent}
             >
-              {TABS.map((item) => {
+              {tabs.map((item) => {
                 const active = item.key === tab;
                 const live = item.key === 'chat' && detail.data?.chat.state === 'open';
                 return (

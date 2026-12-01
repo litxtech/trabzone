@@ -4,7 +4,7 @@ import { useRouter } from '@/utils/router';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Card, IconButton, Screen, Wordmark } from '@/components/ui';
+import { AppText, Button, Card, IconButton, Screen, Wordmark } from '@/components/ui';
 import { APP_ICON_OPTIONS } from '@/features/appearance/constants/app-icons';
 import { useAppIcon } from '@/features/appearance/hooks/use-app-icon';
 import { useSettingsStore, type ThemeMode } from '@/stores/settings-store';
@@ -37,6 +37,7 @@ export default function AppearanceScreen() {
 
   const { icon, supported, setIcon, isSaving } = useAppIcon();
   const [iconError, setIconError] = useState<string | null>(null);
+  const [previewNote, setPreviewNote] = useState<string | null>(null);
 
   const chooseIcon = async (next: (typeof APP_ICON_OPTIONS)[number]) => {
     if (!supported) {
@@ -91,20 +92,25 @@ export default function AppearanceScreen() {
         </AppText>
 
         <View style={styles.previewButtons}>
-          <View style={[styles.previewButton, { backgroundColor: theme.colors.primary }]}>
-            <AppText variant="label" color="onPrimary">
-              Birincil
-            </AppText>
-          </View>
-          <View
-            style={[
-              styles.previewButton,
-              { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.border },
-            ]}
-          >
-            <AppText variant="label">Yüzey</AppText>
-          </View>
+          <Button
+            label="Birincil"
+            size="sm"
+            fullWidth={false}
+            onPress={() => setPreviewNote('Birincil buton — uygulamadaki ana eylemlerde kullanılır.')}
+          />
+          <Button
+            label="Yüzey"
+            variant="secondary"
+            size="sm"
+            fullWidth={false}
+            onPress={() => setPreviewNote('Yüzey butonu — ikincil eylemlerde kullanılır.')}
+          />
         </View>
+        {previewNote ? (
+          <AppText variant="caption" color="textTertiary" style={styles.previewNote}>
+            {previewNote}
+          </AppText>
+        ) : null}
       </Card>
 
       <View style={styles.section}>
@@ -360,13 +366,7 @@ const styles = StyleSheet.create({
   dot: { width: 9, height: 9, borderRadius: 5 },
   previewLabel: { marginLeft: 'auto' },
   previewButtons: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  previewButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'transparent',
-  },
+  previewNote: { marginTop: 8 },
   section: { marginTop: 20, gap: 8 },
   sectionTitle: { paddingHorizontal: 4 },
   option: {

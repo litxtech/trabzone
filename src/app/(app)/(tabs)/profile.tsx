@@ -12,10 +12,15 @@ import {
 } from '@/features/marketplace/components/MarketMediaViewer';
 import { useDrawer } from '@/features/navigation/drawer-context';
 import { ProfileContentTabs } from '@/features/profile/components/ProfileContentTabs';
+import { openUrl } from '@/features/in-app-browser/open-url';
 import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useFriendCount } from '@/features/profile/hooks/use-profile-view';
 import { useMyProfile, useMyRoles } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import {
+  detectLinkPlatform,
+  sanitizeProfileLinks,
+} from '@/features/profile/utils/profile-links';
 import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { useSubscriptionStore } from '@/features/subscription/subscription-store';
@@ -33,13 +38,11 @@ export default function ProfileScreen() {
 
   const { data: profile, isLoading, isError, refetch } = useMyProfile();
   const { data: roles } = useMyRoles();
-  const supporterStatus = useSubscriptionStore((s) => s.status);
   const refreshSubscription = useSubscriptionStore((s) => s.refresh);
 
   useEffect(() => {
     void refreshSubscription();
   }, [refreshSubscription]);
-  const isSupporter = Boolean(supporterStatus?.is_supporter);
 
   const pendingRequests = useIncomingFriendRequestCount();
   const friendCount = useFriendCount(profile?.id ?? null, Boolean(profile));
@@ -86,20 +89,18 @@ export default function ProfileScreen() {
     >
       <View style={styles.header}>
         <IconButton
-          name="menu"
-          accessibilityLabel="Profil menüsünü aç"
-          size={22}
-          onPress={() => openDrawer('profile')}
+          name="people-circle-outline"
+          accessibilityLabel="Hesap değiştir"
+          size={21}
+          onPress={() => setAccountsOpen(true)}
         />
         <AppText variant="h3">Profilim</AppText>
-        <View style={styles.headerIcons}>
-          <IconButton
-            name="people-circle-outline"
-            accessibilityLabel="Hesap değiştir"
-            size={21}
-            onPress={() => setAccountsOpen(true)}
-          />
-        </View>
+        <IconButton
+          name="settings-outline"
+          accessibilityLabel="Ayarları aç"
+          size={21}
+          onPress={() => openDrawer('profile')}
+        />
       </View>
 
       {isLoading ? (
@@ -191,53 +192,21 @@ export default function ProfileScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Profili düzenle"
-                onPress={() => router.push('/settings/edit-profile')}
-                style={({ pressed }) => [
-                  styles.editAction,
-                  { backgroundColor: theme.gradients.primary[0], opacity: pressed ? 0.85 : 1 },
-                ]}
-              >
-                <LinearGradient
-                  colors={theme.gradients.primary}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={styles.editGradient}
-                >
-                  <Ionicons name="create-outline" size={16} color={theme.colors.onPrimary} />
-                  <AppText variant="label" color="onPrimary">
-                    Düzenle
-                  </AppText>
-                </LinearGradient>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={isSupporter ? 'Destekçi üyeliğini görüntüle' : 'Abone ol'}
                 onPress={() => {
                   haptics.tap();
-                  router.push(
-                    (isSupporter ? '/settings/membership' : '/subscription') as never,
-                  );
+                  router.push('/settings/edit-profile');
                 }}
                 style={({ pressed }) => [
-                  styles.subscribePill,
+                  styles.editPill,
                   {
-                    backgroundColor: isSupporter
-                      ? theme.colors.primarySoft
-                      : theme.colors.surfaceMuted,
+                    backgroundColor: theme.colors.primarySoft,
                     opacity: pressed ? 0.8 : 1,
                   },
                 ]}
               >
-                <Ionicons
-                  name="heart"
-                  size={15}
-                  color={isSupporter ? theme.colors.primaryDeep : theme.colors.textSecondary}
-                />
-                <AppText
-                  variant="label"
-                  color={isSupporter ? 'primaryDeep' : 'textSecondary'}
-                >
-                  {isSupporter ? 'Abonesiniz' : 'Abone Ol'}
+                <Ionicons name="create-outline" size={15} color={theme.colors.primaryDeep} />
+                <AppText variant="label" color="primaryDeep">
+                  Profili düzenle
                 </AppText>
               </Pressable>
             </View>
@@ -282,7 +251,52 @@ export default function ProfileScreen() {
               {isStaff ? <Meta icon="shield-checkmark-outline" label="Yetkili" /> : null}
             </View>
 
+            {profile.website ? (
+              <View style={styles.websiteRow}>
+                <Ionicons name="link-outline" size={14} color={theme.colors.primaryDeep} />
+                <AppText variant="caption" color="primaryDeep" numberOfLines={1}>
+                  {profile.website}
+                </AppText>
+              </View>
+            ) : null}
 
+            {profile.links && sanitizeProfileLinks(profile.links).length > 0 ? (
+              <View style={styles.linksWrap}>
+                {sanitizeProfileLinks(profile.links).map((link, index) => {
+                  const meta = detectLinkPlatform(link);
+                  return (
+                    <Pressable
+                      key={`${link.url}-${index}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${link.title} bağlantısını aç`}
+                      onPress={() => {
+                        haptics.tap();
+                        void openUrl(link.url, { title: link.title });
+                      }}
+                      style={({ pressed }) => [
+                        styles.linkChip,
+                        {
+                          backgroundColor: `${meta.color}14`,
+                          borderColor: `${meta.color}33`,
+                          borderRadius: theme.radius.md,
+                          opacity: pressed ? 0.75 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name={meta.icon} size={15} color={meta.color} />
+                      <AppText
+                        variant="caption"
+                        color="text"
+                        numberOfLines={1}
+                        style={styles.linkChipText}
+                      >
+                        {link.title}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
 
           {pendingRequests > 0 ? (
@@ -403,7 +417,6 @@ const styles = StyleSheet.create({
     paddingTop: 6,
     paddingBottom: 14,
   },
-  headerIcons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   skeleton: { gap: 12 },
   errorCard: { alignItems: 'center', gap: 10 },
   retry: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999 },
@@ -449,39 +462,13 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   avatarActions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
-  iconAction: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  editAction: {
-    borderRadius: 999,
-    overflow: 'hidden',
-    shadowColor: '#0B1220',
-    shadowOpacity: 0.16,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 5 },
-    elevation: 3,
-  },
-  subscribePill: {
+  editPill: {
     height: 42,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 16,
     borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(11,18,32,0.12)',
-  },
-  editGradient: {
-    height: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 18,
   },
   identity: { paddingTop: 12, gap: 4 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -489,6 +476,18 @@ const styles = StyleSheet.create({
   bio: { marginTop: 8 },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 8 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  websiteRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 },
+  linksWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  linkChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: '100%',
+  },
+  linkChipText: { flexShrink: 1 },
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',

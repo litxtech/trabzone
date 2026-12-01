@@ -11,11 +11,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui';
+import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { formatViewCount } from '../format';
 import type { ViewContentType } from '../types';
 import { useOwnViewStats } from '../use-content-views';
+import { ContentViewersList } from './ContentViewersList';
 
 type Props = {
   visible: boolean;
@@ -62,6 +64,7 @@ const formatNumber = (value: number) => value.toLocaleString('tr-TR');
 export function ContentStatsSheet({ visible, onClose, type, id, title }: Props) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const isAdmin = useIsAdmin();
   const stats = useOwnViewStats(type, visible ? id : null, visible);
 
   const data = stats.data ?? null;
@@ -270,9 +273,22 @@ export function ContentStatsSheet({ visible, onClose, type, id, title }: Props) 
                   </AppText>
                 )}
 
+                {isAdmin ? (
+                  <View style={{ gap: 6 }}>
+                    <View style={styles.trendHead}>
+                      <AppText variant="bodyStrong">Görüntüleyenler</AppText>
+                      <AppText variant="caption" color="textTertiary">
+                        yalnızca yönetici
+                      </AppText>
+                    </View>
+                    <ContentViewersList type={type} id={id} limit={50} />
+                  </View>
+                ) : null}
+
                 <AppText variant="caption" color="textTertiary">
-                  Görüntüleyen hesapların kimlikleri gizlilik nedeniyle gösterilmez. Bu sayı
-                  tekrar oynatma toplamı değil, farklı hesapların tekil görüntülemesidir.
+                  {isAdmin
+                    ? 'Yukarıdaki görüntüleyen listesi yalnızca yönetici rolüne görünür; diğer kullanıcılara hesap kimlikleri gösterilmez.'
+                    : 'Görüntüleyen hesapların kimlikleri gizlilik nedeniyle gösterilmez. Bu sayı tekrar oynatma toplamı değil, farklı hesapların tekil görüntülemesidir.'}
                 </AppText>
               </ScrollView>
             )}

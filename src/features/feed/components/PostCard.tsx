@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from '@/utils/router';
-import { lazy, memo, Suspense, useCallback, useMemo, useState, type ComponentType } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
 import { Alert, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ActionSheet, AppImage, AppText, Avatar } from '@/components/ui';
@@ -16,8 +16,10 @@ import { FounderBadge } from '@/features/founder/FounderBadge';
 
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { useBlockedUserIds } from '@/features/profile/hooks/use-relations';
+import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
 import { prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { ViewCount } from '@/features/views/components/ViewCount';
+import { prefetchComments } from '@/features/comments/prefetch';
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
 import { liveNewsShareLink, postShareLink, shareSnippet } from '@/features/share/links';
 import { didShare, shareContent } from '@/features/share/share-action';
@@ -37,6 +39,11 @@ import {
   useTogglePostSave,
 } from '../hooks/use-feed';
 import type { FeedPost, PostMedia } from '../services/feed-service';
+import { FeedVideoOverlay } from '../video/FeedVideoOverlay';
+import {
+  FeedVideoSurface,
+  type FeedVideoExpandPayload,
+} from '../video/FeedVideoSurface';
 import { PostLikersSheet } from './PostLikersSheet';
 import { previewText, resolveNewsMeta } from '../utils/post-news-meta';
 import { prefetchPostDetail } from '../utils/prefetch-post';
@@ -56,7 +63,7 @@ const LazyCommentsSheet = lazy(() =>
 );
 /** Dokunma anında modülleri ısıtır: açılışta ek değerlendirme gecikmesi olmaz. */
 function preloadCommentsSheet() {
-  void import('./CommentsSheet');
+  void import('./CommentsSheet').catch(() => {});
 }
 
 function preloadMediaViewer() {
@@ -225,10 +232,16 @@ function PostMediaBlock({
   media,
   postId,
   onOpen,
+  onExpandVideo,
+  presentedPostId,
 }: {
   media: PostMedia[];
   postId: string;
   onOpen: (index: number) => void;
+  /** Tek videolu gönderilerde akıllı oynatıcının tam ekran isteği. */
+  onExpandVideo?: (payload: FeedVideoExpandPayload) => void;
+  /** Tam ekran katmanı açık olan gönderi kimliği (VideoView çakışmasını önler). */
+  presentedPostId?: string | null;
 }) {
   const { theme } = useTheme();
   const { width: windowWidth, height: viewportHeight } = useWindowDimensions();
@@ -260,6 +273,35 @@ function PostMediaBlock({
     const posterUri = publicMediaUrl('posts', item.thumbnail_path);
     if (!uri) {
       return null;
+    }
+
+    // Tek videolu gönderi: akıllı oynatıcı (otomatik oynatma + tam ekran
+    // geçişi). Görüntü ~%62 ekran yüksekliğinde, oranı korunarak gösterilir.
+    if (item.media_type === 'video' && onExpandVideo) {
+      const videoRatio =
+        item.width && item.height && item.height > 0
+          ? item.width / item.height
+          : 16 / 9;
+      return (
+        <FeedVideoSurface
+          postId={postId}
+          uri={uri}
+          posterUri={posterUri}
+          durationMs={item.duration_ms}
+          ratio={videoRatio}
+          presented={presentedPostId === postId}
+          onExpand={onExpandVideo}
+          style={[
+            styles.singleMedia,
+            {
+              aspectRatio: Math.min(Math.max(videoRatio, 0.5), 2.2),
+              maxHeight: Math.round(viewportHeight * 0.62),
+              borderRadius: theme.radius.lg,
+              backgroundColor: theme.colors.surfaceMuted,
+            },
+          ]}
+        />
+      );
     }
 
     return (
@@ -593,6 +635,7 @@ export const PostCard = memo(function PostCard({
   const queryClient = useQueryClient();
   const { openReport } = useReportSheet();
   const { data: blockedIds } = useBlockedUserIds();
+  const isAdmin = useIsAdmin();
 
   const toggleLike = useTogglePostLike();
   const toggleSave = useTogglePostSave();
@@ -610,6 +653,20 @@ export const PostCard = memo(function PostCard({
   // lazy() reddedilen import'u önbelleğe alır (ölü tunnel/ağ = kalıcı çökme).
   // Elle import(): hata kullanıcıya uyarı olarak düşer, sonraki dokunuş yeniden dener.
   const [ViewerCmp, setViewerCmp] = useState<ComponentType<Record<string, unknown>> | null>(null);
+  // Akıllı feed videosu tam ekran katmanı: aynı player örneği payload ile
+  // taşınır; kapandığında feed'deki yüzey oynatmaya kaldığı yerden devam eder.
+  const [expandedVideo, setExpandedVideo] = useState<FeedVideoExpandPayload | null>(null);
+  const handleExpandVideo = useCallback((payload: FeedVideoExpandPayload) => {
+    setExpandedVideo(payload);
+  }, []);
+
+  // Yorum kartı modülünü kart görünür olur olmaz ısıt: import() global
+  // önbellekli olduğundan ilk kart sonrası tüm dokunuşlar anında açılır.
+  // Eskiden yalnızca onPressIn'de başlıyordu; büyük chunk'ın parse'ı
+  // parmak kalkmadan bitmediği için sheet geç açılıyordu.
+  useEffect(() => {
+    preloadCommentsSheet();
+  }, []);
 
   const openViewer = useCallback((index: number) => {
     setViewerIndex(index);
@@ -626,9 +683,17 @@ export const PostCard = memo(function PostCard({
 
   const openComments = useCallback(() => {
     preloadCommentsSheet();
+    prefetchComments(queryClient, 'post', post.id);
     setCommentsReady(true);
     setCommentsOpen(true);
-  }, []);
+  }, [post.id, queryClient]);
+
+  // Parmağın düğmeye değdiği an yorum verisi istenir; sheet açıldığında
+  // istek çoğu zaman çoktan dönmüş olur.
+  const handleCommentsPressIn = useCallback(() => {
+    preloadCommentsSheet();
+    prefetchComments(queryClient, 'post', post.id);
+  }, [post.id, queryClient]);
 
   const fullName = `${post.author_first_name ?? ''} ${post.author_last_name ?? ''}`.trim();
   const authorName = fullName || post.author_username;
@@ -665,6 +730,7 @@ export const PostCard = memo(function PostCard({
   const newsPreview = newsMeta ? previewText(newsMeta) : null;
   const isNews = !isLiveNews && newsMeta !== null;
   const palette = newsCategoryPalette(newsMeta?.category_slug);
+  const headlineColor = theme.scheme === 'light' ? '#000000' : theme.colors.text;
   const openReader = useCallback(() => {
     haptics.tap();
     router.push(`/post/${post.id}` as never);
@@ -904,15 +970,15 @@ export const PostCard = memo(function PostCard({
             <LiveNewsVerificationPill meta={liveNews} />
           </View>
 
-          <AppText variant="h2" style={styles.newsTitle} numberOfLines={detail ? undefined : 4}>
+          <AppText variant="h2" color={headlineColor} style={styles.newsTitle} numberOfLines={detail ? undefined : 4}>
             {liveNews.title}
           </AppText>
 
           {liveNews.summary ? (
             <AppText
-              variant="body"
-              color="textSecondary"
-              style={styles.newsPreview}
+              variant="h2"
+              color={headlineColor}
+              style={styles.newsSummary}
               numberOfLines={detail ? undefined : 4}
             >
               {liveNews.summary}
@@ -982,15 +1048,15 @@ export const PostCard = memo(function PostCard({
             ) : null}
           </View>
 
-          <AppText variant="h2" style={styles.newsTitle} numberOfLines={detail ? undefined : 4}>
+          <AppText variant="h2" color={headlineColor} style={styles.newsTitle} numberOfLines={detail ? undefined : 4}>
             {newsMeta.title}
           </AppText>
 
           {newsMeta.spot ? (
             <AppText
-              variant="body"
-              color="textSecondary"
-              style={styles.newsSpot}
+              variant="h2"
+              color={headlineColor}
+              style={styles.newsSummary}
               numberOfLines={detail ? undefined : 3}
             >
               {newsMeta.spot}
@@ -999,9 +1065,9 @@ export const PostCard = memo(function PostCard({
 
           {newsPreview && newsPreview !== newsMeta.spot ? (
             <AppText
-              variant="body"
-              color="textSecondary"
-              style={styles.newsPreview}
+              variant="h2"
+              color={headlineColor}
+              style={styles.newsSummary}
               numberOfLines={
                 detail ? undefined : Math.min(Math.max(newsMeta.preview_lines ?? 4, 2), 6)
               }
@@ -1029,7 +1095,7 @@ export const PostCard = memo(function PostCard({
           ) : null}
         </Pressable>
       ) : isLiveNews ? null : bodyText ? (
-        <AppText variant="body" style={styles.body}>
+        <AppText variant="h2" color={headlineColor}>
           {bodyText}
           {post.is_edited ? (
             <AppText variant="caption" color="textTertiary">
@@ -1049,7 +1115,13 @@ export const PostCard = memo(function PostCard({
           onOpen={openViewer}
         />
       ) : (
-        <PostMediaBlock media={post.media} postId={post.id} onOpen={openViewer} />
+        <PostMediaBlock
+          media={post.media}
+          postId={post.id}
+          onOpen={openViewer}
+          onExpandVideo={handleExpandVideo}
+          presentedPostId={expandedVideo?.postId ?? null}
+        />
       )}
 
       {source?.url ? (
@@ -1120,7 +1192,7 @@ export const PostCard = memo(function PostCard({
         <ActionButton
           icon="chatbubble-outline"
           label={post.comment_count > 0 ? String(post.comment_count) : 'Yorum'}
-          onPressIn={preloadCommentsSheet}
+          onPressIn={handleCommentsPressIn}
           onPress={openComments}
         />
         <ActionButton
@@ -1151,6 +1223,13 @@ export const PostCard = memo(function PostCard({
           onClose={() => setViewerOpen(false)}
           // Instagram davranışı: fotoğrafın dışındaki boşluğa dokunmak görüntüleyiciyi kapatır.
           closeOnBackdropPress
+        />
+      ) : null}
+
+      {expandedVideo ? (
+        <FeedVideoOverlay
+          payload={expandedVideo}
+          onClosed={() => setExpandedVideo(null)}
         />
       ) : null}
 
@@ -1196,6 +1275,16 @@ export const PostCard = memo(function PostCard({
                 },
               ]
             : [
+                ...(isAdmin
+                  ? [
+                      {
+                        key: 'stats',
+                        label: 'İçerik istatistikleri',
+                        icon: 'eye-outline' as const,
+                        description: 'Tekil görüntüleme ve görüntüleyenler',
+                      },
+                    ]
+                  : []),
                 { key: 'profile', label: 'Profili görüntüle', icon: 'person-outline' as const },
                 { key: 'report', label: 'Gönderiyi şikâyet et', icon: 'flag-outline' as const },
                 {
@@ -1269,7 +1358,7 @@ export const PostCard = memo(function PostCard({
         }}
       />
 
-      {post.is_mine ? (
+      {post.is_mine || isAdmin ? (
         <ContentStatsSheet
           visible={statsOpen}
           onClose={() => setStatsOpen(false)}
@@ -1291,7 +1380,6 @@ const styles = StyleSheet.create({
   name: { flexShrink: 1 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap' },
   moreButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
-  body: { lineHeight: 22 },
   singleMedia: { width: '100%', overflow: 'hidden' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   gridCell: { width: '49%', overflow: 'hidden' },
@@ -1378,8 +1466,7 @@ const styles = StyleSheet.create({
   },
   liveNoticeText: { flex: 1, lineHeight: 16 },
   newsTitle: { letterSpacing: -0.3 },
-  newsSpot: { lineHeight: 21 },
-  newsPreview: { lineHeight: 21 },
+  newsSummary: { lineHeight: 26 },
   readMoreRow: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingTop: 2 },
   aiRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   newsMedia: { width: '100%', overflow: 'hidden' },

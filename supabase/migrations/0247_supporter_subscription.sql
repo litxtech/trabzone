@@ -616,7 +616,7 @@ begin
     raise exception 'empty_post' using errcode = '22023';
   end if;
 
-  -- Ã‡ocuk hesabÄ±: herkese aÃ§Ä±k paylaÅŸÄ±m ve konum etiketi sunucuda kapatÄ±lÄ±r.
+  -- Çocuk hesabı: herkese açık paylaşım ve konum etiketi sunucuda kapatılır.
   if public.safety_is_child_protected(v_uid) then
     v_vis := 'followers';
     p_city := null;
@@ -821,14 +821,14 @@ begin
     );
   end if;
 
-  -- YanÄ±t bildirimi `comment` tÃ¼rÃ¼yle gÃ¶nderilir: `comment_reply` notifications_kind_check
-  -- listesinde olmadÄ±ÄŸÄ±ndan Ã¶nceki sÃ¼rÃ¼mde yanÄ±t eklemek hata veriyordu.
+  -- Yanıt bildirimi `comment` türüyle gönderilir: `comment_reply` notifications_kind_check
+  -- listesinde olmadığından önceki sürümde yanıt eklemek hata veriyordu.
   if v_parent_author is not null and v_parent_author <> v_uid and v_parent_author <> v_owner then
     perform public.tz_notify(
       v_parent_author,
       v_uid,
       'comment',
-      coalesce(v_actor, 'Bir kullanÄ±cÄ±') || ' yorumuna yanÄ±t verdi',
+      coalesce(v_actor, 'Bir kullanıcı') || ' yorumuna yanıt verdi',
       left(coalesce(v_body, 'Medya'), 120),
       v_type,
       p_content_id::text,
@@ -895,7 +895,7 @@ begin
   values (p_post_id, v_uid, p_parent, v_body)
   returning id into v_id;
 
-  select pr.username || ' yorum yaptÄ±' into v_username
+  select pr.username || ' yorum yaptı' into v_username
   from public.profiles pr where pr.id = v_uid;
 
   perform public.tz_notify(
@@ -934,7 +934,7 @@ begin
 
   select r.author_id into v_author from public.reels r where r.id = p_reel_id;
 
-  -- Ã‡ocuk korumalÄ± hesaplarda yorum politikasÄ± uygulanÄ±r.
+  -- Çocuk korumalı hesaplarda yorum politikası uygulanır.
   if v_author is not null and v_author <> v_uid and public.safety_is_child_protected(v_author) then
     select c.comment_policy into v_policy
     from public.child_protection_settings c
@@ -956,10 +956,10 @@ begin
   returning id into v_comment;
 
   if v_author <> v_uid then
-    select pr.username || ' Reels videona yorum yaptÄ±' into v_username
+    select pr.username || ' Reels videona yorum yaptı' into v_username
     from public.profiles pr where pr.id = v_uid;
     perform public.tz_notify(
-      v_author, v_uid, 'comment', coalesce(v_username, 'Reels videona yorum yapÄ±ldÄ±'), null,
+      v_author, v_uid, 'comment', coalesce(v_username, 'Reels videona yorum yapıldı'), null,
       'reel', p_reel_id::text, '/reels'
     );
   end if;
@@ -1079,7 +1079,7 @@ begin
       raise exception 'messaging_not_allowed' using errcode = '42501';
     end if;
   else
-    -- Grup: engelli bir Ã¼yeyle aynÄ± odada yazÄ±ÅŸma engellenir.
+    -- Grup: engelli bir üyeyle aynı odada yazışma engellenir.
     if exists (
       select 1
       from public.conversation_members m
@@ -1135,7 +1135,7 @@ begin
 
   v_preview := case v_kind
     when 'text' then left(coalesce(v_body, ''), 140)
-    when 'image' then 'FotoÄŸraf'
+    when 'image' then 'Fotoğraf'
     when 'video' then 'Video'
     when 'audio' then 'Sesli mesaj'
     else 'Dosya'
@@ -1152,7 +1152,7 @@ begin
   values (v_id, v_uid, now(), now())
   on conflict do nothing;
 
-  select p.username || ' mesaj gÃ¶nderdi' into v_sender
+  select p.username || ' mesaj gönderdi' into v_sender
   from public.profiles p where p.id = v_uid;
 
   for v_member in
@@ -1211,7 +1211,7 @@ begin
     raise exception 'calling_not_allowed' using errcode = '42501';
   end if;
 
-  -- YalnÄ±zca aramalarÄ± engelleme: karÅŸÄ± taraf beni arayamaz.
+  -- Yalnızca aramaları engelleme: karşı taraf beni arayamaz.
   if exists (
     select 1 from public.call_blocks b
     where b.blocker_id = v_peer and b.blocked_id = v_uid
@@ -1240,8 +1240,8 @@ begin
 
   perform public.tz_notify(
     v_peer, v_uid, 'message',
-    coalesce(v_name, 'Bir kullanÄ±cÄ±') || ' seni arÄ±yor',
-    case when v_kind = 'video' then 'GÃ¶rÃ¼ntÃ¼lÃ¼ arama' else 'Sesli arama' end,
+    coalesce(v_name, 'Bir kullanıcı') || ' seni arıyor',
+    case when v_kind = 'video' then 'Görüntülü arama' else 'Sesli arama' end,
     'call', v_id::text, '/call/' || v_id::text
   );
 
@@ -1278,7 +1278,7 @@ begin
     raise exception 'invalid_audio' using errcode = '22023';
   end if;
 
-  -- SÃ¼re sÄ±nÄ±rÄ± yok: yalnÄ±zca anlamsÄ±z negatif deÄŸerler reddedilir.
+  -- Süre sınırı yok: yalnızca anlamsız negatif değerler reddedilir.
   if p_duration_ms is not null and p_duration_ms < 0 then
     raise exception 'invalid_media_meta' using errcode = '22023';
   end if;
@@ -1781,7 +1781,7 @@ begin
 
                   peer.username,
 
-                  'Trabzone Ãœyesi'
+                  'Trabzone Üyesi'
 
                 )
 

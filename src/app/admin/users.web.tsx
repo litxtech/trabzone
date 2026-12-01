@@ -23,12 +23,18 @@ import { DataTable, type Column } from '@/features/admin/components/DataTable';
 import { ReasonDialog } from '@/features/admin/components/ReasonDialog';
 import { useAdminToast } from '@/features/admin/components/AdminToast';
 import {
+  useAdminOnlineUsers,
   useAdminUser,
   useAdminUserAction,
   useAdminUserSessions,
   useAdminUsers,
 } from '@/features/admin/hooks/use-admin';
-import type { AdminUser, AdminUserDetail, UserAction } from '@/features/admin/types';
+import type {
+  AdminOnlineUser,
+  AdminUser,
+  AdminUserDetail,
+  UserAction,
+} from '@/features/admin/types';
 import { formatPrice } from '@/features/marketplace/services/marketplace-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -73,6 +79,13 @@ const statusLabel = (status: AdminUser['status_label']) => {
       return status;
   }
 };
+
+/** Son 5 dakikada hareketi olan kullanıcı "şu an aktif" sayılır. */
+function isOnline(iso: string | null | undefined): boolean {
+  if (!iso) return false;
+  const time = new Date(iso).getTime();
+  return !Number.isNaN(time) && Date.now() - time < 5 * 60_000;
+}
 
 const sessionLabel = (platform: string | null) => {
   switch (platform) {
@@ -134,6 +147,7 @@ export default function AdminUsersScreen() {
   );
 
   const users = useAdminUsers(filters);
+  const online = useAdminOnlineUsers(50);
 
   const apply = (updater: () => void) => {
     updater();
@@ -217,11 +231,19 @@ export default function AdminUsersScreen() {
       label: 'Son etkinlik',
       width: 0.9,
       hideOnMobile: true,
-      render: (row) => (
-        <AppText variant="caption" color="textTertiary">
-          {row.last_seen_at ? formatRelativeTr(row.last_seen_at) : 'Hiç'}
-        </AppText>
-      ),
+      render: (row) =>
+        isOnline(row.last_seen_at) ? (
+          <View style={styles.onlineCell}>
+            <View style={[styles.onlineDot, { backgroundColor: theme.colors.success }]} />
+            <AppText variant="caption" color="success">
+              Çevrimiçi
+            </AppText>
+          </View>
+        ) : (
+          <AppText variant="caption" color="textTertiary">
+            {row.last_seen_at ? formatRelativeTr(row.last_seen_at) : 'Hiç'}
+          </AppText>
+        ),
     },
     {
       key: 'created',
@@ -348,6 +370,35 @@ export default function AdminUsersScreen() {
         </View>
       </AdminSection>
 
+      <AdminSection
+        title="Şu anda aktif"
+        subtitle="Son 5 dakikada uygulamada hareketi olan kullanıcılar. Liste 30 saniyede bir yenilenir."
+        action={
+          <Badge
+            label={`${online.data?.length ?? 0} çevrimiçi`}
+            tone={(online.data?.length ?? 0) > 0 ? 'success' : 'neutral'}
+          />
+        }
+      >
+        {online.isLoading ? (
+          <ActivityIndicator color={theme.colors.primary} />
+        ) : (online.data ?? []).length === 0 ? (
+          <AppText variant="caption" color="textTertiary">
+            Şu anda aktif kullanıcı yok.
+          </AppText>
+        ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.onlineRow}
+          >
+            {(online.data ?? []).map((user) => (
+              <OnlineUserChip key={user.id} user={user} onPress={() => setSelectedId(user.id)} />
+            ))}
+          </ScrollView>
+        )}
+      </AdminSection>
+
       {users.isError ? (
         <View style={[styles.errorCard, { backgroundColor: theme.colors.dangerSoft }]}>
           <Ionicons name="alert-circle-outline" size={19} color={theme.colors.danger} />
@@ -446,6 +497,47 @@ function DateField({
 }
 
 type ActionKey = UserAction | null;
+
+function OnlineUserChip({ user, onPress }: { user: AdminOnlineUser; onPress: () => void }) {
+  const { theme } = useTheme();
+  const name = user.display_name || `@${user.username}`;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${name} profilini aç`}
+      onPress={onPress}
+      style={[
+        styles.onlineChip,
+        {
+          backgroundColor: theme.colors.surfaceMuted,
+          borderColor: theme.colors.border,
+        },
+      ]}
+    >
+      <View>
+        <Avatar uri={mediaPublicUrl('avatar', user.avatar_path)} name={name} size={40} />
+        <View
+          style={[
+            styles.onlineDot,
+            styles.onlineDotBadge,
+            { backgroundColor: theme.colors.success, borderColor: theme.colors.surface },
+          ]}
+        />
+      </View>
+      <View style={{ minWidth: 0, gap: 1 }}>
+        <AppText variant="caption" numberOfLines={1} style={{ fontWeight: '700' }}>
+          {name}
+        </AppText>
+        <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+          @{user.username} · {sessionLabel(user.platform)}
+        </AppText>
+        <AppText variant="caption" color="success" numberOfLines={1}>
+          {formatRelativeTr(user.last_seen_at)} aktif
+        </AppText>
+      </View>
+    </Pressable>
+  );
+}
 
 function UserDrawer({
   userId,
@@ -713,6 +805,7 @@ function UserDetailBody({
   const { theme } = useTheme();
   const profile = detail.profile;
   const sessions = useAdminUserSessions(profile.id);
+  const [tab, setTab] = useState<'general' | 'sessions'>('general');
 
   return (
     <ScrollView
@@ -747,6 +840,81 @@ function UserDetailBody({
         </View>
       </View>
 
+      <View style={styles.tabRow}>
+        {(
+          [
+            { key: 'general', label: 'Genel' },
+            { key: 'sessions', label: 'Oturumlar' },
+          ] as const
+        ).map((option) => (
+          <Pressable
+            key={option.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: tab === option.key }}
+            onPress={() => setTab(option.key)}
+            style={[
+              styles.tabChip,
+              {
+                backgroundColor:
+                  tab === option.key ? theme.colors.primarySoft : theme.colors.surfaceMuted,
+                borderColor: tab === option.key ? theme.colors.primary : theme.colors.border,
+              },
+            ]}
+          >
+            <AppText
+              variant="label"
+              color={tab === option.key ? 'primaryDeep' : 'textSecondary'}
+            >
+              {option.label}
+            </AppText>
+          </Pressable>
+        ))}
+      </View>
+
+      {tab === 'sessions' ? (
+        <>
+          <View style={[styles.bio, { backgroundColor: theme.colors.surfaceMuted }]}>
+            <AppText variant="caption" color="textSecondary">
+              Kayıt: {formatDateTr(profile.created_at)} · Son görülme:{' '}
+              {formatRelativeTr(profile.last_seen_at) || '—'}
+            </AppText>
+          </View>
+
+          <DrawerSection title="Giriş geçmişi">
+            {sessions.isLoading ? (
+              <ActivityIndicator color={theme.colors.primary} />
+            ) : sessions.isError ? (
+              <EmptyLine text="Oturumlar yüklenemedi." />
+            ) : (sessions.data ?? []).length === 0 ? (
+              <EmptyLine text="Kayıtlı oturum yok — izleme bu sürümden sonra başlar." />
+            ) : (
+              (sessions.data ?? []).map((session) => (
+                <View
+                  key={session.id}
+                  style={[styles.listRow, { borderColor: theme.colors.divider }]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <AppText variant="caption" numberOfLines={1}>
+                      Giriş: {formatDateTr(session.started_at)}
+                      {session.is_active ? ' · şu an çevrimiçi' : ''}
+                    </AppText>
+                    <AppText variant="caption" color="textTertiary">
+                      {sessionLabel(session.platform)}
+                      {session.app_version ? ` ${session.app_version}` : ''} · Çıkış/son hareket:{' '}
+                      {formatRelativeTr(session.last_seen_at)}
+                    </AppText>
+                  </View>
+                  <Badge
+                    label={formatSessionDuration(session.duration_minutes)}
+                    tone={session.is_active ? 'success' : 'neutral'}
+                  />
+                </View>
+              ))
+            )}
+          </DrawerSection>
+        </>
+      ) : (
+        <>
       <View style={styles.metaGrid}>
         <Meta label="Kullanıcı ID" value={profile.id} mono />
         <Meta label="Kayıt" value={formatDateTr(profile.created_at)} />
@@ -846,39 +1014,6 @@ function UserDetailBody({
         <QuickLink label="İlanları incele" onPress={() => onOpenContent('marketplace')} />
         <QuickLink label="Şikâyet geçmişi" onPress={() => onOpenContent('reports')} />
       </View>
-
-      <DrawerSection title="Oturumlar">
-        {sessions.isLoading ? (
-          <ActivityIndicator color={theme.colors.primary} />
-        ) : sessions.isError ? (
-          <EmptyLine text="Oturumlar yüklenemedi." />
-        ) : (sessions.data ?? []).length === 0 ? (
-          <EmptyLine text="Kayıtlı oturum yok — izleme bu sürümden sonra başlar." />
-        ) : (
-          (sessions.data ?? []).map((session) => (
-            <View
-              key={session.id}
-              style={[styles.listRow, { borderColor: theme.colors.divider }]}
-            >
-              <View style={{ flex: 1 }}>
-                <AppText variant="caption" numberOfLines={1}>
-                  {formatDateTr(session.started_at)}
-                  {session.is_active ? ' · şu an çevrimiçi' : ''}
-                </AppText>
-                <AppText variant="caption" color="textTertiary">
-                  {sessionLabel(session.platform)}
-                  {session.app_version ? ` ${session.app_version}` : ''} · son hareket{' '}
-                  {formatRelativeTr(session.last_seen_at)}
-                </AppText>
-              </View>
-              <Badge
-                label={formatSessionDuration(session.duration_minutes)}
-                tone={session.is_active ? 'success' : 'neutral'}
-              />
-            </View>
-          ))
-        )}
-      </DrawerSection>
 
       <DrawerSection title="Son gönderiler">
         {detail.recent_posts.length === 0 ? (
@@ -997,6 +1132,8 @@ function UserDetailBody({
         E-posta ve IP gibi kişisel veriler yalnızca yetkili personele, işlem amacıyla gösterilir.
         Mesaj içerikleri bu dosyada yer almaz.
       </AppText>
+        </>
+      )}
     </ScrollView>
   );
 }
@@ -1116,6 +1253,34 @@ function EmptyLine({ text }: { text: string }) {
 
 const styles = StyleSheet.create({
   userCell: { flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
+  onlineCell: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  onlineDot: { width: 8, height: 8, borderRadius: 4 },
+  onlineDotBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+  },
+  onlineRow: { gap: 8, paddingVertical: 2 },
+  onlineChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 8,
+    minWidth: 170,
+  },
+  tabRow: { flexDirection: 'row', gap: 6 },
+  tabChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   searchWrap: {
     flexGrow: 1,

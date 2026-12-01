@@ -4,6 +4,7 @@ import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Card, IconButton, Screen } from '@/components/ui';
 import { useAdminMe } from '@/features/admin/hooks/use-admin';
+import { usePollsCanManage } from '@/features/polls/hooks/use-polls';
 import { accountEmailDisplay } from '@/features/auth/account-email';
 import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
@@ -34,6 +35,8 @@ export default function SettingsScreen() {
   const canReviewNews =
     adminMe.data?.is_admin === true &&
     (adminMe.data.permissions ?? []).includes('news.view');
+  const pollsManage = usePollsCanManage();
+  const canManagePolls = pollsManage.data === true;
   const identityApproved = isIdentityVerified(rideProfile.data);
 
   const fullName = profile ? `${profile.first_name} ${profile.last_name}`.trim() : 'Trabzone üyesi';
@@ -231,18 +234,31 @@ export default function SettingsScreen() {
         </Card>
       </View>
 
-      {canReviewNews ? (
+      {canReviewNews || canManagePolls ? (
         <View style={styles.section}>
           <AppText variant="overline" color="textTertiary" style={styles.sectionTitle}>
             YÖNETİM
           </AppText>
           <Card padding={0}>
-            <SettingRow
-              icon="newspaper-outline"
-              label="Haber onayları"
-              value="Kaynak kuyruğu"
-              onPress={() => router.push('/admin-news' as never)}
-            />
+            {canReviewNews ? (
+              <>
+                <SettingRow
+                  icon="newspaper-outline"
+                  label="Haber onayları"
+                  value="Kaynak kuyruğu"
+                  onPress={() => router.push('/admin-news' as never)}
+                />
+                {canManagePolls ? <Divider /> : null}
+              </>
+            ) : null}
+            {canManagePolls ? (
+              <SettingRow
+                icon="podium-outline"
+                label="Anket yönetimi"
+                value="Oluştur, planla, yönet"
+                onPress={() => router.push('/settings/polls' as never)}
+              />
+            ) : null}
           </Card>
         </View>
       ) : null}

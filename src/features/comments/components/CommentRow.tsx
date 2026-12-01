@@ -16,6 +16,8 @@ import { FounderBadge } from '@/features/founder/FounderBadge';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import type { CommentNode } from '../types';
+import { firstLinkHref } from '../link-preview';
+import { CommentLinkPreview } from './CommentLinkPreview';
 import { CommentMediaGrid } from './CommentMediaGrid';
 import { RichCommentText } from './RichCommentText';
 
@@ -64,6 +66,8 @@ export type CommentRowProps = {
   onMenu: (comment: CommentNode) => void;
   onOpenProfile: (userId: string, username?: string | null) => void;
   onOpenMedia: (comment: CommentNode, index: number) => void;
+  /** Yorum kartı kapanmadan tarayıcı açılamadığı için sheet'in akışını kullanır. */
+  onOpenLink?: (href: string) => void;
 };
 
 function CommentRowBase({
@@ -76,6 +80,7 @@ function CommentRowBase({
   onMenu,
   onOpenProfile,
   onOpenMedia,
+  onOpenLink,
 }: CommentRowProps) {
   const { theme } = useTheme();
   const scale = useSharedValue(1);
@@ -90,6 +95,7 @@ function CommentRowBase({
   const likeCount = comment.like_count ?? 0;
   const replyCount = comment.reply_count ?? 0;
   const edited = Boolean(comment.edited_at);
+  const previewHref = useMemo(() => firstLinkHref(comment.body), [comment.body]);
 
   const handleLike = useCallback(() => {
     scale.value = withSequence(withSpring(1.35, { damping: 11 }), withSpring(1, { damping: 13 }));
@@ -157,7 +163,11 @@ function CommentRowBase({
           </View>
         </View>
 
-        <RichCommentText body={comment.body} />
+        <RichCommentText body={comment.body} onPressLink={onOpenLink} />
+
+        {previewHref ? (
+          <CommentLinkPreview href={previewHref} onOpen={onOpenLink} />
+        ) : null}
 
         <CommentMediaGrid
           media={comment.media}

@@ -307,6 +307,9 @@ export type VideoViewer = {
   avatar_path: string | null;
   is_verified?: boolean | null;
   viewed_at: string;
+  /** Yalnızca yönetici sorgularında döner (0308). */
+  watch_seconds?: number | null;
+  completed?: boolean | null;
 };
 
 export async function fetchVideoViewers(videoId: string): Promise<Result<VideoViewer[]>> {

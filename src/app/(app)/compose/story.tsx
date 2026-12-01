@@ -7,9 +7,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AppText, Button, Screen, ScreenHeader } from '@/components/ui';
+import { localFileSize } from '@/features/media/local-file';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import { uploadMedia } from '@/features/media/media-service';
-import { cancelVideoPreparation, prepareVideoForUpload } from '@/features/media/video-service';
+import {
+  cancelVideoPreparation,
+  muteVideoAudio,
+  prepareVideoForUpload,
+} from '@/features/media/video-service';
 import { useCreateStory } from '@/features/feed/hooks/use-stories';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -61,17 +66,23 @@ function assetFromParams(params: StoryAssetParams): PickedAsset | null {
   };
 }
 
-function StoryVideoPreview({ uri }: { uri: string }) {
+function StoryVideoPreview({ uri, muted }: { uri: string; muted: boolean }) {
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = true;
     instance.play();
   });
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability -- expo-video imperative player API
+    player.muted = muted;
+  }, [muted, player]);
+
   return (
     <VideoView
       player={player}
       style={StyleSheet.absoluteFill}
       contentFit="cover"
-      nativeControls={false}
+      nativeControls
       surfaceType="textureView"
     />
   );
@@ -90,6 +101,8 @@ export default function ComposeStoryScreen() {
   const [status, setStatus] = useState<string | null>(null);
   /** Seçim anında başlayan arka plan sıkıştırmasının ilerlemesi (0..1). */
   const [prepRatio, setPrepRatio] = useState(0);
+  /** Video önizlemede ses kapalıysa paylaşımda da sessiz dosya yüklenir. */
+  const [mutedAudio, setMutedAudio] = useState(false);
   /** Süren yayının iptal anahtarı. */
   const storyAbort = useRef<AbortController | null>(null);
   /** Çıkış niyeti: engel kalktıktan sonra gerçek navigasyon effect'te yapılır. */
@@ -169,6 +182,7 @@ export default function ComposeStoryScreen() {
     }
     setAsset(first);
     setPrepRatio(0);
+    setMutedAudio(false);
     if (first.mediaType === 'video') {
       // Sıkıştırma yayınlamayı beklemez: kullanıcı açıklama yazarken biter.
       void prepareVideoForUpload(
@@ -194,16 +208,31 @@ export default function ComposeStoryScreen() {
     const controller = new AbortController();
     storyAbort.current = controller;
     try {
+      // Ses kapalıysa yayın öncesi ffmpeg `-an` ile sessiz kopya üretilir;
+      // başarısızsa orijinal dosyayla devam edilir.
+      let uploadUri = asset.uri;
+      let uploadFileSize = asset.fileSize;
+      if (asset.mediaType === 'video' && mutedAudio) {
+        setStatus('Ses kaldırılıyor');
+        const muted = await muteVideoAudio(asset.uri);
+        if (muted && !controller.signal.aborted) {
+          uploadUri = muted.uri;
+          uploadFileSize = (await localFileSize(uploadUri)) ?? uploadFileSize;
+        }
+      }
+      if (controller.signal.aborted) {
+        return;
+      }
       const uploaded = await uploadMedia({
         bucket: 'stories',
         folder: profile.id,
-        uri: asset.uri,
+        uri: uploadUri,
         mime: asset.mimeType,
         fileName: asset.fileName,
         width: asset.width,
         height: asset.height,
         durationMs: asset.durationMs,
-        fileSize: asset.fileSize,
+        fileSize: uploadFileSize,
         compressImages: true,
         signal: controller.signal,
         onProgress: (phase, ratio) => {
@@ -256,7 +285,7 @@ export default function ComposeStoryScreen() {
         setStatus(null);
       }
     }
-  }, [asset, caption, createStory, profile]);
+  }, [asset, caption, createStory, mutedAudio, profile]);
 
   return (
     <Screen edges={['top', 'left', 'right', 'bottom']} scroll keyboardAware>
@@ -307,7 +336,7 @@ export default function ComposeStoryScreen() {
       {asset ? (
         <View style={[styles.preview, { backgroundColor: theme.colors.surfaceMuted }]}>
           {asset.mediaType === 'video' ? (
-            <StoryVideoPreview uri={asset.uri} />
+            <StoryVideoPreview uri={asset.uri} muted={mutedAudio} />
           ) : (
             <Image source={{ uri: asset.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
           )}
@@ -320,6 +349,7 @@ export default function ComposeStoryScreen() {
               }
               setAsset(null);
               setPrepRatio(0);
+              setMutedAudio(false);
             }}
             style={styles.remove}
           >
@@ -331,6 +361,29 @@ export default function ComposeStoryScreen() {
                 {prepRatio >= 1 ? 'Hazır' : `Hazırlanıyor %${Math.round(prepRatio * 100)}`}
               </AppText>
             </View>
+          ) : null}
+          {asset.mediaType === 'video' ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={mutedAudio ? 'Sesi aç' : 'Sesi kapat'}
+              onPress={() => {
+                haptics.tap();
+                setMutedAudio((current) => !current);
+              }}
+              style={({ pressed }) => [
+                styles.muteBadge,
+                { opacity: pressed ? 0.7 : 1 },
+              ]}
+            >
+              <Ionicons
+                name={mutedAudio ? 'volume-mute' : 'volume-high'}
+                size={15}
+                color="#FFFFFF"
+              />
+              <AppText variant="caption" color="onPrimary">
+                {mutedAudio ? 'Ses kapalı' : 'Ses açık'}
+              </AppText>
+            </Pressable>
           ) : null}
         </View>
       ) : (
@@ -500,6 +553,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
+    backgroundColor: 'rgba(9,14,28,0.6)',
+  },
+  muteBadge: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
     backgroundColor: 'rgba(9,14,28,0.6)',
   },
   emptyPreview: {
