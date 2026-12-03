@@ -31,6 +31,9 @@ import {
   respondLiveParticipant,
 } from '@/features/live/services/live-stream-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
+import { ModerationSheet } from '@/features/moderation/components/ModerationSheet';
+import type { ModerationTarget } from '@/features/moderation/types';
 import { useAuthStore } from '@/stores/auth-store';
 import { unwrap } from '@/utils/result';
 import { haptics } from '@/utils/haptics';
@@ -58,6 +61,8 @@ export default function LiveViewerScreen() {
   const [media, setMedia] = useState<LiveMediaState>(INITIAL_LIVE_MEDIA_STATE);
   const mediaRef = useRef<LiveMediaHandle>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
+  const canModerate = useCanModerate();
   const [joinBusy, setJoinBusy] = useState(false);
 
   // Bu yayın tam ekran izlenirken feed/listelerdeki önizleme kartı aynı
@@ -390,16 +395,36 @@ export default function LiveViewerScreen() {
             <LiveElapsedText startedAt={stream.data?.started_at} />
           </View>
         </View>
-        <IconButton
-          name="flag-outline"
-          accessibilityLabel="Yayını bildir"
-          variant="glass"
-          color="#FFFFFF"
-          onPress={() => {
-            haptics.tap();
-            setReportOpen(true);
-          }}
-        />
+        <View style={styles.topBarActions}>
+          {canModerate && stream.data?.host_id && stream.data.host_id !== uid ? (
+            <IconButton
+              name="shield-half-outline"
+              accessibilityLabel="Moderasyon"
+              variant="glass"
+              color="#FFFFFF"
+              onPress={() => {
+                haptics.tap();
+                setModTarget({
+                  kind: 'live_stream',
+                  id: streamId,
+                  label: stream.data?.title,
+                  ownerId: stream.data.host_id,
+                  ownerName: hostProfile?.username ? `@${hostProfile.username}` : null,
+                });
+              }}
+            />
+          ) : null}
+          <IconButton
+            name="flag-outline"
+            accessibilityLabel="Yayını bildir"
+            variant="glass"
+            color="#FFFFFF"
+            onPress={() => {
+              haptics.tap();
+              setReportOpen(true);
+            }}
+          />
+        </View>
       </View>
 
       <LiveReportSheet
@@ -407,6 +432,8 @@ export default function LiveViewerScreen() {
         streamId={streamId}
         onClose={() => setReportOpen(false)}
       />
+
+      <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
     </View>
   );
 }
@@ -435,6 +462,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   hostText: { flex: 1, gap: 1 },
+  topBarActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   topSpacer: { width: 44, height: 44 },
   liveRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   liveDot: {

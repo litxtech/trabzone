@@ -169,6 +169,16 @@ export type AdminNotification = {
   push: { sent: number; delivered: number; failed: number; invalid: number; expired: number; pending: number } | null;
 };
 
+export type AdminNotificationReader = {
+  user_id: string;
+  username: string | null;
+  name: string | null;
+  avatar_path: string | null;
+  is_verified: boolean;
+  read_at: string | null;
+  delivered_at: string | null;
+};
+
 export type AdminEventRow = {
   id: string;
   canonical_id: string;
@@ -246,6 +256,7 @@ export const adminKeys = {
   sources: ['earthquake-admin', 'sources'] as const,
   logs: (provider: string | null, status: string | null, offset: number) => ['earthquake-admin', 'logs', provider, status, offset] as const,
   notifications: (status: string | null, offset: number) => ['earthquake-admin', 'notifications', status, offset] as const,
+  readers: (id: string, offset: number) => ['earthquake-admin', 'readers', id, offset] as const,
   failures: ['earthquake-admin', 'failures'] as const,
   events: (filters: Record<string, unknown>) => ['earthquake-admin', 'events', filters] as const,
   event: (id: string) => ['earthquake-admin', 'event', id] as const,
@@ -291,6 +302,18 @@ export function useAdminNotifications(status: string | null, offset: number, ena
         p_offset: offset,
       }),
     enabled,
+  });
+}
+
+export function useAdminNotificationReaders(eventId: string | null, offset: number, enabled: boolean) {
+  return useQuery({
+    queryKey: adminKeys.readers(eventId ?? '', offset),
+    queryFn: () =>
+      call<{ items: AdminNotificationReader[]; readers: number; total: number }>(
+        'earthquake_admin_notification_readers',
+        { p_notification_event_id: eventId, p_limit: 50, p_offset: offset },
+      ),
+    enabled: enabled && Boolean(eventId),
   });
 }
 
@@ -376,8 +399,11 @@ export const adminApi = {
     call<AdminSettings & { reclassified: number }>('earthquake_admin_settings_update', { p_patch: input.patch, p_reason: input.reason }),
   retryFailed: (input: { eventId: string | null; reason: string }) =>
     call<{ requeued: number }>('earthquake_admin_retry_failed', { p_notification_event_id: input.eventId, p_reason: input.reason }),
-  testPush: (input: { note: string | null }) =>
-    call<{ notification_event_id: string; devices: number; in_app: boolean }>('earthquake_admin_test_push', { p_note: input.note }),
+  testPush: (input: { note: string | null; eventId?: string | null }) =>
+    call<{ notification_event_id: string; devices: number; in_app: boolean; sample: boolean }>('earthquake_admin_test_push', {
+      p_note: input.note,
+      p_event_id: input.eventId ?? null,
+    }),
   eventAction: (input: { id: string; action: string; reason: string; value?: string | null }) =>
     call('earthquake_admin_event_action', { p_id: input.id, p_action: input.action, p_reason: input.reason, p_value: input.value ?? null }),
   resolveMatch: (input: { reviewId: string; decision: 'link' | 'reject'; reason: string }) =>

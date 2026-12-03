@@ -14,6 +14,7 @@ import { AppText, IconButton, Screen, Skeleton, TextField, QuickRefreshControl }
 import { loginHref } from '@/features/auth/next-path';
 import { useDeviceLocation } from '@/features/map/hooks/use-map';
 import { PharmacyCard } from '@/features/pharmacy/components/PharmacyCard';
+import { PharmacyMapView } from '@/features/pharmacy/components/PharmacyMapView';
 import {
   PharmacyDutyHighlight,
   PharmacyDutyNoticeBanner,
@@ -41,10 +42,11 @@ function normalize(value: string) {
   return value.toLocaleLowerCase('tr-TR').trim();
 }
 
-const SEGMENTS: { key: DutyStateFilter; label: string }[] = [
+const SEGMENTS: { key: DutyStateFilter | 'map'; label: string }[] = [
   { key: 'duty_today', label: 'Bugün nöbetçi' },
   { key: 'all', label: 'Tüm eczaneler' },
   { key: 'nearby', label: 'Yakınımda' },
+  { key: 'map', label: 'Harita' },
 ];
 
 /**
@@ -65,6 +67,7 @@ export default function PharmacyDirectoryScreen() {
       : 'duty_today';
 
   const [filter, setFilter] = useState<DutyStateFilter>(initialFilter);
+  const [view, setView] = useState<'list' | 'map'>('list');
   const [query, setQuery] = useState(params.query ?? '');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -143,10 +146,11 @@ export default function PharmacyDirectoryScreen() {
         : 'Trabzon eczane rehberi';
 
   const changeFilter = (next: DutyStateFilter) => {
-    if (next === filter) {
+    if (next === filter && view === 'list') {
       return;
     }
     haptics.selection();
+    setView('list');
     if (next === 'nearby' && !location.point) {
       void (async () => {
         const point = await location.request();
@@ -180,7 +184,13 @@ export default function PharmacyDirectoryScreen() {
 
   const openItem = (item: PharmacySummary) => router.push(`/eczaneler/${item.slug}` as never);
 
-  const openMapView = () => router.push('/eczaneler/harita' as never);
+  const openMapTab = () => {
+    if (view === 'map') {
+      return;
+    }
+    haptics.selection();
+    setView('map');
+  };
 
   const onDistrictNotify = (name: string) => {
     if (!signedIn) {
@@ -232,13 +242,6 @@ export default function PharmacyDirectoryScreen() {
           </AppText>
         </View>
         <IconButton
-          name="map-outline"
-          accessibilityLabel="Eczaneleri haritada gör"
-          variant="surface"
-          size={19}
-          onPress={openMapView}
-        />
-        <IconButton
           name="notifications-outline"
           accessibilityLabel="Nöbet bildirimlerini ayarla"
           variant="surface"
@@ -247,6 +250,7 @@ export default function PharmacyDirectoryScreen() {
         />
       </View>
 
+      {view === 'list' ? (
       <View style={styles.searchWrap}>
         <TextField
           value={query}
@@ -272,6 +276,7 @@ export default function PharmacyDirectoryScreen() {
           }
         />
       </View>
+      ) : null}
 
       <View
         style={[
@@ -280,14 +285,19 @@ export default function PharmacyDirectoryScreen() {
         ]}
       >
         {SEGMENTS.map((segment) => {
-          const active = filter === segment.key || (segment.key === 'duty_today' && showHighlight && filter === 'on_duty_now');
+          const active =
+            segment.key === 'map'
+              ? view === 'map'
+              : view === 'list' &&
+                (filter === segment.key ||
+                  (segment.key === 'duty_today' && showHighlight && filter === 'on_duty_now'));
           return (
             <Pressable
               key={segment.key}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
               accessibilityLabel={segment.label}
-              onPress={() => changeFilter(segment.key)}
+              onPress={() => (segment.key === 'map' ? openMapTab() : changeFilter(segment.key))}
               style={[
                 styles.segmentItem,
                 active && {
@@ -312,6 +322,17 @@ export default function PharmacyDirectoryScreen() {
         })}
       </View>
 
+      {view === 'map' ? (
+        <View
+          style={[
+            styles.mapWrap,
+            { borderColor: theme.colors.border },
+          ]}
+        >
+          <PharmacyMapView embedded />
+        </View>
+      ) : (
+        <>
       <ScrollView
         horizontal
         keyboardShouldPersistTaps="handled"
@@ -478,6 +499,8 @@ export default function PharmacyDirectoryScreen() {
           </AppText>
         </View>
       </ScrollView>
+        </>
+      )}
 
       <PharmacyNotificationSheet
         visible={notificationsOpen}
@@ -608,6 +631,15 @@ const styles = StyleSheet.create({
   },
   districtChips: { alignItems: 'center', gap: 6, paddingHorizontal: 18 },
   chipScroll: { flexGrow: 0, flexShrink: 0, height: 48 },
+  mapWrap: {
+    flex: 1,
+    marginHorizontal: 14,
+    marginTop: 10,
+    marginBottom: 8,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
   chipLead: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 2 },
   chipLeadText: { fontWeight: '600' },
   districtChip: {

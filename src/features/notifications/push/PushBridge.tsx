@@ -14,12 +14,16 @@ import { useAuthStatus, useAuthStore } from '@/stores/auth-store';
 import { switchToAccount } from '@/features/accounts/account-sessions';
 
 import {
+  ensureNotificationCategories,
   ensureNotificationChannels,
   maybePromptPushPermission,
   notificationsModule,
+  PUSH_ACTION_EARTHQUAKE_MUTE,
+  PUSH_REPLY_ACTION_ID,
   refreshPushRegistration,
   syncBadgeCount,
 } from './push-registration';
+import { deliverPushReply, type PushReplyTarget } from './push-reply';
 
 function routeFrom(data: unknown): string | null {
   const route = (data as { route?: unknown } | null)?.route;
@@ -38,7 +42,14 @@ function targetUserIdFrom(data: unknown): string | null {
   return typeof uid === 'string' && uid.length > 0 ? uid : null;
 }
 
+function dataField(data: unknown, key: string): string | null {
+  const value = (data as Record<string, unknown> | null)?.[key];
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
 type ResponseLike = {
+  actionIdentifier?: unknown;
+  userText?: unknown;
   notification: {
     request: {
       identifier: string;
@@ -47,10 +58,14 @@ type ResponseLike = {
   };
 };
 
+/** Sistem bildirimi "Yanıtla" eylemiyle gelen metin ve hedefi. */
+type PendingReply = PushReplyTarget & { text: string };
+
 type PendingNav = {
   target: string;
   targetUid: string | null;
   notificationId: string | null;
+  reply?: PendingReply | null;
 };
 
 // Hesap değişiminde router ağacı user.id ile yeniden mount edilir; bekleyen
@@ -122,6 +137,7 @@ export function PushBridge() {
     if (!Notifications) return;
 
     void ensureNotificationChannels();
+    void ensureNotificationCategories();
 
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
@@ -144,7 +160,10 @@ export function PushBridge() {
 
       const data = response.notification.request.content.data;
       const notificationId = notificationIdFrom(data);
-      const route = routeFrom(data);
+      // Deprem bildiriminin "Bildirimleri kapat" eylemi olay sayfası yerine
+      // bildirim tercihleri ekranını açar.
+      const muteAction = response.actionIdentifier === PUSH_ACTION_EARTHQUAKE_MUTE;
+      const route = muteAction ? '/deprem/bildirimler' : routeFrom(data);
       if (!route) return;
 
       // Yönetim paneli yalnızca web derlemesinde bulunur. Native uygulamada
@@ -152,6 +171,51 @@ export function PushBridge() {
       // bildirimlere dokununca doğrudan bildirim listesi açılır.
       const target = Platform.OS !== 'web' && isWebOnlyRoute(route) ? '/notifications' : route;
       const targetUid = targetUserIdFrom(data);
+
+      // "Yanıtla" eylemi metin kutusundan gelen yanıttır; yalnızca bizim
+      // kategorimizin actionIdentifier'ı ve boş olmayan userText ile kurulur.
+      const replyText =
+        response.actionIdentifier === PUSH_REPLY_ACTION_ID &&
+        typeof response.userText === 'string'
+          ? response.userText.trim()
+          : '';
+      const reply: PendingReply | null = replyText
+        ? {
+            text: replyText,
+            kind: dataField(data, 'kind'),
+            entityType: dataField(data, 'entity_type'),
+            entityId: dataField(data, 'entity_id'),
+            route,
+          }
+        : null;
+
+      const navigateToTarget = () => {
+        // Stack henüz hazır olmayabilir; bir sonraki tura bırakılır.
+        setTimeout(() => {
+          try {
+            router.push(target as never);
+          } catch {
+            // Yönlendirme başarısızsa kullanıcı uygulamada kalır.
+          }
+        }, 0);
+      };
+
+      // Yanıt gönderimi normal mesaj/yorum akışıyla aynıdır; başarıda ilgili
+      // önbellekler tazelenir, her durumda kullanıcı hedefe götürülür.
+      const sendReplyThenNavigate = () => {
+        if (!reply) {
+          navigateToTarget();
+          return;
+        }
+        void deliverPushReply(reply, reply.text)
+          .then((sent) => {
+            if (sent) {
+              void queryClient.invalidateQueries({ queryKey: ['chat'] });
+              void queryClient.invalidateQueries({ queryKey: ['comments'] });
+            }
+          })
+          .finally(navigateToTarget);
+      };
 
       // Bildirime dokunulan hesap aktif değilse önce hesaba geçilir; ancak
       // doğru oturumla "okundu" işaretlenebilir ve doğru içerik açılır.
@@ -164,14 +228,7 @@ export function PushBridge() {
               void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.list });
             });
         }
-        // Stack henüz hazır olmayabilir; bir sonraki tura bırakılır.
-        setTimeout(() => {
-          try {
-            router.push(target as never);
-          } catch {
-            // Yönlendirme başarısızsa kullanıcı uygulamada kalır.
-          }
-        }, 0);
+        sendReplyThenNavigate();
       };
 
       const proceedToLogin = () => {
@@ -183,7 +240,7 @@ export function PushBridge() {
       };
 
       if (statusRef.current === 'booting') {
-        pendingNav = { target, targetUid, notificationId };
+        pendingNav = { target, targetUid, notificationId, reply };
         return;
       }
 
@@ -192,7 +249,7 @@ export function PushBridge() {
         if (activeUid && activeUid !== targetUid) {
           // Yönlendirme, hesap değişiminin tetiklediği remount SONRASINDA
           // tüketilir; aksi hâlde eski router ağacına yazılıp silinirdi.
-          pendingNav = { target, targetUid, notificationId };
+          pendingNav = { target, targetUid, notificationId, reply };
           void switchToAccount(targetUid, queryClient).then((result) => {
             if (!result.ok) {
               // Hesap bu cihazda yok: bekleyen yönlendirmeyi girişe çevir.
@@ -257,6 +314,14 @@ export function PushBridge() {
     if (!pending) return;
     pendingNav = null;
 
+    const navigateToTarget = () => {
+      try {
+        router.push(pending.target as never);
+      } catch {
+        // Hedef geçersizse yok sayılır.
+      }
+    };
+
     const markReadAndNavigate = () => {
       if (pending.notificationId) {
         void supabase
@@ -266,11 +331,19 @@ export function PushBridge() {
             void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.list });
           });
       }
-      try {
-        router.push(pending.target as never);
-      } catch {
-        // Hedef geçersizse yok sayılır.
+      if (!pending.reply) {
+        navigateToTarget();
+        return;
       }
+      const reply = pending.reply;
+      void deliverPushReply(reply, reply.text)
+        .then((sent) => {
+          if (sent) {
+            void queryClient.invalidateQueries({ queryKey: ['chat'] });
+            void queryClient.invalidateQueries({ queryKey: ['comments'] });
+          }
+        })
+        .finally(navigateToTarget);
     };
 
     if (status === 'authenticated' && pending.targetUid) {

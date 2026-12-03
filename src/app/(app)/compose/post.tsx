@@ -3,10 +3,11 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useRouter } from '@/utils/router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
   StyleSheet,
   TextInput,
@@ -17,10 +18,11 @@ import {
 import { AppText, Avatar, Button, Screen, ScreenHeader } from '@/components/ui';
 import { SelectSheet } from '@/components/ui/SelectSheet';
 import { MediaViewer } from '@/features/feed/components/MediaViewer';
+import { useComposerTextActions } from '@/features/feed/components/use-composer-text-actions';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
+import { VideoTrimEditor } from '@/features/media/components/VideoTrimEditor';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import { publicMediaUrl, type UploadedMedia } from '@/features/media/media-service';
-import { uploadPostAssets } from '@/features/media/post-upload';
 import {
   cancelVideoPreparation,
   formatVideoSize,
@@ -28,17 +30,17 @@ import {
   prepareVideoForUpload,
 } from '@/features/media/video-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
-import { useCreatePost, usePost, useUpdatePost } from '@/features/feed/hooks/use-feed';
+import { usePost, useUpdatePost } from '@/features/feed/hooks/use-feed';
+import { enqueueShare } from '@/features/share-center/share-runner';
+import { useShareCenter } from '@/features/share-center/share-store';
 import type { FeedPost, PostVisibility } from '@/features/feed/services/feed-service';
 import { useDeferredExit } from '@/hooks/use-deferred-exit';
 import { useMeasuredWidth } from '@/hooks/use-measured-width';
 import { useSafetyState } from '@/features/safety/hooks/use-safety';
 import { PlaceTagPicker, PlaceTagRow } from '@/features/explore/components/PlaceTagPicker';
-import { linkPlaceContent } from '@/features/explore/services/explore-service';
 import type { ExploreSearchItem } from '@/features/explore/types';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { PROVINCES } from '@/features/profile/constants/regions';
-import { attachFanMedia } from '@/features/sports/services/sports-service';
 import type { FanCategory } from '@/features/sports/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
@@ -68,6 +70,8 @@ type SavedPostDraft = {
   body: string;
   visibility: PostVisibility;
   city: string | null;
+  /** Paylaşım merkezinden düzenlemeye açılan işlerde mekân etiketi korunur. */
+  placeTag?: ExploreSearchItem | null;
   assets: DraftAsset[];
   savedAt: number;
 };
@@ -140,6 +144,10 @@ function readSavedDraft(raw: string | null): SavedPostDraft | null {
     const body = typeof parsed.body === 'string' ? parsed.body.slice(0, MAX_BODY) : '';
     const visibility: PostVisibility = parsed.visibility === 'followers' ? 'followers' : 'public';
     const city = typeof parsed.city === 'string' ? parsed.city : null;
+    const placeTag =
+      parsed.placeTag && typeof parsed.placeTag === 'object'
+        ? (parsed.placeTag as ExploreSearchItem)
+        : null;
     const assets = Array.isArray(parsed.assets)
       ? parsed.assets
           .filter((item): item is DraftAsset => {
@@ -168,7 +176,7 @@ function readSavedDraft(raw: string | null): SavedPostDraft | null {
     if (!body.trim() && !city && assets.length === 0) {
       return null;
     }
-    return { version: 1, body, visibility, city, assets, savedAt: parsed.savedAt ?? 0 };
+    return { version: 1, body, visibility, city, placeTag, assets, savedAt: parsed.savedAt ?? 0 };
   } catch {
     return null;
   }
@@ -185,7 +193,10 @@ export default function ComposePostScreen() {
     fanCategory?: string;
   }>();
   const editingId = typeof params.postId === 'string' && params.postId ? params.postId : null;
-  const matchTag = useMemo(() => parseMatchTag(params.fixture, params.fanCategory), [params.fixture, params.fanCategory]);
+  const matchTag = useMemo(
+    () => parseMatchTag(params.fixture, params.fanCategory),
+    [params.fixture, params.fanCategory],
+  );
 
   const { data: existing, isLoading } = usePost(editingId ?? '');
   const initialAssets = useMemo(() => parseDraft(params.draft), [params.draft]);
@@ -242,7 +253,10 @@ const FAN_CATEGORY_LABELS: Record<FanCategory, string> = {
 function parseMatchTag(fixture: unknown, category: unknown): MatchTag | null {
   const id = Number(fixture);
   if (!Number.isSafeInteger(id) || id === 0) return null;
-  const cat = typeof category === 'string' && category in FAN_CATEGORY_LABELS ? (category as FanCategory) : 'prematch';
+  const cat =
+    typeof category === 'string' && category in FAN_CATEGORY_LABELS
+      ? (category as FanCategory)
+      : 'prematch';
   return { fixtureId: id, category: cat };
 }
 
@@ -270,7 +284,6 @@ function ComposePostForm({
   const mediaCellSize = Math.max(48, Math.round(mediaGrid.width * 0.315));
 
   const { data: profile } = useMyProfile();
-  const createPost = useCreatePost();
   const updatePost = useUpdatePost();
 
   /**
@@ -287,18 +300,17 @@ function ComposePostForm({
   const { approved: approvedExit, dispatchAfterApproval } = useDeferredExit();
 
   const [body, setBody] = useState(existing?.body ?? '');
-  const [visibilityInput, setVisibility] = useState<PostVisibility>(existing?.visibility ?? 'public');
+  // Basılı tut: pano metni varsa yapıştır, metin varsa tümünü kopyala.
+  const textActions = useComposerTextActions({ body, setBody, maxLength: MAX_BODY });
+  const [visibilityInput, setVisibility] = useState<PostVisibility>(
+    existing?.visibility ?? 'public',
+  );
   const [cityInput, setCity] = useState<string | null>(existing?.city ?? null);
   // Kısıtlanmış (18 yaş altı) hesapta görünürlük ve konum sunucuda zorunlu
   // olarak kapatılır; arayüz de aynı kuralı önceden uygular.
   const { data: safetyState } = useSafetyState();
   const restricted = safetyState?.is_child_protected ?? false;
   const [assets, setAssets] = useState<DraftAsset[]>(initialAssets);
-  const [uploading, setUploading] = useState(false);
-  const [progressLabel, setProgressLabel] = useState<string | null>(null);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  /** Süren paylaşımın iptal anahtarı; "İptal" bunu tetikler. */
-  const uploadAbort = useRef<AbortController | null>(null);
   /**
    * Video seçilir seçilmez arka planda hazırlanır. Böylece "Paylaş"a
    * basıldığında bekleme süresi yalnızca yükleme olur.
@@ -311,6 +323,8 @@ function ComposePostForm({
   const [placePickerOpen, setPlacePickerOpen] = useState(false);
   /** Büyük ekranda önizlenen medya indeksi; `null` iken kapalı. */
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  /** Kırpma ekranında bekleyen video; `null` iken kapalı. */
+  const [trimAsset, setTrimAsset] = useState<PickedAsset | null>(null);
   const [draftHydrated, setDraftHydrated] = useState(
     editingId !== null || initialAssets.length > 0,
   );
@@ -343,6 +357,9 @@ function ComposePostForm({
         setBody(saved.body);
         setVisibility(saved.visibility);
         setCity(saved.city);
+        if (saved.placeTag) {
+          setPlaceTag(saved.placeTag);
+        }
         setAssets(saved.assets);
         setDraftSavedAt(saved.savedAt || Date.now());
       })
@@ -371,6 +388,7 @@ function ComposePostForm({
       body: trimmed,
       visibility,
       city,
+      placeTag,
       assets: assets.map((asset) => ({
         key: asset.key,
         uri: asset.uri,
@@ -386,10 +404,10 @@ function ComposePostForm({
     };
     await AsyncStorage.setItem(draftKey, JSON.stringify(payload));
     return payload.savedAt;
-  }, [assets, body, city, draftKey, visibility]);
+  }, [assets, body, city, draftKey, placeTag, visibility]);
 
   useEffect(() => {
-    if (editingId || !draftHydrated || !draftKey || uploading) {
+    if (editingId || !draftHydrated || !draftKey) {
       return;
     }
     const timer = setTimeout(() => {
@@ -400,7 +418,7 @@ function ComposePostForm({
         .catch(() => undefined);
     }, 500);
     return () => clearTimeout(timer);
-  }, [draftHydrated, draftKey, editingId, persistDraft, uploading]);
+  }, [draftHydrated, draftKey, editingId, persistDraft]);
 
   const existingMedia = useMemo(
     () =>
@@ -532,17 +550,19 @@ function ComposePostForm({
         kind,
         multiple: kind !== 'video',
         limit: MAX_MEDIA - assets.length,
-        // Tek video seçiminde iOS'un yerel kırpma ekranı açılır.
-        allowVideoTrim: kind === 'video',
       });
       if (!picked) {
         return;
       }
-      addPicked(picked);
-      // Seçilen video büyük ekranda önizlenir; kullanıcı beğenip kapatır.
+      // Video önce kırpma ekranına düşer; "Olduğu gibi" seçilirse dosya
+      // olduğu gibi eklenir. Kırpma ffmpeg ile gerçekten uygulanır —
+      // iOS'un allowsEditing'i Android'de çalışmadığı için her iki
+      // platformda da aynı deneyim sunulur.
       if (kind === 'video' && picked[0]?.mediaType === 'video') {
-        setPreviewIndex(assets.length);
+        setTrimAsset(picked[0]);
+        return;
       }
+      addPicked(picked);
     },
     [addPicked, assets.length],
   );
@@ -580,24 +600,6 @@ function ComposePostForm({
     });
   }, []);
 
-  // Yükleme kuyruğu SmartComposer ile ortak: `uploadPostAssets`.
-  const uploadAll = useCallback(
-    (userId: string, signal: AbortSignal) =>
-      uploadPostAssets({
-        assets,
-        userId,
-        signal,
-        onProgress: ({ ratio, label: stageLabel }) => {
-          setUploadProgress(ratio);
-          if (stageLabel) {
-            setProgressLabel(stageLabel);
-          }
-        },
-        onError: (message) => Alert.alert('Yükleme başarısız', message),
-      }),
-    [assets],
-  );
-
   const submit = useCallback(async () => {
     const trimmed = body.trim();
     if (editingId) {
@@ -627,100 +629,61 @@ function ComposePostForm({
       return;
     }
 
-    setUploading(true);
-    setProgressLabel(assets.length > 0 ? 'Medya hazırlanıyor' : 'Paylaşılıyor');
-    // Yükleme sürerken "İptal" bu sinyali tetikler: süren sıkıştırma ve ağ
-    // isteği gerçekten durur, yarım dosya depoda bırakılmaz.
-    const controller = new AbortController();
-    uploadAbort.current = controller;
-    try {
-      const media = await uploadAll(profile.id, controller.signal);
-      if (!media) {
-        return;
-      }
-      if (controller.signal.aborted) {
-        return;
-      }
-      const postId = await new Promise<string>((resolve, reject) => {
-        createPost.mutate(
-          {
-            body: trimmed || null,
-            visibility,
-            city,
-            media: media.map((item) => ({
-              storage_path: item.path,
-              thumbnail_path: item.thumbnailPath ?? null,
-              media_type: item.mediaType,
-              width: item.width,
-              height: item.height,
-              duration_ms: item.durationMs,
-            })),
-          },
-          {
-            onSuccess: resolve,
-            onError: reject,
-          },
-        );
-      });
-      if (placeTag && !restricted) {
-        try {
-          await linkPlaceContent(String(placeTag.id), { postId });
-        } catch (error) {
-          Alert.alert(
-            'Gönderi yayınlandı',
-            `Gönderi paylaşıldı ancak işletme etiketi eklenemedi: ${toMessage(error)}`,
-          );
-        }
-      }
-      let matchRoute: string | null = null;
-      if (matchTag && !restricted) {
-        const attached = await attachFanMedia(matchTag.fixtureId, postId, matchTag.category);
-        if (attached.ok) {
-          matchRoute = `/trabzonspor/mac/${matchTag.fixtureId}?tab=fans`;
-        } else {
-          Alert.alert('Gönderi yayınlandı', `Gönderi paylaşıldı ancak maç sayfasına eklenemedi: ${attached.error.message}`);
-        }
-      }
-      haptics.success();
-      if (draftKey) {
-        await AsyncStorage.removeItem(draftKey).catch(() => undefined);
-      }
-      setDraftSavedAt(null);
-      setAssets([]);
-      setBody('');
-      setExit({ replace: matchRoute ?? `/post/${postId}` });
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        Alert.alert('Paylaşılamadı', toMessage(error));
-      }
-    } finally {
-      // Kullanıcı iptal edip hemen yeniden paylaştıysa eski isteğin temizliği
-      // yeni yüklemenin durumunu sıfırlamamalı.
-      if (uploadAbort.current === controller) {
-        uploadAbort.current = null;
-        setUploading(false);
-        setProgressLabel(null);
-        setUploadProgress(0);
-      }
+    // Paylaşım merkezi kuyruğuna bırakılır: yükleme ve yayınlama arka planda
+    // sürer; ilerleme, iptal ve düzenleme "Paylaşımlarım" ekranından izlenir.
+    enqueueShare({
+      ownerId: profile.id,
+      ownerUsername: profile.username,
+      payload: {
+        kind: 'post',
+        body: trimmed,
+        visibility,
+        city,
+        assets: assets.map((asset) => ({
+          key: asset.key,
+          uri: asset.uri,
+          mediaType: asset.mediaType,
+          mimeType: asset.mimeType,
+          fileName: asset.fileName,
+          durationMs: asset.durationMs ?? null,
+          width: asset.width ?? null,
+          height: asset.height ?? null,
+          fileSize: asset.fileSize ?? null,
+        })),
+        placeTag,
+        matchTag,
+      },
+      title: trimmed.split('\n')[0]?.slice(0, 80) ?? '',
+      thumbnailUri: assets[0]?.thumbnailUri ?? assets[0]?.uri ?? null,
+    });
+    useShareCenter
+      .getState()
+      .showNotice('Paylaşımın kuyruğa alındı — uygulamada gezmeye devam edebilirsin.', 'info');
+    haptics.success();
+    // İçerik artık iş kaydında; yerel taslak yeniden açılışta eski hâliyle
+    // dönmesin diye temizlenir.
+    if (draftKey) {
+      void AsyncStorage.removeItem(draftKey).catch(() => undefined);
     }
+    setDraftSavedAt(null);
+    setAssets([]);
+    setBody('');
+    setExit({ back: true });
   }, [
     assets,
     body,
     city,
-    createPost,
     draftKey,
     editingId,
     existingMedia,
     matchTag,
     placeTag,
     profile,
-    restricted,
     updatePost,
-    uploadAll,
     visibility,
   ]);
 
-  const busy = uploading || createPost.isPending || updatePost.isPending;
+  const busy = updatePost.isPending;
   const canInteract = !busy;
 
   /** Kaydedilmemiş bir şey var mı? Çıkışta onay istemek için kullanılır. */
@@ -775,29 +738,6 @@ function ComposePostForm({
     }
   }, [assets]);
 
-  /** Yükleme sürerken gösterilen "İptal" düğmesi. */
-  const cancelUpload = useCallback(() => {
-    if (!uploadAbort.current) {
-      return;
-    }
-    Alert.alert(
-      'Yükleme iptal edilsin mi?',
-      'Yüklenen medya silinir ve gönderi paylaşılmaz. Yazdıkların ekranda kalır.',
-      [
-        { text: 'Devam etsin', style: 'cancel' },
-        {
-          text: 'İptal et',
-          style: 'destructive',
-          onPress: () => {
-            haptics.tap();
-            uploadAbort.current?.abort();
-            cancelVideoWork();
-          },
-        },
-      ],
-    );
-  }, [cancelVideoWork]);
-
   /**
    * "İptal" akışı. Hem üst köşedeki düğme hem donanım/yüzey geri hareketi
    * buradan geçer; böylece hiçbir çıkış yolu içeriği sessizce silmez.
@@ -805,23 +745,9 @@ function ComposePostForm({
   const requestCancel = useCallback(
     (proceed: () => void) => {
       if (busy) {
-        Alert.alert(
-          'Paylaşım sürüyor',
-          'Yükleme tamamlanana kadar ekrandan ayrılamazsın. İstersen yüklemeyi iptal edebilirsin.',
-          uploading
-            ? [
-                { text: 'Bekle', style: 'cancel' },
-                {
-                  text: 'Yüklemeyi iptal et',
-                  style: 'destructive',
-                  onPress: () => {
-                    uploadAbort.current?.abort();
-                    cancelVideoWork();
-                  },
-                },
-              ]
-            : [{ text: 'Tamam' }],
-        );
+        Alert.alert('Kaydediliyor', 'İşlem bitene kadar kısa bir süre bekle.', [
+          { text: 'Tamam' },
+        ]);
         return;
       }
       if (!hasChanges) {
@@ -877,7 +803,7 @@ function ComposePostForm({
         ],
       );
     },
-    [busy, cancelVideoWork, draftKey, editingId, hasChanges, persistDraft, uploading],
+    [busy, cancelVideoWork, draftKey, editingId, hasChanges, persistDraft],
   );
 
   // Donanım geri tuşu, üst kenardan geri kaydırma ve başlıktaki geri oku
@@ -960,16 +886,21 @@ function ComposePostForm({
         ) : null}
       </View>
 
-      <TextInput
-        value={body}
-        onChangeText={(value) => setBody(value.slice(0, MAX_BODY))}
-        placeholder="Ne düşünüyorsun?"
-        placeholderTextColor={theme.colors.textTertiary}
-        multiline
-        editable={canInteract}
-        accessibilityLabel="Gönderi metni"
-        style={[styles.bodyInput, { color: theme.colors.text }]}
-      />
+      {/* Basılı tut menüsü (yapıştır/kopyala) ayrı Pressable katmanında. */}
+      <Pressable onLongPress={textActions.onLongPress} delayLongPress={350}>
+        <TextInput
+          value={body}
+          onChangeText={(value) => setBody(value.slice(0, MAX_BODY))}
+          placeholder="Ne düşünüyorsun?"
+          placeholderTextColor={theme.colors.textTertiary}
+          multiline
+          editable={canInteract}
+          accessibilityLabel="Gönderi metni"
+          selection={textActions.selection}
+          onSelectionChange={textActions.onSelectionChange}
+          style={[styles.bodyInput, { color: theme.colors.text }]}
+        />
+      </Pressable>
       <AppText variant="caption" color="textTertiary" align="right">
         {body.length}/{MAX_BODY}
       </AppText>
@@ -1132,13 +1063,12 @@ function ComposePostForm({
           </View>
         ) : null}
         <View style={styles.segmentRow}>
-          {(
-            restricted
-              ? [{ key: 'followers', label: 'Bağlantılar', icon: 'people-outline' }]
-              : [
-                  { key: 'public', label: 'Herkes', icon: 'globe-outline' },
-                  { key: 'followers', label: 'Bağlantılar', icon: 'people-outline' },
-                ]
+          {(restricted
+            ? [{ key: 'followers', label: 'Bağlantılar', icon: 'people-outline' }]
+            : [
+                { key: 'public', label: 'Herkes', icon: 'globe-outline' },
+                { key: 'followers', label: 'Bağlantılar', icon: 'people-outline' },
+              ]
           ).map((option) => {
             const active = visibility === option.key;
             return (
@@ -1154,7 +1084,7 @@ function ComposePostForm({
                   {
                     backgroundColor: active ? theme.colors.primarySoft : theme.colors.surface,
                     borderColor: active ? theme.colors.primary : theme.colors.border,
-                    opacity: (pressed || restricted) ? 0.75 : 1,
+                    opacity: pressed || restricted ? 0.75 : 1,
                   },
                 ]}
               >
@@ -1209,8 +1139,8 @@ function ComposePostForm({
         <View style={[styles.matchTag, { backgroundColor: theme.colors.primarySoft }]}>
           <Ionicons name="football-outline" size={18} color={theme.colors.primaryDeep} />
           <AppText variant="caption" color="primaryDeep" style={styles.optionLabel}>
-            Maç Arenası · Taraftarlar ({FAN_CATEGORY_LABELS[matchTag.category]}). Gönderi herkese açık olmalı; TV veya
-            maç yayını görüntüsü paylaşma.
+            Maç Arenası · Taraftarlar ({FAN_CATEGORY_LABELS[matchTag.category]}). Gönderi herkese
+            açık olmalı; TV veya maç yayını görüntüsü paylaşma.
           </AppText>
         </View>
       ) : null}
@@ -1221,52 +1151,6 @@ function ComposePostForm({
           onPress={() => setPlacePickerOpen(true)}
           onClear={() => setPlaceTag(null)}
         />
-      ) : null}
-
-      {progressLabel ? (
-        <View style={[styles.progress, { backgroundColor: theme.colors.primarySoft }]}>
-          <View style={styles.progressHeader}>
-            <ActivityIndicator size="small" color={theme.colors.primaryDeep} />
-            <AppText variant="caption" color="primaryDeep" style={styles.progressLabel}>
-              {progressLabel}
-            </AppText>
-            {uploadProgress > 0 ? (
-              <AppText variant="caption" color="primaryDeep">
-                %{Math.round(uploadProgress * 100)}
-              </AppText>
-            ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Yüklemeyi iptal et"
-              hitSlop={8}
-              onPress={cancelUpload}
-              style={({ pressed }) => [
-                styles.progressCancel,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.primary,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="close" size={12} color={theme.colors.primaryDeep} />
-              <AppText variant="caption" color="primaryDeep">
-                İptal
-              </AppText>
-            </Pressable>
-          </View>
-          <View style={[styles.progressTrack, { backgroundColor: theme.colors.surface }]}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  backgroundColor: theme.colors.primary,
-                  width: `${Math.max(uploadProgress, 0.06) * 100}%` as `${number}%`,
-                },
-              ]}
-            />
-          </View>
-        </View>
       ) : null}
 
       {!editingId ? (
@@ -1335,6 +1219,26 @@ function ComposePostForm({
         startIndex={previewIndex ?? 0}
         onClose={() => setPreviewIndex(null)}
       />
+
+      <Modal
+        visible={trimAsset !== null}
+        animationType="fade"
+        onRequestClose={() => setTrimAsset(null)}
+      >
+        {trimAsset ? (
+          <VideoTrimEditor
+            asset={trimAsset}
+            onDone={(asset) => {
+              const index = assets.length;
+              setTrimAsset(null);
+              addPicked([asset]);
+              // Kırpma sonucu büyük ekranda önizlenir.
+              setPreviewIndex(index);
+            }}
+            onCancel={() => setTrimAsset(null)}
+          />
+        ) : null}
+      </Modal>
     </Screen>
   );
 }
@@ -1489,7 +1393,13 @@ const styles = StyleSheet.create({
   },
   optionGroup: { gap: 8, marginTop: 22 },
   segmentRow: { flexDirection: 'row', gap: 8 },
-  restrictedNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 12 },
+  restrictedNote: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+  },
   segment: {
     flex: 1,
     flexDirection: 'row',

@@ -72,32 +72,6 @@ export const NOTIFICATION_KIND_GROUPS: { title: string; rows: NotificationKindRo
     ],
   },
   {
-    title: 'SES ODALARI',
-    rows: [
-      {
-        id: 'room_started',
-        label: 'Yeni ses odaları',
-        description: 'Takip ettiğin kişiler oda açtığında',
-        icon: 'mic-outline',
-        kinds: ['room_started'],
-      },
-      {
-        id: 'room_speaker',
-        label: 'Konuşmacı bildirimleri',
-        description: 'Takip ettiklerin konuşmacı olarak sahneye çıktığında',
-        icon: 'mic-circle-outline',
-        kinds: ['room_speaker'],
-      },
-      {
-        id: 'room_invites',
-        label: 'Oda davetleri',
-        description: 'Oda davetleri, istekler ve yardımcı lider atamaları',
-        icon: 'people-circle-outline',
-        kinds: ['room_invite', 'room_request', 'room_accept', 'room_cohost'],
-      },
-    ],
-  },
-  {
     title: 'MESAJLAR',
     rows: [
       {

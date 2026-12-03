@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DrawerIdentity } from '@/components/navigation/DrawerIdentity';
 import { DrawerDivider, DrawerRow, DrawerSection } from '@/components/navigation/DrawerRow';
+import { DrawerStoreSection } from '@/components/navigation/DrawerStoreSection';
 import { AppText } from '@/components/ui';
 import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
 import { useSafetyState } from '@/features/safety/hooks/use-safety';
@@ -76,18 +77,6 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
       <DrawerIdentity onPress={() => go('/profile')} caption="Profilini görüntüle" />
 
       <DrawerSection title="Keşfet">
-        {moduleOn('explore') ? (
-          <>
-            <DrawerRow
-              icon="compass"
-              label="Trabzon Keşfet"
-              hint="İşletmeler · Emlak · Alan arama"
-              tone="primary"
-              onPress={() => go('/explore')}
-            />
-            <DrawerDivider />
-          </>
-        ) : null}
         {moduleOn('map') ? (
           <>
             <DrawerRow
@@ -119,12 +108,6 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
             <DrawerDivider />
           </>
         ) : null}
-        <DrawerRow
-          icon="receipt-outline"
-          label="Siparişlerim"
-          onPress={() => go('/marketplace/orders')}
-        />
-        <DrawerDivider />
         {moduleOn('blog') ? (
           <DrawerRow
             icon="newspaper-outline"
@@ -144,14 +127,6 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
             tone="primary"
             onPress={() => go('/live')}
           />
-          <DrawerDivider />
-          <DrawerRow
-            icon="mic-outline"
-            label="Ses odaları"
-            hint="Canlı sesli sohbet odaları"
-            tone="primary"
-            onPress={() => go('/audio-rooms')}
-          />
         </DrawerSection>
       ) : null}
 
@@ -164,14 +139,6 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
           tone="primary"
           onPress={() => go('/ride')}
         />
-        <DrawerDivider />
-        <DrawerRow
-          icon="navigate-outline"
-          label="Yolculuk ara"
-          onPress={() => go('/ride/search')}
-        />
-        <DrawerDivider />
-        <DrawerRow icon="albums-outline" label="Yolculuklarım" onPress={() => go('/ride/trips')} />
         <DrawerDivider />
         <DrawerRow
           icon="repeat-outline"
@@ -191,12 +158,6 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
               hint="Nöbetçi eczane · Adres · Yol tarifi"
               tone="primary"
               onPress={() => go('/eczaneler')}
-            />
-            <DrawerDivider />
-            <DrawerRow
-              icon="map-outline"
-              label="Nöbetçi eczane haritası"
-              onPress={() => go('/eczaneler/harita')}
             />
             <DrawerDivider />
           </>
@@ -257,6 +218,10 @@ export function DrawerMenu({ onClose }: { onClose: () => void }) {
         panelinden (admin.trabzoneapp.com/admin) erişilir. Uygulama
         derlemelerine panel kodu dahil edilmez.
       */}
+
+      {/* Mağaza vitrini: menünün en altındaki tanıtım alanı — mevcut öğelerin
+          sırası korunur; içerik taşarsa ScrollView içinde kayar. */}
+      <DrawerStoreSection />
 
       <View style={styles.bottom}>
         <DrawerRow

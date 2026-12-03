@@ -2,10 +2,9 @@ import { Stack } from 'expo-router';
 
 import { DrawerHost } from '@/components/navigation/DrawerHost';
 import { AuthGate } from '@/features/auth/components/AuthGate';
-import { AudioRoomMiniPlayer } from '@/features/audio-rooms/components/AudioRoomMiniPlayer';
-import { AudioRoomSessionHost } from '@/features/audio-rooms/components/AudioRoomSessionHost';
 import { LegalConsentGate } from '@/features/legal/components/LegalConsentGate';
 import { SubscriptionGateHost } from '@/features/subscription/SubscriptionGateHost';
+import { ShareCenterHost } from '@/features/share-center/components/ShareCenterHost';
 import { SessionTracker } from '@/features/monitor/session-tracker';
 import { perf } from '@/perf';
 import { useReduceMotion } from '@/perf/use-reduce-motion';
@@ -21,10 +20,7 @@ export default function AppLayout() {
       <LegalConsentGate>
         <DrawerHost>
           <SubscriptionGateHost />
-          {/* Ses odası oturumu ekranlardan bağımsız yaşar: odadan çıkınca
-              mini player belirir, ses bağlantısı kopmaz. */}
-          <AudioRoomSessionHost />
-          <AudioRoomMiniPlayer />
+          <ShareCenterHost />
           <Stack
             screenOptions={{
               headerShown: false,

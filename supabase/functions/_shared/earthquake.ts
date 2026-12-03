@@ -337,6 +337,10 @@ export function expoMessage(item: PushItem) {
     sound: isAndroid ? undefined : item.sound ? 'earthquake_alert.wav' : null,
     priority: item.priority === 'high' ? 'high' : 'default',
     channelId: item.priority === 'high' ? 'earthquake-important' : 'earthquake',
+    // "Bildirimleri kapat" eylem düğmesi; istemci `earthquake` kategorisini
+    // push-registration.ts'de kaydeder. Kategori bilinmeyen sürümlerde
+    // bildirim düğmesiz görünür — geriye dönük güvenli.
+    categoryId: 'earthquake',
     ttl: item.is_test ? 600 : 3600,
   };
 }

@@ -223,11 +223,42 @@ export async function uploadToR2(input: R2UploadInput): Promise<Result<R2UploadR
   }
 
   input.onProgress?.(1);
+
+  // Nadir de olsa R2 PUT 2xx döndüğü halde nesne yazılmamış olabiliyor;
+  // o durumda kullanıcı "hayalet" medya ile gönderi paylaşırdı. Public
+  // kovada HEAD ile doğrula — yalnızca kesin 404 başarısız sayılır.
+  const publicUrl = r2PublicUrl(input.bucket, input.path);
+  if (publicUrl && !(await verifyR2Object(publicUrl))) {
+    return fail(appError('network', 'Dosya yüklenemedi. Bağlantını kontrol edip tekrar dene.'));
+  }
+
   return ok({
     path: input.path,
-    publicUrl: r2PublicUrl(input.bucket, input.path) ?? '',
+    publicUrl: publicUrl ?? '',
     size,
   });
+}
+
+/**
+ * Yükleme sonrası nesnenin gerçekten servis edildiğini doğrular.
+ * Cache'i atlatmak için sorgu eki eklenir; ağ hatası "yok" sayılmaz.
+ */
+async function verifyR2Object(publicUrl: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch(`${publicUrl}?_=${Date.now()}`, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (response.ok || response.status !== 404) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+  }
+  return false;
 }
 
 /**

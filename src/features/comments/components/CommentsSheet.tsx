@@ -22,6 +22,9 @@ import { PremiumSheet } from '@/features/overlay/PremiumSheet';
 import { useBlockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
+import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
+import { ModerationSheet } from '@/features/moderation/components/ModerationSheet';
+import type { ModerationTarget } from '@/features/moderation/types';
 import { shareContent } from '@/features/share/share-action';
 import { fetchCommentReplies } from '@/features/comments/services/comment-service';
 import { useSession } from '@/stores/auth-store';
@@ -98,6 +101,8 @@ export function CommentsSheet({
   const queryClient = useQueryClient();
   const { openReport } = useReportSheet();
   const blockUser = useBlockUser();
+  const canModerate = useCanModerate();
+  const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
 
   const [text, setText] = useState(() => readCommentDraft(contentType, contentId));
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
@@ -431,6 +436,16 @@ export function CommentsSheet({
           setMenuComment(null);
           Keyboard.dismiss();
           setThreadShareId(comment.id);
+          return;
+        case 'moderate':
+          setMenuComment(null);
+          setModTarget({
+            kind: 'comment',
+            id: comment.id,
+            label: comment.body.slice(0, 60),
+            ownerId: comment.author_id,
+            ownerName: `@${comment.author_username}`,
+          });
           return;
         default:
           return;
@@ -766,9 +781,12 @@ export function CommentsSheet({
         <CommentActionMenu
           visible={Boolean(menuComment)}
           comment={menuComment}
+          canModerate={canModerate}
           onClose={() => setMenuComment(null)}
           onAction={handleMenuAction}
         />
+
+        <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
 
         <ThreadShareStudio
           visible={Boolean(threadShareId)}

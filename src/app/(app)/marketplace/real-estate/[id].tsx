@@ -34,9 +34,13 @@ import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet
 import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
+import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
+import { ModerationSheet } from '@/features/moderation/components/ModerationSheet';
+import type { ModerationTarget } from '@/features/moderation/types';
 import { estateShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import {
+  useDeleteRealEstateListing,
   useRealEstateDetail,
   useReportContent,
   useToggleListingFavorite,
@@ -81,8 +85,10 @@ export default function RealEstateDetailScreen() {
   const favorite = useToggleListingFavorite();
   const report = useReportContent();
   const startChat = useStartDirectConversation();
+  const removeListing = useDeleteRealEstateListing();
 
   const [viewer, setViewer] = useState<{ index: number } | null>(null);
+  const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState<(typeof REPORT_REASONS)[number]['key']>('fake');
@@ -90,6 +96,7 @@ export default function RealEstateDetailScreen() {
 
   const data = listing.data;
   const isAdmin = useIsAdmin();
+  const canModerate = useCanModerate();
   const viewCount = useContentViewCount({ type: 'real_estate_listing', id: listingId || null });
   useContentViewRegistration({
     type: 'real_estate_listing',
@@ -161,6 +168,33 @@ export default function RealEstateDetailScreen() {
       },
       onError: (error) => Alert.alert('Favori kaydedilemedi', error.message),
     });
+  };
+
+  const confirmDelete = () => {
+    if (!data) return;
+    Alert.alert(
+      'İlanı sil',
+      `“${data.title}” kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Sil',
+          style: 'destructive',
+          onPress: () =>
+            removeListing.mutate(data.id, {
+              onSuccess: () => {
+                haptics.success();
+                if (router.canGoBack()) {
+                  router.back();
+                  return;
+                }
+                router.replace('/marketplace/real-estate' as never);
+              },
+              onError: (error) => Alert.alert('İlan silinemedi', error.message),
+            }),
+        },
+      ],
+    );
   };
 
   const submitReport = () => {
@@ -332,6 +366,23 @@ export default function RealEstateDetailScreen() {
               color={data.is_favorite ? '#FF8BA7' : '#FFFFFF'}
               onPress={toggleFavorite}
             />
+            {canModerate ? (
+              <IconButton
+                name="shield-half-outline"
+                accessibilityLabel="Moderasyon"
+                variant="glass"
+                color="#FFFFFF"
+                onPress={() =>
+                  setModTarget({
+                    kind: 'real_estate',
+                    id: data.id,
+                    label: data.title,
+                    ownerId: data.owner.id,
+                    ownerName: `@${data.owner.username}`,
+                  })
+                }
+              />
+            ) : null}
           </View>
 
           <View style={styles.mediaActions}>
@@ -351,13 +402,18 @@ export default function RealEstateDetailScreen() {
 
           <AppText variant="h2">{data.title}</AppText>
 
-          <View style={styles.priceRow}>
-            <AppText variant="h1" color="primaryDeep">
-              {formatPrice(data.price_cents, data.currency, data.price_period)}
-            </AppText>
-            <AppText variant="caption" color="textTertiary">
-              {pricePeriodLabel(data.price_period, data.listing_kind)}
-            </AppText>
+          <View style={[styles.priceCard, { backgroundColor: theme.colors.primarySoft }]}>
+            <View style={[styles.priceIcon, { backgroundColor: theme.colors.primary }]}>
+              <Ionicons name="pricetag" size={17} color="#FFFFFF" />
+            </View>
+            <View style={styles.flex}>
+              <AppText variant="h1" color="primaryDeep">
+                {formatPrice(data.price_cents, data.currency, data.price_period)}
+              </AppText>
+              <AppText variant="caption" color="textTertiary">
+                {pricePeriodLabel(data.price_period, data.listing_kind)}
+              </AppText>
+            </View>
           </View>
 
           <View style={styles.locationRow}>
@@ -422,6 +478,15 @@ export default function RealEstateDetailScreen() {
                   }
                 />
               ) : null}
+              <IconButton
+                name="trash-outline"
+                accessibilityLabel="İlanı sil"
+                size={17}
+                color={theme.colors.danger}
+                backgroundColor={theme.colors.dangerSoft}
+                disabled={removeListing.isPending}
+                onPress={confirmDelete}
+              />
             </View>
           ) : null}
 
@@ -444,10 +509,7 @@ export default function RealEstateDetailScreen() {
             {attributeRows(data).map((row) => (
               <View
                 key={row.label}
-                style={[
-                  styles.featureCell,
-                  { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
-                ]}
+                style={[styles.featureCell, { backgroundColor: theme.colors.surfaceMuted }]}
               >
                 <AppText variant="caption" color="textTertiary">
                   {row.label}
@@ -487,13 +549,6 @@ export default function RealEstateDetailScreen() {
                     : 'İlan sahibinin paylaştığı konum.'}
                 </AppText>
               </View>
-              <Button
-                label="Haritada gör"
-                size="sm"
-                variant="secondary"
-                fullWidth={false}
-                onPress={() => router.push(`/explore?mode=re&listingId=${data.id}` as never)}
-              />
             </View>
           </View>
 
@@ -682,6 +737,8 @@ export default function RealEstateDetailScreen() {
           title={data.title}
         />
       ) : null}
+
+      <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
     </View>
   );
 }
@@ -747,8 +804,10 @@ function Stat({
 }) {
   const { theme } = useTheme();
   return (
-    <View style={[styles.statCell, { borderColor: theme.colors.border }]}>
-      <Ionicons name={icon} size={17} color={theme.colors.primaryDeep} />
+    <View style={[styles.statCell, { backgroundColor: theme.colors.surfaceMuted }]}>
+      <View style={[styles.statIcon, { backgroundColor: theme.colors.surface }]}>
+        <Ionicons name={icon} size={16} color={theme.colors.primaryDeep} />
+      </View>
       <View style={styles.flex}>
         <AppText variant="caption" color="textTertiary">
           {label}
@@ -900,18 +959,38 @@ const styles = StyleSheet.create({
   },
   body: { paddingHorizontal: 20, paddingTop: 16, gap: 12 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  priceRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+  priceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 18,
+  },
+  priceIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   locationRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   stats: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   statCell: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 9,
     padding: 10,
-    borderRadius: 13,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 15,
     minWidth: '47%',
     flexGrow: 1,
+  },
+  statIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   ownerNotice: {
     flexDirection: 'row',
@@ -925,9 +1004,8 @@ const styles = StyleSheet.create({
   featureGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   featureCell: {
     width: '48%',
-    padding: 10,
-    borderRadius: 13,
-    borderWidth: StyleSheet.hairlineWidth,
+    padding: 11,
+    borderRadius: 14,
     gap: 3,
   },
   mapCard: {

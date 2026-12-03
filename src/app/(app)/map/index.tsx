@@ -17,6 +17,32 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from '@/utils/router';
 import { haptics } from '@/utils/haptics';
 
+import { AreaResultSheet } from '@/features/explore/components/AreaResultSheet';
+import { DrawingOverlay } from '@/features/explore/components/DrawingOverlay';
+import { ExploreCategoryChips } from '@/features/explore/components/ExploreCategoryChips';
+import {
+  EMPTY_EXPLORE_FILTERS,
+  ExploreFilterSheet,
+  type ExploreFilters,
+} from '@/features/explore/components/ExploreFilterSheet';
+import { PlaceDetailSheet } from '@/features/explore/components/PlaceDetailSheet';
+import { PlaceSuggestModal } from '@/features/explore/components/PlaceSuggestModal';
+import { SaveAreaSheet } from '@/features/explore/components/SaveAreaSheet';
+import { SavedAreasSheet } from '@/features/explore/components/SavedAreasSheet';
+import {
+  useAreaSearch,
+  useDeleteSavedArea,
+  useExploreBootstrap,
+  useExploreSearch,
+  usePlacesMap,
+  useRealEstateMap,
+  useSaveArea,
+  useSavedAreas,
+} from '@/features/explore/hooks/use-explore';
+import { pointsFromGeometry } from '@/features/explore/services/explore-service';
+import type { AreaSearchResult, District, ExploreSearchItem, SavedArea } from '@/features/explore/types';
+import { bboxForCamera, polygonClosedGeoJson } from '@/features/explore/utils/geo';
+import { markerFromPoint, toMapPoints } from '@/features/explore/utils/markers';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { useHistoryAtlas } from '@/features/history/hooks/use-history';
 import { HistoryCapitalSheet } from '@/features/history/components/HistoryCapitalSheet';
@@ -40,6 +66,7 @@ import {
   MAP_DENSITY_POINT_LIMIT,
   MAP_LAYER_LIST,
   MAP_MAX_ZOOM,
+  MAP_MODE_LIST,
   MAP_MIN_ZOOM,
   type QuickActionKey,
 } from '@/features/map/constants';
@@ -76,7 +103,18 @@ import { boundsOf, clamp, zoomForBounds } from '@/features/map/utils/geo';
 import { clusterPoints } from '@/features/map/utils/cluster';
 import { formatMinutesLeft } from '@/features/map/utils/map-theme';
 
-type SheetKey = 'layers' | 'quick' | 'friends' | 'search' | 'privacy' | 'mymap' | 'onboarding' | null;
+type SheetKey =
+  | 'layers'
+  | 'quick'
+  | 'friends'
+  | 'search'
+  | 'privacy'
+  | 'mymap'
+  | 'onboarding'
+  | 'filter'
+  | 'areas'
+  | 'save-area'
+  | null;
 
 const DEFAULT_LAYERS = MAP_LAYER_LIST.reduce(
   (accumulator, layer) => {
@@ -105,6 +143,16 @@ export default function MapScreen() {
     label?: string;
     directions?: string;
     history?: string;
+    mode?: string;
+    kind?: string;
+    category?: string;
+    districtId?: string;
+    neighborhoodId?: string;
+    minPrice?: string;
+    maxPrice?: string;
+    minM2?: string;
+    rooms?: string;
+    savedAreaId?: string;
   }>();
   const prefsQuery = useMapPreferences();
 
@@ -147,6 +195,48 @@ export default function MapScreen() {
     return historyEnabled && (value === '1' || value === 'true');
   }, [params.history, historyEnabled]);
 
+  // Emlak listesinden "Haritada göster" ile gelinen keşif niyeti:
+  // `mode=re` yalnız emlak katmanını açar, kalan parametreler ilan
+  // filtrelerine uygulanır. `savedAreaId` kayıtlı alan aramasını yükler.
+  const exploreIntent = useMemo(() => {
+    const first = (value: string | string[] | undefined) =>
+      Array.isArray(value) ? value[0] : value;
+    const num = (value: string | string[] | undefined) => {
+      const parsed = Number(first(value));
+      return Number.isFinite(parsed) ? parsed : null;
+    };
+    const kind = first(params.kind);
+    const intent = {
+      realEstateOnly: first(params.mode) === 're',
+      listingKind:
+        kind === 'rent' || kind === 'sale' || kind === 'transfer'
+          ? (kind as 'rent' | 'sale' | 'transfer')
+          : null,
+      category: first(params.category) ?? null,
+      districtId: num(params.districtId),
+      neighborhoodId: num(params.neighborhoodId),
+      minPrice: num(params.minPrice),
+      maxPrice: num(params.maxPrice),
+      minM2: num(params.minM2),
+      rooms: num(params.rooms),
+      savedAreaId: first(params.savedAreaId) ?? null,
+    };
+    return Object.values(intent).some((value) => value != null && value !== false)
+      ? intent
+      : null;
+  }, [
+    params.category,
+    params.districtId,
+    params.kind,
+    params.maxPrice,
+    params.minM2,
+    params.minPrice,
+    params.mode,
+    params.neighborhoodId,
+    params.rooms,
+    params.savedAreaId,
+  ]);
+
   if (prefsQuery.isLoading) {
     return <MapPlaceholder onBack={() => router.back()} message="Harita tercihleri yükleniyor" loading />;
   }
@@ -169,6 +259,7 @@ export default function MapScreen() {
         deepLink={deepLink}
         wantsDirections={wantsDirections}
         openHistory={openHistory}
+        exploreIntent={exploreIntent}
       />
     </View>
   );
@@ -221,12 +312,26 @@ function MapPlaceholder({
   );
 }
 
+type ExploreIntent = {
+  realEstateOnly: boolean;
+  listingKind: 'rent' | 'sale' | 'transfer' | null;
+  category: string | null;
+  districtId: number | null;
+  neighborhoodId: number | null;
+  minPrice: number | null;
+  maxPrice: number | null;
+  minM2: number | null;
+  rooms: number | null;
+  savedAreaId: string | null;
+};
+
 function MapExperience({
   prefs,
   topInset,
   deepLink,
   wantsDirections,
   openHistory,
+  exploreIntent,
 }: {
   prefs: MapPreferences;
   topInset: number;
@@ -235,6 +340,8 @@ function MapExperience({
   wantsDirections: boolean;
   /** Bağlantı `history=1` ile geldiyse Türk Tarih Atlası katmanı açılır. */
   openHistory: boolean;
+  /** Emlak/keşif bağlantısından gelen filtre ve katman niyeti. */
+  exploreIntent: ExploreIntent | null;
 }) {
   const { theme } = useTheme();
   const router = useRouter();
@@ -297,11 +404,12 @@ function MapExperience({
   const [focus, setFocus] = useState<MapFocus | null>(
     deepLink ? { camera: { lat: deepLink.lat, lng: deepLink.lng, zoom: deepLinkZoom }, nonce: 1 } : null,
   );
-  const [mode, setMode] = useState<MapMode>(prefs.activeMode);
+  const [mode, setMode] = useState<MapMode>(exploreIntent ? 'explore' : prefs.activeMode);
   const [layers, setLayers] = useState<Record<MapLayerKey, boolean>>({
     ...DEFAULT_LAYERS,
     ...prefs.layers,
     ...(openHistory ? { history: true } : {}),
+    ...(exploreIntent?.realEstateOnly ? { places: false, realestate: true } : {}),
   });
   const [density, setDensity] = useState<MapDensity>(prefs.density);
 
@@ -331,6 +439,88 @@ function MapExperience({
   // Aynı niyet için izin istemi ve ağ isteği bir kez çalışır; ekran yeniden
   // çizildiğinde güzergâh tekrar tekrar hesaplanmaz.
   const directionsStarted = useRef(false);
+
+  // ------------------------------------------------------------------
+  // Keşfet katmanları: işletmeler + emlak (eski "Trabzon Keşfet" haritasının
+  // taşınan hâli). Katman kapalıyken ilgili sorgular devre dışı kalır.
+  // ------------------------------------------------------------------
+  const [categorySlugs, setCategorySlugs] = useState<string[]>([]);
+  const [reCategory, setReCategory] = useState<string | null>(exploreIntent?.category ?? null);
+  const [exploreFilters, setExploreFilters] = useState<ExploreFilters>(() => ({
+    ...EMPTY_EXPLORE_FILTERS,
+    districtId: exploreIntent?.districtId ?? null,
+    neighborhoodId: exploreIntent?.neighborhoodId ?? null,
+    listingKind: exploreIntent?.listingKind ?? null,
+    minPrice: exploreIntent?.minPrice ?? null,
+    maxPrice: exploreIntent?.maxPrice ?? null,
+    minM2: exploreIntent?.minM2 ?? null,
+    rooms: exploreIntent?.rooms ?? null,
+  }));
+  const [drawing, setDrawing] = useState(false);
+  const [drawn, setDrawn] = useState<LatLng[]>([]);
+  const [polygon, setPolygon] = useState<LatLng[] | null>(null);
+  const [drawClear, setDrawClear] = useState(0);
+  const [drawUndo, setDrawUndo] = useState(0);
+  const [areaResult, setAreaResult] = useState<AreaSearchResult | null>(null);
+  const [areaOpen, setAreaOpen] = useState(false);
+  const [saveLabel, setSaveLabel] = useState('');
+  const [placeDetailId, setPlaceDetailId] = useState<string | null>(null);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [exploreQuery, setExploreQuery] = useState('');
+
+  const placesOn = layers.places === true;
+  const realestateOn = layers.realestate === true;
+  const exploreActive = placesOn || realestateOn;
+
+  const exploreBootstrap = useExploreBootstrap({ enabled: exploreActive });
+  const savedAreasQuery = useSavedAreas({
+    enabled: exploreActive || Boolean(exploreIntent?.savedAreaId),
+  });
+  const saveArea = useSaveArea();
+  const deleteArea = useDeleteSavedArea();
+  const areaSearch = useAreaSearch();
+  const exploreSearch = useExploreSearch(exploreQuery);
+
+  const viewport = useMemo(
+    () => bboxForCamera(settledCamera, width, height),
+    [height, settledCamera, width],
+  );
+
+  const listingFilters = useMemo(() => {
+    const values: Record<string, unknown> = {};
+    if (exploreFilters.districtId != null) values.district_id = exploreFilters.districtId;
+    if (exploreFilters.neighborhoodId != null) values.neighborhood_id = exploreFilters.neighborhoodId;
+    if (exploreFilters.listingKind) values.listing_kind = exploreFilters.listingKind;
+    if (reCategory) values.categories = [reCategory];
+    if (exploreFilters.minPrice != null) values.min_price = exploreFilters.minPrice;
+    if (exploreFilters.maxPrice != null) values.max_price = exploreFilters.maxPrice;
+    if (exploreFilters.minM2 != null) values.min_m2 = exploreFilters.minM2;
+    if (exploreFilters.rooms != null) values.rooms = exploreFilters.rooms;
+    return values;
+  }, [exploreFilters, reCategory]);
+
+  const placesQuery = usePlacesMap(viewport, {
+    categories: categorySlugs,
+    query: null,
+    enabled: placesOn && !drawing,
+  });
+  const listingsQuery = useRealEstateMap(viewport, listingFilters, realestateOn && !drawing);
+
+  const explorePoints = useMemo(() => {
+    const places = (placesOn ? placesQuery.data?.items ?? [] : []).filter((item) =>
+      item.kind === 'place'
+        ? exploreFilters.districtId == null || item.district_id === exploreFilters.districtId
+        : true,
+    );
+    const listings = realestateOn ? listingsQuery.data?.items ?? [] : [];
+    return toMapPoints([...places, ...listings]);
+  }, [
+    exploreFilters.districtId,
+    listingsQuery.data?.items,
+    placesOn,
+    placesQuery.data?.items,
+    realestateOn,
+  ]);
 
   const cameraRef = useRef(camera);
   const cameraTick = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -484,16 +674,16 @@ function MapExperience({
   }, [historyOn, historyPeriod, historyQuery.data]);
 
   const points = useMemo(() => {
-    // Sosyal ve tarihî katmanlar ayrı kümelenir: yoğunluk limiti yalnızca
-    // keşif noktalarını kısar; 38 başkent işareti asla listenin sonuna
-    // düşüp kesilmez.
-    const social = clusterPoints(explore.data?.points ?? [], camera.zoom).slice(
-      0,
-      MAP_DENSITY_POINT_LIMIT[density],
-    );
+    // Sosyal, keşif (mekân/emlak) ve tarihî katmanlar ayrı kümelenir:
+    // yoğunluk limiti yalnızca sosyal+keşif noktalarını kısar; başkent
+    // işaretleri listenin sonuna düşüp kesilmez.
+    const social = clusterPoints(
+      [...(explore.data?.points ?? []), ...explorePoints],
+      camera.zoom,
+    ).slice(0, MAP_DENSITY_POINT_LIMIT[density]);
     const capitals = clusterPoints(capitalPoints, camera.zoom);
     return [...social, ...capitals];
-  }, [camera.zoom, capitalPoints, density, explore.data?.points]);
+  }, [camera.zoom, capitalPoints, density, explore.data?.points, explorePoints]);
 
   const markers = useMemo(() => {
     if (searchedPin && !points.some((point) => point.id === searchedPin.id)) {
@@ -638,6 +828,253 @@ function MapExperience({
     void handleDirections({ lat: deepLink.lat, lng: deepLink.lng });
   }, [deepLink, handleDirections, wantsDirections]);
 
+  const toggleCategory = useCallback((slug: string) => {
+    if (slug === 'all') {
+      setCategorySlugs([]);
+      return;
+    }
+    setCategorySlugs((current) =>
+      current.includes(slug) ? current.filter((item) => item !== slug) : [...current, slug],
+    );
+  }, []);
+
+  const handleDrawStart = useCallback(() => {
+    haptics.tap();
+    setSelected(null);
+    setAreaOpen(false);
+    setSheet(null);
+    setRouteLine(null);
+    setRouteInfo(null);
+    setDrawing(true);
+    setPolygon(null);
+    setDrawn([]);
+    setDrawClear((value) => value + 1);
+  }, []);
+
+  const handleDrawCancel = useCallback(() => {
+    setDrawing(false);
+    setDrawn([]);
+    setPolygon(null);
+  }, []);
+
+  const handleDrawComplete = useCallback(() => {
+    if (drawn.length < 3) {
+      Alert.alert('Alan çok küçük', 'Arama yapabilmek için haritada kapalı bir alan çizmelisin.');
+      return;
+    }
+    const geometry = polygonClosedGeoJson(drawn);
+    if (!geometry) {
+      Alert.alert('Geometri geçersiz', 'Çizim kapalı bir polygon oluşturmuyor. Yeniden dene.');
+      return;
+    }
+
+    setDrawing(false);
+    setPolygon(drawn);
+    const kinds: ('place' | 'real_estate')[] = [
+      ...(placesOn ? (['place'] as const) : []),
+      ...(realestateOn ? (['real_estate'] as const) : []),
+    ];
+
+    areaSearch.mutate(
+      {
+        polygon: geometry,
+        categories:
+          reCategory && !placesOn
+            ? [reCategory]
+            : categorySlugs.length > 0
+              ? categorySlugs
+              : undefined,
+        kinds,
+        min_price: exploreFilters.minPrice,
+        max_price: exploreFilters.maxPrice,
+        min_m2: exploreFilters.minM2,
+        listing_kind: exploreFilters.listingKind,
+        rooms: exploreFilters.rooms,
+      },
+      {
+        onSuccess: (result) => {
+          setAreaResult(result);
+          setAreaOpen(true);
+          const first = result.places[0] ?? result.listings[0];
+          if (first) {
+            moveCamera({ lat: first.lat, lng: first.lng, zoom: clamp(camera.zoom, 13, 17) });
+          }
+        },
+        onError: (error) => {
+          setPolygon(null);
+          Alert.alert('Alan araması yapılamadı', error.message);
+        },
+      },
+    );
+  }, [
+    areaSearch,
+    camera.zoom,
+    categorySlugs,
+    drawn,
+    exploreFilters,
+    moveCamera,
+    placesOn,
+    reCategory,
+    realestateOn,
+  ]);
+
+  const defaultSaveLabel = useMemo(() => {
+    const district =
+      exploreBootstrap.data?.districts.find((item) => item.id === exploreFilters.districtId)?.name ??
+      'Trabzon';
+    return `${district} alan araması`;
+  }, [exploreBootstrap.data?.districts, exploreFilters.districtId]);
+
+  const handleSaveArea = useCallback(
+    (label: string, notify: boolean) => {
+      const geometry = polygon ? polygonClosedGeoJson(polygon) : null;
+      if (!geometry) {
+        Alert.alert('Kaydedilemedi', 'Önce bir alan çiz.');
+        return;
+      }
+      saveArea.mutate(
+        {
+          label,
+          polygon: geometry,
+          notify,
+          areaKind: realestateOn && !placesOn ? 'real_estate' : 'map',
+          filters: {
+            ...listingFilters,
+            categories: reCategory ? [reCategory] : categorySlugs,
+            kinds: [
+              ...(placesOn ? ['place'] : []),
+              ...(realestateOn ? ['real_estate'] : []),
+            ],
+          },
+        },
+        {
+          onSuccess: () => {
+            setSheet(null);
+            haptics.success();
+            showBanner(
+              notify
+                ? 'Alan kaydedildi. Yeni kayıtlar için bildirim hazırlanacak.'
+                : 'Alan kaydedildi.',
+            );
+          },
+          onError: (error) => Alert.alert('Alan kaydedilemedi', error.message),
+        },
+      );
+    },
+    [categorySlugs, listingFilters, placesOn, polygon, reCategory, realestateOn, saveArea],
+  );
+
+  const openSavedArea = useCallback(
+    (area: SavedArea) => {
+      const points = pointsFromGeometry(area.geometry);
+      if (points.length < 3) {
+        Alert.alert('Alan açılamadı', 'Kayıtlı alanın geometrisi eksik.');
+        return;
+      }
+      setSheet(null);
+      setDrawn(points);
+      setPolygon(points);
+      setAreaResult(null);
+      const bounds = boundsOf(points);
+      if (bounds) {
+        moveCamera({
+          lat: (bounds.north + bounds.south) / 2,
+          lng: (bounds.east + bounds.west) / 2,
+          zoom: zoomForBounds(bounds, mapSize),
+        });
+      }
+      const raw = (area.filters ?? {}) as Record<string, unknown>;
+      const readNumber = (key: string): number | null => {
+        const value = raw[key];
+        if (typeof value === 'number' && Number.isFinite(value)) return value;
+        if (typeof value === 'string' && value.trim()) {
+          const parsed = Number(value);
+          return Number.isFinite(parsed) ? parsed : null;
+        }
+        return null;
+      };
+      const nextKind = raw.listing_kind ?? raw.listingKind;
+      setExploreFilters((current) => ({
+        ...current,
+        districtId: readNumber('district_id') ?? readNumber('districtId') ?? current.districtId,
+        neighborhoodId:
+          readNumber('neighborhood_id') ?? readNumber('neighborhoodId') ?? current.neighborhoodId,
+        listingKind:
+          nextKind === 'rent' || nextKind === 'sale' || nextKind === 'transfer'
+            ? nextKind
+            : current.listingKind,
+        minPrice: readNumber('min_price') ?? readNumber('minPrice') ?? current.minPrice,
+        maxPrice: readNumber('max_price') ?? readNumber('maxPrice') ?? current.maxPrice,
+        minM2: readNumber('min_m2') ?? readNumber('minM2') ?? current.minM2,
+        rooms: readNumber('rooms') ?? current.rooms,
+      }));
+      const category = raw.category;
+      if (typeof category === 'string' && category) {
+        setReCategory(category);
+      }
+      const nextLayers =
+        area.area_kind === 'real_estate'
+          ? { ...layers, places: false, realestate: true }
+          : { ...layers, places: true, realestate: true };
+      setLayers(nextLayers);
+      savePrefsNow({ layers: nextLayers });
+    },
+    [layers, mapSize, moveCamera, savePrefsNow],
+  );
+
+  // `savedAreaId` bağlantısı: kayıtlı alan listesi gelince geometri ve
+  // filtreler bir kez uygulanır; tekrar odaklanmayı kapı engeller.
+  const savedAreaApplied = useRef(false);
+  useEffect(() => {
+    if (!exploreIntent?.savedAreaId || savedAreaApplied.current || !savedAreasQuery.data) {
+      return;
+    }
+    const area = savedAreasQuery.data.find((item) => item.id === exploreIntent.savedAreaId);
+    if (area) {
+      savedAreaApplied.current = true;
+      const timer = setTimeout(() => openSavedArea(area), 0);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [exploreIntent?.savedAreaId, openSavedArea, savedAreasQuery.data]);
+
+  const handleOpenDetail = useCallback(
+    (point: MapPoint) => {
+      const marker = markerFromPoint(point);
+      if (!marker) {
+        return;
+      }
+      if (marker.kind === 'place') {
+        setPlaceDetailId(marker.id);
+        return;
+      }
+      router.push(`/marketplace/real-estate/${marker.id}` as never);
+    },
+    [router],
+  );
+
+  const focusExploreItem = useCallback(
+    (item: ExploreSearchItem) => {
+      setSheet(null);
+      setExploreQuery('');
+      if (item.kind === 'place') {
+        setPlaceDetailId(String(item.id));
+        return;
+      }
+      if (item.kind === 'real_estate') {
+        router.push(`/marketplace/real-estate/${item.id}` as never);
+        return;
+      }
+      moveCamera({
+        lat: item.lat,
+        lng: item.lng,
+        zoom: item.kind === 'district' ? 13.2 : 15,
+      });
+      showBanner(item.title);
+    },
+    [moveCamera, router],
+  );
+
   const handleControl = useCallback(
     (key: MapControlKey) => {
       switch (key) {
@@ -646,6 +1083,12 @@ function MapExperience({
           return;
         case 'locate':
           void handleLocate();
+          return;
+        case 'draw':
+          handleDrawStart();
+          return;
+        case 'areas':
+          setSheet('areas');
           return;
         case 'safety':
           setSheet('privacy');
@@ -660,7 +1103,7 @@ function MapExperience({
           return;
       }
     },
-    [handleLocate],
+    [handleDrawStart, handleLocate],
   );
 
   const handleMode = useCallback(
@@ -668,10 +1111,26 @@ function MapExperience({
       setMode(next);
       setRouteLine(null);
       setRouteInfo(null);
-      // Mod geçişinde kamera korunur; harita yeniden oluşturulmaz.
-      savePrefsNow({ active_mode: next });
+      // Mod geçişi katman ön ayarıdır: moda ait hazır katmanlar açılır,
+      // diğer modların katmanları kapanır; bağımsız katmanlar (tarih
+      // atlasi, trafik, hava) dokunulmadan kalır. Kamera korunur.
+      const preset = MAP_MODE_LIST.find((item) => item.key === next)?.layers ?? [];
+      const modeKeys = new Set(MAP_MODE_LIST.flatMap((item) => item.layers));
+      const readyKeys = new Set(
+        MAP_LAYER_LIST.filter((layer) => layer.ready).map((layer) => layer.key),
+      );
+      const updated = { ...layers };
+      for (const key of Object.keys(updated) as MapLayerKey[]) {
+        if (preset.includes(key) && readyKeys.has(key)) {
+          updated[key] = true;
+        } else if (modeKeys.has(key) && !preset.includes(key)) {
+          updated[key] = false;
+        }
+      }
+      setLayers(updated);
+      savePrefsNow({ active_mode: next, layers: updated });
     },
-    [savePrefsNow],
+    [layers, savePrefsNow],
   );
 
   const handleToggleLayer = useCallback(
@@ -701,14 +1160,22 @@ function MapExperience({
         case 'friends':
           setSheet('friends');
           return;
-        case 'discover_places':
-          router.push('/discover');
+        case 'discover_places': {
+          // Keşfet modu + mekân/emlak katmanları tek dokunuşla açılır.
+          const next = { ...layers, places: true, realestate: true };
+          setLayers(next);
+          setMode('explore');
+          savePrefsNow({ active_mode: 'explore', layers: next });
+          return;
+        }
+        case 'suggest_place':
+          setSuggestOpen(true);
           return;
         default:
           return;
       }
     },
-    [router],
+    [layers, router, savePrefsNow],
   );
 
   const handleSearchPick = useCallback(
@@ -790,6 +1257,8 @@ function MapExperience({
           focus={focus}
           markers={markers}
           route={routeLine}
+          polygon={polygon}
+          interactive={!drawing}
           userLocation={location.status === 'granted' ? location.point : null}
           dark={theme.scheme === 'dark'}
           onMarkerPress={(point) => {
@@ -803,14 +1272,19 @@ function MapExperience({
                 return;
               }
             }
-            // Başkent içeren kümeye dokunmak üyeleri göstermek için yakınlaşır.
+            // Küme içinde tarihî başkent ya da keşif işareti varsa dokunuş
+            // üyeleri göstermek için yakınlaşır.
             if (point.kind === 'cluster') {
               const kinds = (point.meta?.kinds as string[] | undefined) ?? [];
-              if (kinds.includes('capital')) {
+              if (
+                kinds.includes('capital') ||
+                kinds.includes('place') ||
+                kinds.includes('real_estate')
+              ) {
                 moveCamera({
                   lat: point.lat,
                   lng: point.lng,
-                  zoom: Math.min(Math.max(camera.zoom + 2, 12), MAP_CLUSTER_MAX_ZOOM),
+                  zoom: Math.min(Math.max(camera.zoom + 2, 12), MAP_CLUSTER_MAX_ZOOM + 1),
                 });
                 return;
               }
@@ -848,12 +1322,29 @@ function MapExperience({
           }}
         />
 
+        {drawing ? (
+          <DrawingOverlay
+            enabled
+            camera={camera}
+            onChange={setDrawn}
+            clearSignal={drawClear}
+            undoSignal={drawUndo}
+          />
+        ) : null}
+
         <MapFloatingControls
           onAction={handleControl}
           ghost={ghost}
           expanded={panel === 'expanded'}
           locating={location.requesting}
           topOffset={headerHeight + 12}
+          controls={
+            drawing
+              ? []
+              : exploreActive
+                ? ['layers', 'locate', 'draw', 'areas', 'safety', 'expand', 'quick']
+                : undefined
+          }
         />
       </View>
 
@@ -874,6 +1365,61 @@ function MapExperience({
         onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}
         style={[styles.topOverlay, { paddingTop: topInset + 6 }]}
       >
+        {drawing ? (
+          <View
+            style={[
+              styles.drawCard,
+              theme.shadows.card,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+          >
+            <View style={styles.drawHead}>
+              <View style={styles.flex}>
+                <AppText variant="bodyStrong">Alan çiz</AppText>
+                <AppText variant="caption" color="textTertiary">
+                  Parmağınla kapalı bir alan çiz · {drawn.length} nokta
+                </AppText>
+              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Çizimi iptal et"
+                hitSlop={6}
+                onPress={handleDrawCancel}
+              >
+                <Ionicons name="close" size={20} color={theme.colors.textSecondary} />
+              </Pressable>
+            </View>
+            <View style={styles.drawActions}>
+              <Button
+                label="Geri al"
+                variant="outline"
+                size="sm"
+                disabled={drawn.length === 0}
+                onPress={() => setDrawUndo((value) => value + 1)}
+                style={styles.flex}
+              />
+              <Button
+                label="Temizle"
+                variant="outline"
+                size="sm"
+                disabled={drawn.length === 0}
+                onPress={() => {
+                  setDrawn([]);
+                  setDrawClear((value) => value + 1);
+                }}
+                style={styles.flex}
+              />
+              <Button
+                label={areaSearch.isPending ? 'Aranıyor…' : 'Bu alanda ara'}
+                size="sm"
+                disabled={drawn.length < 3 || areaSearch.isPending}
+                onPress={handleDrawComplete}
+                style={styles.flex}
+              />
+            </View>
+          </View>
+        ) : (
+          <>
         <View style={styles.topRow}>
           <Pressable
             accessibilityRole="button"
@@ -924,22 +1470,42 @@ function MapExperience({
           </Pressable>
           ) : null}
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Trabzon Keşfet haritası"
-            hitSlop={6}
-            onPress={() => {
-              haptics.tap();
-              router.push('/explore' as never);
-            }}
-            style={[
-              styles.iconButton,
-              theme.shadows.sm,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-            ]}
-          >
-            <Ionicons name="compass-outline" size={19} color={theme.colors.primaryDeep} />
-          </Pressable>
+          {exploreActive ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Haritaya yer öner"
+                hitSlop={6}
+                onPress={() => {
+                  haptics.tap();
+                  setSuggestOpen(true);
+                }}
+                style={[
+                  styles.iconButton,
+                  theme.shadows.sm,
+                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                ]}
+              >
+                <Ionicons name="add" size={21} color={theme.colors.text} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Keşfet filtreleri"
+                hitSlop={6}
+                onPress={() => {
+                  haptics.tap();
+                  setSheet('filter');
+                }}
+                style={[
+                  styles.iconButton,
+                  theme.shadows.sm,
+                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                ]}
+              >
+                <Ionicons name="options-outline" size={19} color={theme.colors.text} />
+              </Pressable>
+            </>
+          ) : null}
 
           <Pressable
             accessibilityRole="button"
@@ -990,6 +1556,7 @@ function MapExperience({
           accessibilityLabel="Haritada ara"
           onPress={() => {
             haptics.tap();
+            setExploreQuery('');
             setSheet('search');
           }}
           style={({ pressed }) => [
@@ -1010,6 +1577,19 @@ function MapExperience({
         </Pressable>
 
         <MapModeChips mode={mode} onChange={handleMode} />
+
+        {exploreActive ? (
+          <ExploreCategoryChips
+            categories={exploreBootstrap.data?.place_categories ?? []}
+            selected={categorySlugs}
+            onToggle={toggleCategory}
+            onReset={() => setCategorySlugs([])}
+            showPlaces={placesOn}
+            onTogglePlaces={() => handleToggleLayer('places')}
+            showRealEstate={realestateOn}
+            onToggleRealEstate={() => handleToggleLayer('realestate')}
+          />
+        ) : null}
 
         {historyOn ? (
           <HistoryPeriodBar period={historyPeriod} onChange={setHistoryPeriod} />
@@ -1064,6 +1644,8 @@ function MapExperience({
             </AppText>
           </View>
         ) : null}
+          </>
+        )}
       </View>
 
       <MapDiscoveryPanel
@@ -1072,9 +1654,19 @@ function MapExperience({
         points={markers}
         counts={explore.data?.counts ?? { friends: 0, rides: 0 }}
         selected={selected}
-        loading={explore.isFetching}
-        error={explore.isError ? explore.error.message : null}
-        onRetry={() => void explore.refetch()}
+        loading={explore.isFetching || placesQuery.isFetching || listingsQuery.isFetching}
+        error={
+          explore.isError
+            ? explore.error.message
+            : placesQuery.isError || listingsQuery.isError
+              ? 'Keşfet kayıtları alınamadı. Yakınlaştırıp tekrar dene.'
+              : null
+        }
+        onRetry={() => {
+          void explore.refetch();
+          void placesQuery.refetch();
+          void listingsQuery.refetch();
+        }}
         onSelectPoint={(point) => {
           setSelected(point);
           setSearchedPin(null);
@@ -1094,10 +1686,12 @@ function MapExperience({
           moveCamera({ lat: selected.lat, lng: selected.lng, zoom: clamp(camera.zoom + 2, 3, 18) });
         }}
         onDirections={(target) => void handleDirections(target)}
+        onOpenDetail={handleOpenDetail}
         mode={mode}
         radiusKm={radiusForZoom(settledCamera.zoom)}
         updatedAt={explore.data?.generatedAt ?? null}
         center={settledCamera}
+        showOsmAttribution={exploreActive}
       />
 
       {sheet === 'layers' ? (
@@ -1151,6 +1745,10 @@ function MapExperience({
           }}
           proximity={location.point ?? { lat: camera.lat, lng: camera.lng }}
           saved={savedQuery.data ?? []}
+          onQueryChange={setExploreQuery}
+          exploreItems={exploreActive ? (exploreSearch.data?.items ?? []) : []}
+          exploreLoading={exploreSearch.isFetching}
+          onExplorePick={focusExploreItem}
         />
       ) : null}
 
@@ -1203,6 +1801,109 @@ function MapExperience({
           }
         />
       ) : null}
+
+      {sheet === 'filter' ? (
+        <ExploreFilterSheet
+          visible
+          districts={exploreBootstrap.data?.districts ?? []}
+          filters={exploreFilters}
+          onClose={() => setSheet(null)}
+          onApply={(next) => {
+            setExploreFilters(next);
+            setSheet(null);
+            if (next.districtId != null) {
+              const district = exploreBootstrap.data?.districts.find(
+                (item) => item.id === next.districtId,
+              );
+              if (district?.lat != null && district.lng != null) {
+                moveCamera({ lat: district.lat, lng: district.lng, zoom: 13 });
+              }
+            }
+          }}
+          onDistrictFocus={(district: District) => {
+            if (district.lat != null && district.lng != null) {
+              moveCamera({ lat: district.lat, lng: district.lng, zoom: 13 });
+            }
+          }}
+        />
+      ) : null}
+
+      {sheet === 'areas' ? (
+        <SavedAreasSheet
+          visible
+          areas={savedAreasQuery.data ?? []}
+          onClose={() => setSheet(null)}
+          onOpenArea={openSavedArea}
+          onDelete={(area) =>
+            Alert.alert('Aramayı sil', `“${area.label}” kalıcı olarak silinsin mi?`, [
+              { text: 'Vazgeç', style: 'cancel' },
+              {
+                text: 'Sil',
+                style: 'destructive',
+                onPress: () =>
+                  deleteArea.mutate(area.id, {
+                    onSuccess: () => showBanner('Kayıtlı arama silindi.'),
+                    onError: (error) => Alert.alert('Silinemedi', error.message),
+                  }),
+              },
+            ])
+          }
+        />
+      ) : null}
+
+      <AreaResultSheet
+        visible={areaOpen}
+        result={areaResult}
+        onClose={() => setAreaOpen(false)}
+        onEdit={() => {
+          setAreaOpen(false);
+          handleDrawStart();
+        }}
+        onSave={() => {
+          setAreaOpen(false);
+          setSaveLabel(defaultSaveLabel);
+          setSheet('save-area');
+        }}
+        onSelectPlace={(place) => {
+          setAreaOpen(false);
+          setPlaceDetailId(place.id);
+        }}
+        onSelectListing={(listing) => {
+          setAreaOpen(false);
+          router.push(`/marketplace/real-estate/${listing.id}` as never);
+        }}
+      />
+
+      <SaveAreaSheet
+        visible={sheet === 'save-area'}
+        defaultLabel={saveLabel}
+        loading={saveArea.isPending}
+        onClose={() => setSheet(null)}
+        onSave={handleSaveArea}
+      />
+
+      <PlaceDetailSheet
+        visible={Boolean(placeDetailId)}
+        placeId={placeDetailId}
+        onClose={() => {
+          setPlaceDetailId(null);
+          void placesQuery.refetch();
+        }}
+        onManage={(id) => {
+          setPlaceDetailId(null);
+          router.push(`/business/${id}` as never);
+        }}
+      />
+
+      <PlaceSuggestModal
+        visible={suggestOpen}
+        initial={location.point ?? { lat: camera.lat, lng: camera.lng }}
+        onClose={() => setSuggestOpen(false)}
+        onSubmitted={() => {
+          setSuggestOpen(false);
+          showBanner('Önerin moderasyon kuyruğuna alındı.');
+        }}
+      />
 
       {sheet === 'onboarding' ? (
         <MapOnboarding
@@ -1287,4 +1988,13 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  drawCard: {
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  drawHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  drawActions: { flexDirection: 'row', gap: 8 },
 });

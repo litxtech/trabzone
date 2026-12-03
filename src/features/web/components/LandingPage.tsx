@@ -407,15 +407,6 @@ export function LandingPage() {
                 }
               />
               <BulletList items={socialItems} />
-              <Pressable
-                onPress={() => router.push('/explore' as Href)}
-                style={({ pressed }) => [styles.textLink, { opacity: pressed ? 0.6 : 1 }]}
-              >
-                <AppText variant="bodyStrong" color="primaryDeep">
-                  Keşfet akışını gör
-                </AppText>
-                <Ionicons name="arrow-forward" size={16} color={theme.colors.primaryDeep} />
-              </Pressable>
             </View>
             <View style={styles.columnVisual}>
               <View style={styles.visualHalo}>

@@ -78,6 +78,8 @@ export default function ProfileScreen() {
     <Screen
       edges={['top', 'left', 'right']}
       scroll
+      // Yüzen tab kapsülü içerik üstünde durur; son satırlar altında kalmasın.
+      contentContainerStyle={{ paddingBottom: theme.layout.tabBarOverlay + 20 }}
       refreshControl={
         <QuickRefreshControl
           refreshing={false}

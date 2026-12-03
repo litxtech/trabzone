@@ -1,8 +1,17 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEvent } from 'expo';
+import { useIsFocused } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { memo, useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  StyleSheet,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 
 import { perf } from '@/perf';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
@@ -14,10 +23,15 @@ import {
   setFeedVideoMuted,
   useFeedVideoMuted,
   useFeedVideoState,
+  useFeedVideoSuspended,
   type FeedVideoState,
 } from './feed-video-store';
 
 export type FeedVideoPlayer = ReturnType<typeof useVideoPlayer>;
+
+/** Önizleme döngü hakkı: kart aktif olduğunda video en fazla bu kadar
+    kez oynar; sonra ilk karede, görünür halde duraklatılır. */
+const MAX_FEED_PLAYS = 4;
 
 export type FeedVideoExpandPayload = {
   postId: string;
@@ -41,10 +55,19 @@ type Props = {
       iki yüzey bağlanmasın diye); oynatma devam eder. */
   presented?: boolean;
   onExpand?: (payload: FeedVideoExpandPayload) => void;
+  /** Detay/profil gibi feed dışında: görünürlük kaydı yok, video her zaman
+      aktif sayılır ve oynatıcı kurulur. */
+  alwaysActive?: boolean;
   style?: StyleProp<ViewStyle>;
 };
 
-function PosterFallback({ posterUri, durationMs }: { posterUri: string | null; durationMs: number | null }) {
+function PosterFallback({
+  posterUri,
+  durationMs,
+}: {
+  posterUri: string | null;
+  durationMs: number | null;
+}) {
   if (posterUri) {
     return (
       <VideoThumbnail
@@ -79,9 +102,11 @@ export const FeedVideoSurface = memo(function FeedVideoSurface({
   ratio,
   presented = false,
   onExpand,
+  alwaysActive = false,
   style,
 }: Props) {
-  const state = useFeedVideoState(postId);
+  const feedState = useFeedVideoState(postId);
+  const state: FeedVideoState = alwaysActive ? 'active' : feedState;
   // Oynatıcı yalnızca kart bir kez sıcak/aktif olduğunda kurulur; sonrasında
   // `hidden` durumuna düşse bile örnek korunur (scroll geri dönüşü anında).
   // "Props değişince state ayarla" deseni: effect yerine render sırasında
@@ -132,7 +157,6 @@ function FeedVideoLive({
   style,
 }: Props & { state: FeedVideoState }) {
   const player = useVideoPlayer(uri, (instance) => {
-    instance.loop = false;
     instance.muted = getFeedVideoMuted();
     instance.timeUpdateEventInterval = 0.5;
     // Reels ile aynı küçük tampon: ilk kare hızlı gelir, bant israfı olmaz.
@@ -141,8 +165,23 @@ function FeedVideoLive({
   const muted = useFeedVideoMuted();
   const status = useEvent(player, 'statusChange', { status: player.status }).status;
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
+  // Gerçek video oranı: DB metadata'sı yanlış/eksik olan veya clamp sınırını
+  // aşan videolarda konteyner contain ile harf kutusu (siyah boşluk)
+  // bırakıyordu. Kaynak yüklenince track boyutu okunur ve yüzey gerçek
+  // orana göre boyutlanır.
+  const sourceLoad = useEvent(player, 'sourceLoad', null);
+  const realRatio = (() => {
+    const size = sourceLoad?.availableVideoTracks[0]?.size ?? player.videoTrack?.size ?? null;
+    if (!size || !size.width || !size.height) {
+      return null;
+    }
+    const value = size.width / size.height;
+    return Number.isFinite(value) && value > 0 ? value : null;
+  })();
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  const suspended = useFeedVideoSuspended();
   const rootRef = useRef<ComponentRef<typeof View>>(null);
+  const playsRef = useRef(0);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (next) => setAppActive(next === 'active'));
@@ -158,7 +197,12 @@ function FeedVideoLive({
   // Yalnızca görünür üstteki video oynar; `warm` kartlar tamponlu kalır,
   // `hidden`/arka plan durumunda her şey duraklar. Tam ekran katmanı açıkken
   // (presented) oynatma devam eder — ses kesilmez, konum korunur.
-  const shouldPlay = state === 'active' && appActive;
+  // Arama/canlı yayın oturumu açıkken feed videosu arka planda çalmaz.
+  // `screenFocused`: detay ekranı `alwaysActive` ile oynatır; üstüne profil
+  // vb. itilince alttaki video sesli çalmaya devam ediyordu — odak kaybı
+  // durdurur, geri dönüşte devam eder.
+  const screenFocused = useIsFocused();
+  const shouldPlay = state === 'active' && appActive && !suspended && screenFocused;
   useEffect(() => {
     try {
       if (shouldPlay) {
@@ -170,6 +214,30 @@ function FeedVideoLive({
       // Oynatıcı henüz hazır değilse sonraki durum değişiminde tekrar denenir.
     }
   }, [shouldPlay, player]);
+
+  // Önizleme döngüsü: native loop yerine elle başa sarılır; hak dolunca
+  // ilk kareye park edilir — duraklatılmış ama görüntüsü açık bekler.
+  useEffect(() => {
+    const sub = player.addListener('playToEnd', () => {
+      playsRef.current += 1;
+      try {
+        player.currentTime = 0;
+        if (playsRef.current < MAX_FEED_PLAYS) {
+          player.play();
+        }
+      } catch {
+        // Oynatıcı serbest bırakılmış olabilir.
+      }
+    });
+    return () => sub.remove();
+  }, [player]);
+
+  // Kart yeniden aktif olduğunda döngü hakkı tazelenir.
+  useEffect(() => {
+    if (state === 'active') {
+      playsRef.current = 0;
+    }
+  }, [state]);
 
   useEffect(
     () => () => {
@@ -197,21 +265,45 @@ function FeedVideoLive({
         player,
         posterUri,
         rect: { x, y, width, height },
-        ratio,
+        // Tam ekran contain yerleşimi de gerçek oranla yapılsın.
+        ratio: realRatio ?? ratio,
         durationMs,
       });
     });
-  }, [durationMs, onExpand, player, posterUri, postId, ratio]);
+  }, [durationMs, onExpand, player, posterUri, postId, ratio, realRatio]);
 
   const toggleMuted = useCallback(() => {
     haptics.selection();
     setFeedVideoMuted(!muted);
   }, [muted]);
 
-  const buffering = status === 'loading' || status === 'idle';
+  // Yükleniyor simgesi yalnızca aktif kartta ve kısa bir gecikmeyle
+  // gösterilir: `warm`/`hidden` kartlar ve ilk kareye saniyeler kala
+  // tamamlanan buffering'de spinner flash'i olmasın.
+  const buffering = state === 'active' && (status === 'loading' || status === 'idle');
+  const [showBuffering, setShowBuffering] = useState(false);
+  useEffect(() => {
+    if (!buffering) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setShowBuffering(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowBuffering(true), 350);
+    return () => clearTimeout(timer);
+  }, [buffering]);
 
   return (
-    <View ref={rootRef} collapsable={false} style={[styles.root, style]}>
+    <View
+      ref={rootRef}
+      collapsable={false}
+      style={[
+        styles.root,
+        style,
+        // Gerçek oran öğrenildiyse metadata oranının yerine geçer; PostCard'ın
+        // gönderdiği `aspectRatio` bu nesneyle ezilir (maxHeight korunur).
+        realRatio != null ? { aspectRatio: Math.min(Math.max(realRatio, 0.5), 2.2) } : null,
+      ]}
+    >
       <PosterFallback posterUri={posterUri} durationMs={durationMs} />
       {presented ? null : (
         <VideoView
@@ -232,7 +324,7 @@ function FeedVideoLive({
         onPress={handleExpand}
         style={StyleSheet.absoluteFill}
       />
-      {buffering ? (
+      {showBuffering ? (
         <View style={styles.buffering} pointerEvents="none">
           <ActivityIndicator color="rgba(255,255,255,0.85)" />
         </View>

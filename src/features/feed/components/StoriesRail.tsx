@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useCallback, type ComponentRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Skeleton } from '@/components/ui';
@@ -9,16 +10,47 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { useStoryFeed } from '../hooks/use-stories';
 import type { StoryGroup } from '../services/stories-service';
 
+/** Avatar kapanış animasyonunun hedefi: pencere koordinatlarında ölçülen
+    hikâye karosu. StoryViewer kapatılırken hikâyeyi bu noktaya küçültür. */
+export type StoryAvatarTarget = {
+  measureInWindow: (
+    callback: (x: number, y: number, width: number, height: number) => void,
+  ) => void;
+};
+export type StoryAvatarRefs = { current: Map<string, StoryAvatarTarget | null> };
+
+function useAvatarRef(
+  authorId: string,
+  avatarRefs: StoryAvatarRefs | undefined,
+) {
+  return useCallback(
+    (node: ComponentRef<typeof View> | null) => {
+      if (!avatarRefs) {
+        return;
+      }
+      if (node) {
+        avatarRefs.current.set(authorId, node);
+      } else {
+        avatarRefs.current.delete(authorId);
+      }
+    },
+    [authorId, avatarRefs],
+  );
+}
+
 function StoryTile({
   group,
   onPress,
   avatarFallback,
+  avatarRefs,
 }: {
   group: StoryGroup;
   onPress: () => void;
   avatarFallback?: string | null;
+  avatarRefs?: StoryAvatarRefs;
 }) {
   const { theme } = useTheme();
+  const ringRef = useAvatarRef(group.author_id, avatarRefs);
   const name = group.is_me ? 'Hikâyen' : (group.first_name ?? group.username);
   const avatar = mediaPublicUrl('avatar', group.avatar_path) ?? avatarFallback ?? null;
   const seen = !group.has_unseen;
@@ -31,6 +63,7 @@ function StoryTile({
       style={({ pressed }) => [styles.tile, { opacity: pressed ? 0.75 : 1 }]}
     >
       <View
+        ref={ringRef}
         style={[
           styles.ring,
           {
@@ -74,16 +107,19 @@ function OwnStoryTile({
   onOpen,
   avatarUri,
   name,
+  avatarRefs,
 }: {
   group: StoryGroup | null;
   onCreate: () => void;
   onOpen: (group: StoryGroup, index: number) => void;
   avatarUri: string | null;
   name: string;
+  avatarRefs?: StoryAvatarRefs;
 }) {
   const { theme } = useTheme();
   const hasStory = Boolean(group && group.items.length > 0);
   const avatar = (group ? mediaPublicUrl('avatar', group.avatar_path) : null) ?? avatarUri;
+  const ringRef = useAvatarRef(group?.author_id ?? 'own', avatarRefs);
 
   return (
     <Pressable
@@ -99,6 +135,7 @@ function OwnStoryTile({
       style={({ pressed }) => [styles.tile, { opacity: pressed ? 0.75 : 1 }]}
     >
       <View
+        ref={ringRef}
         style={[
           styles.ring,
           {
@@ -136,9 +173,11 @@ function OwnStoryTile({
 export function StoriesRail({
   onCreate,
   onOpen,
+  avatarRefs,
 }: {
   onCreate: () => void;
   onOpen: (group: StoryGroup, index: number) => void;
+  avatarRefs?: StoryAvatarRefs;
 }) {
   const { data: profile } = useMyProfile();
   const { data: groups, isLoading } = useStoryFeed();
@@ -177,10 +216,16 @@ export function StoriesRail({
         onOpen={onOpen}
         avatarUri={ownAvatar}
         name={ownName}
+        avatarRefs={avatarRefs}
       />
 
       {others.map((group) => (
-        <StoryTile key={group.author_id} group={group} onPress={() => onOpen(group, 0)} />
+        <StoryTile
+          key={group.author_id}
+          group={group}
+          avatarRefs={avatarRefs}
+          onPress={() => onOpen(group, 0)}
+        />
       ))}
     </ScrollView>
   );

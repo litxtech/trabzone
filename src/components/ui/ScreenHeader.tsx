@@ -12,10 +12,24 @@ export type ScreenHeaderProps = {
   onBack?: () => void;
   right?: ReactNode;
   left?: ReactNode;
+  titleColor?: string;
+  subtitleColor?: string;
+  iconColor?: string;
+  dividerColor?: string;
 };
 
 /** Geri dönüşlü alt ekran başlığı: tüm detay/servis ekranlarında aynı ritim. */
-export function ScreenHeader({ title, subtitle, onBack, right, left }: ScreenHeaderProps) {
+export function ScreenHeader({
+  title,
+  subtitle,
+  onBack,
+  right,
+  left,
+  titleColor,
+  subtitleColor,
+  iconColor,
+  dividerColor,
+}: ScreenHeaderProps) {
   const { theme } = useTheme();
 
   return (
@@ -27,24 +41,30 @@ export function ScreenHeader({ title, subtitle, onBack, right, left }: ScreenHea
               name="chevron-back"
               accessibilityLabel="Geri"
               size={22}
+              color={iconColor}
               onPress={onBack}
             />
           ) : (
             <View style={styles.spacer} />
           ))}
         <View style={styles.titleWrap}>
-          <AppText variant="h3" align="center" numberOfLines={1}>
+          <AppText variant="h3" color={titleColor ?? 'text'} align="center" numberOfLines={1}>
             {title}
           </AppText>
           {subtitle ? (
-            <AppText variant="caption" color="textTertiary" align="center" numberOfLines={1}>
+            <AppText
+              variant="caption"
+              color={subtitleColor ?? 'textTertiary'}
+              align="center"
+              numberOfLines={1}
+            >
               {subtitle}
             </AppText>
           ) : null}
         </View>
         {right ?? <View style={styles.spacer} />}
       </View>
-      <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
+      <View style={[styles.divider, { backgroundColor: dividerColor ?? theme.colors.divider }]} />
     </View>
   );
 }

@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
 import { useCallback, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
@@ -20,6 +21,71 @@ function formatViewerCount(count: number): string {
     return `${(count / 1000).toFixed(1).replace('.', ',')}B`;
   }
   return String(count);
+}
+
+/** Kart yüzü: CANLI rozeti üstte, ad/başlık/izleyici altta. */
+function CardFace({
+  hostName,
+  title,
+  viewers,
+  verified,
+  startedAt,
+  roleTag,
+}: {
+  hostName: string;
+  title: string;
+  viewers: number;
+  verified?: boolean;
+  startedAt: string;
+  roleTag?: string;
+}) {
+  return (
+    <>
+      <View style={styles.topRow} pointerEvents="none">
+        <View style={styles.liveBadgeRow}>
+          <View style={styles.liveBadge}>
+            <View style={styles.liveDot} />
+            <AppText variant="caption" color="#FFFFFF" style={styles.liveBadgeText}>
+              CANLI
+            </AppText>
+          </View>
+          <LiveElapsedText startedAt={startedAt} />
+        </View>
+        {roleTag ? (
+          <View style={styles.roleBadge}>
+            <AppText variant="caption" color="#FFFFFF">
+              {roleTag}
+            </AppText>
+          </View>
+        ) : null}
+      </View>
+
+      <LinearGradient
+        colors={['rgba(4,8,18,0)', 'rgba(4,8,18,0.55)', 'rgba(4,8,18,0.92)']}
+        locations={[0.35, 0.68, 1]}
+        style={styles.scrim}
+        pointerEvents="none"
+      />
+
+      <View style={styles.bottom} pointerEvents="none">
+        <View style={styles.nameRow}>
+          <AppText variant="label" color="#FFFFFF" numberOfLines={1} style={styles.nameText}>
+            {hostName}
+          </AppText>
+          {verified ? <Ionicons name="checkmark-circle" size={13} color="#7FB2FF" /> : null}
+        </View>
+        <AppText variant="caption" color="rgba(255,255,255,0.85)" numberOfLines={2}>
+          {title || 'Canlı yayın'}
+        </AppText>
+        <View style={styles.metaRow}>
+          <Ionicons name="eye" size={12} color="rgba(255,255,255,0.8)" />
+          <AppText variant="caption" color="rgba(255,255,255,0.85)">
+            {formatViewerCount(viewers)} izleyici
+          </AppText>
+        </View>
+      </View>
+    </>
+  );
 }
 
 function StreamCard({
@@ -57,15 +123,13 @@ function StreamCard({
       style={({ pressed }) => [
         styles.card,
         {
-          borderColor: isMine ? theme.colors.primary : 'rgba(255,255,255,0.16)',
+          borderColor: isMine ? theme.colors.primary : 'rgba(255,255,255,0.12)',
           opacity: pressed ? 0.85 : 1,
         },
       ]}
     >
-      {/* Feed'deki LivePreviewTile ile aynı dil: video tüm kartı doldurur,
-          isim/başlık/izleyici altta, CANLI rozeti üstte belirir. */}
       <View style={styles.fallback} pointerEvents="none">
-        <Avatar uri={avatarUrl} name={hostName} size={72} recycleKey={stream.host_id} />
+        <Avatar uri={avatarUrl} name={hostName} size={80} recycleKey={stream.host_id} />
       </View>
       {token.data && !isSelfStream ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -79,51 +143,22 @@ function StreamCard({
         </View>
       ) : null}
 
-      <View style={styles.topRow} pointerEvents="none">
-        <View style={styles.liveBadgeRow}>
-          <View style={styles.liveBadge}>
-            <AppText variant="caption" color="#FFFFFF" style={styles.liveBadgeText}>
-              CANLI
-            </AppText>
-          </View>
-          <LiveElapsedText startedAt={stream.started_at} />
-        </View>
-        {isMine || isGuest ? (
-          <View style={styles.roleBadge}>
-            <AppText variant="caption" color="#FFFFFF">
-              {isMine ? 'Senin' : 'Konuk'}
-            </AppText>
-          </View>
-        ) : null}
-      </View>
-
-      <View style={styles.bottom} pointerEvents="none">
-        <View style={styles.nameRow}>
-          <AppText variant="label" color="#FFFFFF" numberOfLines={1} style={styles.nameText}>
-            {hostName}
-          </AppText>
-          {stream.host_is_verified ? (
-            <Ionicons name="checkmark-circle" size={13} color="#7FB2FF" />
-          ) : null}
-        </View>
-        <AppText variant="caption" color="rgba(255,255,255,0.85)" numberOfLines={1}>
-          {stream.title || 'Canlı yayın'}
-        </AppText>
-        <View style={styles.metaRow}>
-          <Ionicons name="eye-outline" size={12} color="rgba(255,255,255,0.75)" />
-          <AppText variant="caption" color="rgba(255,255,255,0.85)">
-            {formatViewerCount(viewers)} izleyici
-          </AppText>
-        </View>
-      </View>
+      <CardFace
+        hostName={hostName}
+        title={stream.title}
+        viewers={viewers}
+        verified={stream.host_is_verified}
+        startedAt={stream.started_at}
+        roleTag={isMine ? 'Senin' : isGuest ? 'Konuk' : undefined}
+      />
     </Pressable>
   );
 }
 
-/** Aktif canlı yayınlar: 2 sütunlu şeffaf kart ızgarası + sağ üst "+" butonu. */
+/** Aktif canlı yayınlar: 2 sütunlu büyük kart ızgarası + sağ üst "+" butonu. */
 export default function LiveStreamsScreen() {
-  const { theme } = useTheme();
   const router = useRouter();
+  const { theme } = useTheme();
   const streams = useActiveLiveStreams();
   const uid = useAuthStore((state) => state.session?.user?.id);
   const participation = useMyLiveParticipation(uid);
@@ -192,7 +227,7 @@ export default function LiveStreamsScreen() {
       {streams.isLoading ? (
         <View style={styles.grid}>
           {[0, 1, 2, 3].map((key) => (
-            <Skeleton key={key} height={180} radius={18} style={styles.skeletonCard} />
+            <Skeleton key={key} height={240} radius={20} style={styles.skeletonCard} />
           ))}
         </View>
       ) : (
@@ -206,12 +241,9 @@ export default function LiveStreamsScreen() {
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
             <View style={styles.empty}>
-              <Ionicons name="radio-outline" size={40} color={theme.colors.textTertiary} />
-              <AppText variant="bodyStrong" align="center">
-                Şu an aktif yayın yok
-              </AppText>
-              <AppText variant="caption" color="textTertiary" align="center">
-                İlk yayını sen başlatabilirsin.
+              <Ionicons name="videocam-outline" size={30} color={theme.colors.textTertiary} />
+              <AppText variant="body" color="textSecondary" align="center">
+                Şu an canlı yayın yok — ilk yayını sen başlat.
               </AppText>
             </View>
           }
@@ -226,13 +258,14 @@ const styles = StyleSheet.create({
   gridRow: { gap: 12 },
   gridContent: { paddingBottom: 24, flexGrow: 1 },
   skeletonCard: { width: '48%' },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 32 },
   card: {
     flex: 1,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    // Feed tile'ıyla aynı oran: video tüm kartı kaplar.
-    aspectRatio: 0.72,
+    // Büyük 2'li pencereler: video tüm kartı kaplar.
+    aspectRatio: 0.66,
     backgroundColor: 'rgba(11,16,32,0.4)',
   },
   fallback: {
@@ -255,12 +288,17 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     borderRadius: 6,
     backgroundColor: '#E5484D',
     paddingHorizontal: 7,
     paddingVertical: 3,
   },
+  liveDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#FFFFFF' },
   liveBadgeText: { fontWeight: '700', letterSpacing: 0.6, fontSize: 10 },
+  scrim: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '55%' },
   bottom: {
     position: 'absolute',
     left: 10,
@@ -277,5 +315,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
-  empty: { alignItems: 'center', gap: 8, paddingVertical: 64 },
 });

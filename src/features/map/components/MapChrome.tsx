@@ -65,7 +65,14 @@ export function MapModeChips({
   );
 }
 
-export type MapControlKey = 'layers' | 'locate' | 'safety' | 'expand' | 'quick';
+export type MapControlKey =
+  | 'layers'
+  | 'locate'
+  | 'draw'
+  | 'areas'
+  | 'safety'
+  | 'expand'
+  | 'quick';
 
 const CONTROLS: {
   key: MapControlKey;
@@ -74,10 +81,14 @@ const CONTROLS: {
 }[] = [
   { key: 'layers', icon: 'layers-outline', label: 'Katmanlar' },
   { key: 'locate', icon: 'locate-outline', label: 'Konumum' },
+  { key: 'draw', icon: 'pencil-outline', label: 'Alan çiz' },
+  { key: 'areas', icon: 'bookmarks-outline', label: 'Kayıtlı aramalar' },
   { key: 'safety', icon: 'shield-checkmark-outline', label: 'Güvenlik' },
   { key: 'expand', icon: 'expand-outline', label: 'Görünüm' },
   { key: 'quick', icon: 'flash-outline', label: 'Hızlı işlemler' },
 ];
+
+const BASE_CONTROLS: MapControlKey[] = ['layers', 'locate', 'safety', 'expand', 'quick'];
 
 /**
  * Harita içindeki yüzen kontroller. Harita tam ekran olduğu için üstteki
@@ -90,18 +101,22 @@ export function MapFloatingControls({
   expanded,
   locating,
   topOffset = 12,
+  controls,
 }: {
   onAction: (key: MapControlKey) => void;
   ghost: boolean;
   expanded: boolean;
   locating?: boolean;
   topOffset?: number;
+  /** Görünür kontroller; verilmezse temel beşli gösterilir. */
+  controls?: MapControlKey[];
 }) {
   const { theme } = useTheme();
+  const visible = controls ?? BASE_CONTROLS;
 
   return (
     <View style={[styles.controlColumn, { top: topOffset }]} pointerEvents="box-none">
-      {CONTROLS.map((control) => {
+      {CONTROLS.filter((control) => visible.includes(control.key)).map((control) => {
         const active = control.key === 'expand' ? expanded : false;
         const tone =
           control.key === 'safety' && !ghost

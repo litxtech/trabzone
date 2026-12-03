@@ -13,12 +13,19 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
-import { AppImage, AppText, Avatar } from '@/components/ui';
-import { useProfilePosts, useSavedPosts } from '@/features/feed/hooks/use-feed';
+import { AppImage, AppText, Avatar, ActionSheet } from '@/components/ui';
+import { MediaViewer, type ViewerMedia } from '@/features/feed/components/MediaViewer';
+import {
+  useDeletePost,
+  useProfilePosts,
+  useSavedPosts,
+  useSetPostArchived,
+} from '@/features/feed/hooks/use-feed';
 import type { FeedPost } from '@/features/feed/services/feed-service';
 import { prefetchPostDetail } from '@/features/feed/utils/prefetch-post';
 import { ListingCard } from '@/features/marketplace/components/ListingCard';
 import { useSellerListings, useToggleFavorite } from '@/features/marketplace/hooks/use-marketplace';
+import { VideoGridPreview } from '@/features/media/components/VideoGridPreview';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { newsCategoryPalette } from '@/features/news/category-theme';
@@ -37,7 +44,8 @@ import { mediaPublicUrl } from '../services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
-export type TabKey = 'posts' | 'media' | 'news' | 'reels' | 'friends' | 'saved' | 'listings' | 'trips';
+export type TabKey =
+  'posts' | 'media' | 'news' | 'reels' | 'friends' | 'saved' | 'listings' | 'trips' | 'archive';
 
 export type ProfileContentTabsProps = {
   username: string;
@@ -51,7 +59,12 @@ export type ProfileContentTabsProps = {
  * Profil içerik sekmeleri. Gönderiler ve medya `feed_profile_posts`, ilanlar
  * `market_seller_listings` RPC'sinden gelir; gizlilik kuralları sunucudadır.
  */
-export function ProfileContentTabs({ username, userId, isOwner, focusTab }: ProfileContentTabsProps) {
+export function ProfileContentTabs({
+  username,
+  userId,
+  isOwner,
+  focusTab,
+}: ProfileContentTabsProps) {
   const { theme } = useTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -74,10 +87,20 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
    * `onLayout` ile ölçülen genişliğinden sayısal olarak hesaplanır.
    */
   const grid = useMeasuredWidth(Math.max(1, Math.min(windowWidth - 32, 720)));
-  const gridCellWidth = Math.max(48, Math.round(grid.width * 0.32));
-  const postCellHeight = gridCellWidth;
-  const newsCellHeight = Math.round(gridCellWidth / 0.72);
-  const reelCellHeight = Math.round(gridCellWidth / (9 / 14));
+  // Instagram profil ızgarası: üç sütun, dikey (≈5:4) hücreler, yalnızca
+  // ince boşluklar. Genişlik `gap: 6` düşülerek sayısal hesaplanır — yüzde
+  // genişlik + aspectRatio Yoga'da yüksekliği 0'a düşürebiliyordu.
+  const GRID_GAP = 6;
+  const postCellWidth = Math.max(48, Math.floor((grid.width - GRID_GAP * 2) / 3));
+  const postCellHeight = Math.round(postCellWidth * 1.25);
+  // Medya sekmesi iki sütunlu daha büyük kareler kullanır.
+  const mediaCellWidth = Math.max(64, Math.floor((grid.width - GRID_GAP) / 2));
+  const mediaCellHeight = mediaCellWidth;
+  // Video hücreleri dikey (≈5:4) — kapak `cover` ile doluyor.
+  const videoCellHeight = postCellHeight;
+  const videoCellHeightLarge = Math.round(mediaCellWidth * 1.25);
+  const newsCellHeight = Math.round(postCellWidth / 0.72);
+  const reelCellHeight = Math.round(postCellWidth / (9 / 14));
   // Haber hesabında profil, doğrudan tüm yayınlanmış haberleri gösterir.
   const isNewsPublisher = username.trim().toLocaleLowerCase('tr-TR') === 'trabzonehaber';
   const [tab, setTab] = useState<TabKey>(isNewsPublisher ? 'news' : 'posts');
@@ -99,6 +122,42 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
       : tab;
   const posts = useProfilePosts(username, 'posts', 40, activeTab === 'posts');
   const media = useProfilePosts(username, 'media', 40, activeTab === 'media');
+  const archive = useProfilePosts(username, 'archive', 40, isOwner && activeTab === 'archive');
+  const deletePost = useDeletePost();
+  const setPostArchived = useSetPostArchived();
+  // Basılı tut menüsü: yalnızca kendi gönderilerinde (Sil / Arşiv).
+  const [postMenu, setPostMenu] = useState<FeedPost | null>(null);
+  // Medya sekmesinde hücre dokunuşu gönderi detayı yerine tam ekran
+  // görüntüleyiciyi açar; yatay kaydırmayla sekmedeki tüm medya gezilir,
+  // videolar aynı görüntüleyicide oynatılır.
+  const [mediaViewer, setMediaViewer] = useState<{
+    items: ViewerMedia[];
+    index: number;
+  } | null>(null);
+
+  const openMediaViewer = (post: FeedPost) => {
+    haptics.tap();
+    const items: ViewerMedia[] = [];
+    let index = -1;
+    for (const entry of media.data ?? []) {
+      if (entry.id === post.id && index < 0) index = items.length;
+      for (const item of entry.media) {
+        const uri = publicMediaUrl('posts', item.storage_path);
+        if (!uri) continue;
+        items.push({
+          id: item.id,
+          uri,
+          media_type: item.media_type,
+          thumbnailUri: publicMediaUrl('posts', item.thumbnail_path),
+          width: item.width,
+          height: item.height,
+        });
+      }
+    }
+    if (index >= 0 && items[index]) {
+      setMediaViewer({ items, index });
+    }
+  };
   const saved = useSavedPosts(isOwner && activeTab === 'saved');
   const listings = useSellerListings(userId || null, activeTab === 'listings');
   const reels = useUserReels(username, activeTab === 'reels');
@@ -129,6 +188,7 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
       ? ([
           { key: 'saved', label: 'Kaydedilenler', icon: 'bookmark-outline' },
           { key: 'trips', label: 'Yolculuklar', icon: 'car-outline' },
+          { key: 'archive', label: 'Arşiv', icon: 'archive-outline' },
         ] as const)
       : []),
     { key: 'listings', label: 'İlanlar', icon: 'pricetags-outline' },
@@ -141,8 +201,14 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
     emptyTitle: string,
     emptyBody: string,
     onRetry: () => void,
-    withAds = false,
+    opts: {
+      withAds?: boolean;
+      large?: boolean;
+      onPressPost?: (post: FeedPost) => void;
+      onLongPressPost?: (post: FeedPost) => void;
+    } = {},
   ) => {
+    const { withAds = false, large = false, onPressPost, onLongPressPost } = opts;
     if (loading) {
       return (
         <View style={styles.loading}>
@@ -198,6 +264,7 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
           const post = row.item;
           const first = post.media[0];
           const isVideo = first?.media_type === 'video';
+          const isTextOnly = !first;
           const poster = first
             ? publicMediaUrl('posts', isVideo ? first.thumbnail_path : first.storage_path)
             : null;
@@ -207,22 +274,38 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
               key={post.id}
               accessibilityRole="button"
               accessibilityLabel={`Gönderiyi aç: ${post.body ?? 'medya gönderisi'}`}
-              onPress={() => openPost(post)}
+              onPressIn={() => prefetchPostDetail(queryClient, post.id)}
+              onPress={() => (onPressPost ?? openPost)(post)}
+              onLongPress={onLongPressPost ? () => onLongPressPost(post) : undefined}
+              delayLongPress={350}
               style={({ pressed }) => [
                 styles.cell,
                 {
-                  height: postCellHeight,
-                  backgroundColor: theme.colors.surfaceMuted,
-                  borderColor: theme.colors.border,
+                  width: large ? mediaCellWidth : postCellWidth,
+                  // Metin gönderileri de video kadar dikey (≈5:4) — cam
+                  // pencerede daha çok satır görünür.
+                  height:
+                    isVideo || isTextOnly
+                      ? large
+                        ? videoCellHeightLarge
+                        : videoCellHeight
+                      : large
+                        ? mediaCellHeight
+                        : postCellHeight,
+                  // Metin gönderileri şeffaf "cam pencere" görünümü alır.
+                  backgroundColor: isTextOnly ? theme.colors.glass : theme.colors.surfaceMuted,
+                  borderColor: isTextOnly ? theme.colors.glassBorder : theme.colors.border,
                   opacity: pressed ? 0.8 : 1,
                 },
               ]}
             >
               {isVideo ? (
-                <VideoThumbnail
-                  posterUri={poster}
+                <VideoGridPreview
+                  videoUri={publicMediaUrl('posts', first.storage_path)}
                   style={StyleSheet.absoluteFill}
-                />
+                >
+                  <VideoThumbnail posterUri={poster} hidePlay style={StyleSheet.absoluteFill} />
+                </VideoGridPreview>
               ) : poster ? (
                 <AppImage
                   source={{ uri: poster }}
@@ -230,11 +313,25 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
                   recycleKey={post.id}
                 />
               ) : (
-                <View style={styles.textCell}>
-                  <AppText variant="caption" color="textSecondary" numberOfLines={5}>
-                    {post.body ?? 'Metin gönderisi'}
-                  </AppText>
-                </View>
+                <>
+                  <LinearGradient
+                    colors={[theme.colors.glassHighlight, 'rgba(0,0,0,0)']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 0.7, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <View style={styles.textCell}>
+                    <AppText
+                      variant="label"
+                      color="text"
+                      numberOfLines={8}
+                      align="center"
+                      style={styles.textCellBody}
+                    >
+                      {post.body ?? 'Metin gönderisi'}
+                    </AppText>
+                  </View>
+                </>
               )}
 
               {post.media.length > 1 ? (
@@ -436,6 +533,7 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
       <View style={styles.reelsGrid} onLayout={grid.onLayout}>
         {reels.data.map((reel) => {
           const cover = reelUrl(reel.cover_path, reel.storage_bucket ?? 'reels');
+          const previewUri = reelUrl(reel.video_path, reel.storage_bucket ?? 'reels');
           return (
             <Pressable
               key={reel.id}
@@ -450,17 +548,19 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
                 { height: reelCellHeight, opacity: pressed ? 0.82 : 1 },
               ]}
             >
-              {cover ? (
-                <AppImage
-                  source={{ uri: cover }}
-                  style={StyleSheet.absoluteFill}
-                  recycleKey={reel.id}
-                />
-              ) : (
-                <View style={styles.reelFallback}>
-                  <Ionicons name="videocam-outline" size={22} color="#7F8CA6" />
-                </View>
-              )}
+              <VideoGridPreview videoUri={previewUri} style={StyleSheet.absoluteFill}>
+                {cover ? (
+                  <AppImage
+                    source={{ uri: cover }}
+                    style={StyleSheet.absoluteFill}
+                    recycleKey={reel.id}
+                  />
+                ) : (
+                  <View style={styles.reelFallback}>
+                    <Ionicons name="videocam-outline" size={22} color="#7F8CA6" />
+                  </View>
+                )}
+              </VideoGridPreview>
               <View style={styles.reelShade} />
               <View style={styles.reelPlay}>
                 <Ionicons name="play" size={12} color="#FFFFFF" />
@@ -536,6 +636,7 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
             'Henüz gönderi yok',
             isOwner ? 'İlk gönderini paylaşarak başla.' : 'Bu hesap henüz paylaşım yapmadı.',
             () => void posts.refetch(),
+            isOwner ? { onLongPressPost: (post) => setPostMenu(post) } : {},
           )
         : null}
 
@@ -549,6 +650,23 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
             'Henüz medya yok',
             'Fotoğraf ve videolar burada toplanır.',
             () => void media.refetch(),
+            {
+              large: true,
+              onPressPost: openMediaViewer,
+              ...(isOwner ? { onLongPressPost: (post: FeedPost) => setPostMenu(post) } : {}),
+            },
+          )
+        : null}
+
+      {activeTab === 'archive'
+        ? renderPostGrid(
+            archive.data,
+            archive.isLoading,
+            archive.isError,
+            'Arşivde gönderi yok',
+            'Arşivlediğin gönderiler burada listelenir; basılı tutarak geri alabilirsin.',
+            () => void archive.refetch(),
+            { onLongPressPost: (post) => setPostMenu(post) },
           )
         : null}
 
@@ -681,12 +799,7 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
                       </AppText>
                     </Pressable>
                   ) : friend.relation_to_me === 'friend' && !isOwner ? (
-                    <View
-                      style={[
-                        styles.friendTag,
-                        { backgroundColor: theme.colors.successSoft },
-                      ]}
-                    >
+                    <View style={[styles.friendTag, { backgroundColor: theme.colors.successSoft }]}>
                       <AppText variant="caption" color="success">
                         Bağlantı
                       </AppText>
@@ -830,6 +943,72 @@ export function ProfileContentTabs({ username, userId, isOwner, focusTab }: Prof
           </View>
         )
       ) : null}
+
+      {mediaViewer ? (
+        <MediaViewer
+          visible
+          media={mediaViewer.items}
+          startIndex={mediaViewer.index}
+          onClose={() => setMediaViewer(null)}
+        />
+      ) : null}
+
+      <ActionSheet
+        visible={postMenu !== null}
+        title={postMenu ? (postMenu.body?.split('\n')[0] ?? 'Gönderi') : undefined}
+        message={activeTab === 'archive' ? 'Bu gönderi arşivde.' : undefined}
+        items={[
+          ...(activeTab === 'archive'
+            ? [
+                {
+                  key: 'unarchive',
+                  label: 'Arşivden çıkar',
+                  icon: 'archive-outline' as const,
+                },
+              ]
+            : [
+                {
+                  key: 'archive',
+                  label: 'Arşivle',
+                  icon: 'archive-outline' as const,
+                  description: 'Profilinden ve akıştan kaldırılır',
+                },
+              ]),
+          {
+            key: 'delete',
+            label: 'Sil',
+            icon: 'trash-outline' as const,
+            destructive: true,
+          },
+        ]}
+        onClose={() => setPostMenu(null)}
+        onSelect={(key) => {
+          const post = postMenu;
+          setPostMenu(null);
+          if (!post) {
+            return;
+          }
+          if (key === 'archive' || key === 'unarchive') {
+            haptics.tap();
+            setPostArchived.mutate(
+              { postId: post.id, archived: key === 'archive' },
+              { onError: () => haptics.error() },
+            );
+          } else if (key === 'delete') {
+            Alert.alert('Gönderiyi sil', 'Bu gönderi kalıcı olarak silinsin mi?', [
+              { text: 'Vazgeç', style: 'cancel' },
+              {
+                text: 'Sil',
+                style: 'destructive',
+                onPress: () => {
+                  haptics.tap();
+                  deletePost.mutate(post.id, { onError: () => haptics.error() });
+                },
+              },
+            ]);
+          }
+        }}
+      />
     </View>
   );
 }
@@ -908,12 +1087,19 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.18)',
   },
   cell: {
-    width: '32%',
     borderRadius: 12,
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth,
   },
-  textCell: { flex: 1, padding: 8, justifyContent: 'center' },
+  textCell: {
+    flex: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  textCellBody: { lineHeight: 18, fontSize: 13 },
   multi: {
     position: 'absolute',
     top: 6,

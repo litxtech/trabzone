@@ -111,7 +111,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       : {}),
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
-      // Ses odası / canlı yayın arka planda da dinlenebilsin (LiveKit ses).
+      // Canlı yayın / arama arka planda da dinlenebilsin (LiveKit ses).
       UIBackgroundModes: ['audio'],
       NSCameraUsageDescription:
         'Trabzone, profil fotoğrafı, gönderi ve görüntülü arama için kameranı kullanır.',
@@ -201,10 +201,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         image: './assets/brand/splash/splash-logo.png',
         imageWidth: 168,
         resizeMode: 'contain',
-        backgroundColor: '#F4F6FB',
+        // Arka plan her iki temada da koyu: AnimatedSplash gradyaninin ilk
+        // rengiyle ayni olsun ki native splash'ten marka animasyonuna geciste
+        // acik/renksiz kare (beyaz flash) gorunmesin.
+        backgroundColor: '#0B1020',
         dark: {
           image: './assets/brand/splash/splash-logo.png',
-          backgroundColor: '#0B1220',
+          backgroundColor: '#0B1020',
         },
       },
     ],
@@ -271,6 +274,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-iap',
     'expo-font',
     'expo-sharing',
+    'expo-media-library',
     'expo-mail-composer',
     [
       'expo-video',

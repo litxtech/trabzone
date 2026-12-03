@@ -4,7 +4,6 @@ import { setStatusBarStyle } from 'expo-status-bar';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   AppState,
   FlatList,
   Pressable,
@@ -14,9 +13,15 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { useAnimatedScrollHandler } from 'react-native-reanimated';
 
 import { AppText } from '@/components/ui';
 import { prefetchComments } from '@/features/comments/prefetch';
+import {
+  animateTabBarCompact,
+  resetTabBarCompact,
+} from '@/features/navigation/tab-bar-anim';
+import { layout } from '@/theme';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -25,6 +30,17 @@ import type { Reel } from '../services/reels-service';
 import { ReelCommentsSheet } from './ReelCommentsSheet';
 import { ReelEditSheet } from './ReelEditSheet';
 import { ReelItem } from './ReelItem';
+
+// Scroll worklet'i için Reanimated sarmalı (ref/prop tipleri korunur).
+const AnimatedFlatList = Animated.createAnimatedComponent(
+  FlatList,
+) as unknown as typeof FlatList;
+
+/**
+ * Dikey kaydırma eşiği (px): tek onScroll olayındaki hareket bu değerin
+ * altındaysa titreşim/bounce sayılır, kapsül durumu değişmez.
+ */
+const TAB_BAR_SCROLL_THRESHOLD = 6;
 
 export function ReelsFeedScreen() {
   const { theme, scheme } = useTheme();
@@ -61,7 +77,35 @@ export function ReelsFeedScreen() {
       return;
     }
     setStatusBarStyle(scheme === 'dark' ? 'light' : 'dark');
+    // Sekme odağı kaybedince kapsül anında normal boyuta döner.
+    resetTabBarCompact();
   }, [focused, scheme]);
+
+  /**
+   * Yukarı kaydırma (sonraki video) → kapsül kompakt moda küçülür; aşağı
+   * kaydırma (önceki video) → normal moda döner. Yön algısı tamamen UI
+   * thread'inde çalışır; eşik ve bounce filtreleri yanlış tetiklemeyi
+   * engeller. Kullanıcı durduğunda son durum korunur.
+   */
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (event, ctx: { y: number; compact: number }) => {
+      const y = event.contentOffset.y;
+      const dy = y - ctx.y;
+      ctx.y = y;
+      // Liste sınırı dışındaki iOS bounce hareketi yön sayılmaz.
+      const maxY = event.contentSize.height - event.layoutMeasurement.height;
+      if (y <= 0 || y >= maxY) {
+        return;
+      }
+      if (dy > TAB_BAR_SCROLL_THRESHOLD && ctx.compact !== 1) {
+        ctx.compact = 1;
+        animateTabBarCompact(1);
+      } else if (dy < -TAB_BAR_SCROLL_THRESHOLD && ctx.compact !== 0) {
+        ctx.compact = 0;
+        animateTabBarCompact(0);
+      }
+    },
+  });
 
   const activeIndex = useMemo(
     () => reels.findIndex((reel) => reel.id === activeId),
@@ -139,12 +183,15 @@ export function ReelsFeedScreen() {
         active={focused && appActive && item.id === activeId}
         muted={muted}
         height={height}
+        // Yüzen tab kapsülü videonun üstünde durur; alt aksiyon rayı ve
+        // açıklama kapsülün altında kalmasın.
+        bottomInset={Math.max(insets.bottom, 8) + layout.tabBarOverlay - 22}
         onOpenComments={openComments}
         onEdit={openEditor}
         onDeleted={onDeleted}
       />
     ),
-    [activeId, appActive, focused, height, muted, onDeleted, openComments, openEditor],
+    [activeId, appActive, focused, height, insets.bottom, muted, onDeleted, openComments, openEditor],
   );
 
   const header = (
@@ -191,11 +238,7 @@ export function ReelsFeedScreen() {
         }
       }}
     >
-      {isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color="#FFFFFF" />
-        </View>
-      ) : isError && reels.length === 0 ? (
+      {isLoading ? null : isError && reels.length === 0 ? (
         <View style={styles.center}>
           <Ionicons name="cloud-offline-outline" size={32} color="rgba(255,255,255,0.7)" />
           <AppText variant="h3" color="#FFFFFF" align="center">
@@ -242,9 +285,11 @@ export function ReelsFeedScreen() {
           </Pressable>
         </View>
       ) : height > 0 ? (
-        <FlatList
+        <AnimatedFlatList
           keyboardShouldPersistTaps="handled"
           ref={listRef}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           data={reels}
           renderItem={renderItem}
           keyExtractor={(item) => item.id}

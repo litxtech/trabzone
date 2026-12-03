@@ -145,6 +145,63 @@ export async function ensureNotificationChannels(): Promise<void> {
 export const ensureEarthquakeChannels = ensureNotificationChannels;
 
 /**
+ * Sistem bildirimi kategori kimlikleri — `push-dispatch`'teki
+ * CATEGORY_BY_KIND ile birebir aynı olmalı. Kategori tanınmazsa bildirim
+ * düğmesiz görünür; bu yüzden yeni eylem eklerken önce istemci yayına
+ * alınır, sonra sunucu tarafı açılır.
+ */
+export const PUSH_CATEGORY_MESSAGE_REPLY = 'message_reply';
+export const PUSH_CATEGORY_COMMENT_REPLY = 'comment_reply';
+export const PUSH_CATEGORY_EARTHQUAKE = 'earthquake';
+/** Yanıt eyleminin actionIdentifier değeri; PushBridge bunu dinler. */
+export const PUSH_REPLY_ACTION_ID = 'reply';
+/** Deprem bildirimindeki "kapat" eylemi; PushBridge tercih ekranına götürür. */
+export const PUSH_ACTION_EARTHQUAKE_MUTE = 'earthquake_mute';
+
+let categoriesReady = false;
+
+/**
+ * Sistem bildirimi eylem kategorilerini kaydeder (idempotent).
+ *
+ * iOS `aps.category`, Android `data.categoryId` ile eşleşir; metin girişli
+ * "Yanıtla" düğmesi `userText` alanında yanıtı teslim eder. Kategoriler
+ * uygulama açılışında bir kez kaydedilir; sistem onları sonraki
+ * bildirimlerde kullanır.
+ */
+export async function ensureNotificationCategories(): Promise<void> {
+  const Notifications = notificationsModule();
+  if (!Notifications || categoriesReady) return;
+  try {
+    const replyAction = {
+      identifier: PUSH_REPLY_ACTION_ID,
+      buttonTitle: 'Yanıtla',
+      textInput: {
+        submitButtonTitle: 'Gönder',
+        placeholder: 'Yanıtını yaz…',
+      },
+    };
+    await Promise.all([
+      Notifications.setNotificationCategoryAsync(PUSH_CATEGORY_MESSAGE_REPLY, [
+        replyAction,
+      ]),
+      Notifications.setNotificationCategoryAsync(PUSH_CATEGORY_COMMENT_REPLY, [
+        replyAction,
+      ]),
+      Notifications.setNotificationCategoryAsync(PUSH_CATEGORY_EARTHQUAKE, [
+        {
+          identifier: PUSH_ACTION_EARTHQUAKE_MUTE,
+          buttonTitle: 'Bildirimleri kapat',
+          options: { opensAppToForeground: true },
+        },
+      ]),
+    ]);
+    categoriesReady = true;
+  } catch {
+    // Kategori kaydı başarısızsa bildirimler düğmesiz görünmeye devam eder.
+  }
+}
+
+/**
  * iOS'ta "geçici onay" (provisional) da bildirim teslim eder; `granted`
  * alanı bu durumda false dönebildiği için ayrıca kontrol edilir.
  */

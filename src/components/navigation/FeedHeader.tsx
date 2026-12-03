@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar, BrandWordmark } from '@/components/ui';
@@ -9,7 +10,9 @@ import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useDrawer } from '@/features/navigation/drawer-context';
 import { useUnreadNotifications } from '@/features/notifications/hooks/use-notifications';
+import { ShareStatusButton } from '@/features/share-center/components/ShareStatusButton';
 import { useTheme } from '@/theme/ThemeProvider';
+import { TrabzoneMessageIcon } from './tab-icons';
 import { WeatherPeek } from '@/features/weather/components/WeatherPeek';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
@@ -29,7 +32,9 @@ const ACTION_GAP = 2;
 const BRAND_SIZE = 21;
 
 type HeaderActionProps = {
-  icon: IconName;
+  icon?: IconName;
+  /** Verilirse Ionicons yerine bu öğe çizilir (örn. Trabzone mesaj ikonu). */
+  iconElement?: React.ReactNode;
   label: string;
   onPress: () => void;
   badge?: number;
@@ -42,6 +47,7 @@ type HeaderActionProps = {
  */
 const HeaderAction = memo(function HeaderAction({
   icon,
+  iconElement,
   label,
   onPress,
   badge = 0,
@@ -60,7 +66,9 @@ const HeaderAction = memo(function HeaderAction({
       }}
       style={({ pressed }) => [styles.action, pressed ? styles.actionPressed : null]}
     >
-      <Ionicons name={icon} size={ICON_SIZE} color={theme.colors.text} />
+      {iconElement ?? (
+        <Ionicons name={icon as IconName} size={ICON_SIZE} color={theme.colors.text} />
+      )}
       {showBadge ? (
         <View
           style={[
@@ -77,6 +85,52 @@ const HeaderAction = memo(function HeaderAction({
         </View>
       ) : null}
     </Pressable>
+  );
+});
+
+/**
+ * Mesajlar butonu: Trabzone'un özel çift balon ikonu. Okunmamış sayı
+ * arttığında (yeni mesaj) ikona tek seferlik, kısa bir "nabız" ölçeği
+ * uygulanır — sürekli titreşim yok.
+ */
+const MessagesHeaderAction = memo(function MessagesHeaderAction({
+  badge,
+  onPress,
+}: {
+  badge: number;
+  onPress: () => void;
+}) {
+  const { theme } = useTheme();
+  const scale = useSharedValue(1);
+  const prevBadge = useRef(badge);
+
+  useEffect(() => {
+    if (badge > prevBadge.current) {
+      scale.value = withSequence(
+        withTiming(1.18, { duration: 140 }),
+        withTiming(1, { duration: 190 }),
+      );
+    }
+    prevBadge.current = badge;
+  }, [badge, scale]);
+
+  const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
+
+  return (
+    <HeaderAction
+      label="Mesajlar"
+      badge={badge}
+      onPress={onPress}
+      iconElement={
+        <Animated.View style={pulseStyle}>
+          <TrabzoneMessageIcon
+            size={ICON_SIZE + 1}
+            color={theme.colors.text}
+            bg={theme.colors.background}
+          />
+        </Animated.View>
+      }
+    />
   );
 });
 
@@ -169,12 +223,8 @@ export const FeedHeader = memo(function FeedHeader() {
 
         <View style={styles.actions}>
           <HeaderAction icon="search-outline" label="Ara" onPress={openSearch} />
-          <HeaderAction
-            icon="chatbubble-ellipses-outline"
-            label="Mesajlar"
-            badge={unreadMessages}
-            onPress={openMessages}
-          />
+          <ShareStatusButton />
+          <MessagesHeaderAction badge={unreadMessages} onPress={openMessages} />
           <HeaderAction
             icon="notifications-outline"
             label="Bildirimler"

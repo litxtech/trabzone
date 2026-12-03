@@ -230,7 +230,7 @@ export default function BusinessPanelScreen() {
           <AppText variant="caption" color="textSecondary" style={styles.center}>
             {detail.isError ? detail.error.message : 'Kayıt kaldırılmış veya erişim yetkin yok.'}
           </AppText>
-          <Button label="Keşfete dön" size="sm" onPress={() => router.push('/explore' as never)} />
+          <Button label="Geri dön" size="sm" onPress={() => router.back()} />
         </Card>
       </Screen>
     );

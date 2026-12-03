@@ -4,14 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useRouter } from '@/utils/router';
 
 import {
@@ -34,11 +27,13 @@ import {
   useTogglePostSave,
 } from '@/features/feed/hooks/use-feed';
 import { openUrl } from '@/features/in-app-browser';
+import { usePauseOnBlur } from '@/hooks/use-pause-on-blur';
 import { supabase } from '@/services/supabase/client';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { postShareLink, shareSnippet } from '@/features/share/links';
 import { didShare, shareContent } from '@/features/share/share-action';
+import { ShareCardStudio } from '@/features/share-card/components/ShareCardStudio';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { ViewCount } from '@/features/views/components/ViewCount';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -90,6 +85,7 @@ export function NewsReaderScreen({
 
   const [commentsOpen, setCommentsOpen] = useState(initialCommentsOpen);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [cardOpen, setCardOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [fontScale, setFontScale] = useState(1);
@@ -253,7 +249,9 @@ export function NewsReaderScreen({
   );
 
   const hero = detail.media[0] ?? null;
-  const heroUri = hero ? publicMediaUrl('posts', hero.storage_path) : null;  const heroRatio =
+  const hasVideoMedia = detail.media.some((item) => item.media_type === 'video');
+  const heroUri = hero ? publicMediaUrl('posts', hero.storage_path) : null;
+  const heroRatio =
     hero?.width && hero?.height
       ? hero.width / hero.height
       : hero?.media_type === 'video'
@@ -274,11 +272,16 @@ export function NewsReaderScreen({
     if (parts.length === 0) return false;
     const bodyNorm = norm(bodyText);
     const combined = parts.join(' ');
-    return bodyNorm.length <= combined.length + 80 && parts.every((part) => bodyNorm.includes(part));
+    return (
+      bodyNorm.length <= combined.length + 80 && parts.every((part) => bodyNorm.includes(part))
+    );
   }, [bodyText, leadText, summaryText]);
 
   const menuItems = [
     { key: 'share', label: 'Haberi paylaş', icon: 'share-social-outline' as const },
+    ...(hasVideoMedia
+      ? []
+      : [{ key: 'card', label: 'Görsel kart olarak paylaş', icon: 'image-outline' as const }]),
     {
       key: 'save',
       label: saved ? 'Kaydı kaldır' : 'Haberi kaydet',
@@ -539,12 +542,10 @@ export function NewsReaderScreen({
           value={
             detail.district
               ? `${detail.district}, ${detail.city_name ?? 'Trabzon'}`
-              : detail.city_name ?? 'Trabzon'
+              : (detail.city_name ?? 'Trabzon')
           }
         />
-        {detail.category_name ? (
-          <ImprintRow label="Kategori" value={detail.category_name} />
-        ) : null}
+        {detail.category_name ? <ImprintRow label="Kategori" value={detail.category_name} /> : null}
         {detail.published_at ? (
           <ImprintRow label="Yayın" value={formatDateTimeTr(detail.published_at)} />
         ) : null}
@@ -675,6 +676,13 @@ export function NewsReaderScreen({
         onClose={() => setViewerOpen(false)}
       />
 
+      <ShareCardStudio
+        key={cardOpen ? 'open' : 'closed'}
+        visible={cardOpen}
+        postId={detail.post_id}
+        onClose={() => setCardOpen(false)}
+      />
+
       <ActionSheet
         visible={menuOpen}
         title="Haber"
@@ -683,6 +691,7 @@ export function NewsReaderScreen({
         onSelect={(key) => {
           setMenuOpen(false);
           if (key === 'share') void onShare();
+          else if (key === 'card') afterSheetDismiss(() => setCardOpen(true));
           else if (key === 'save') onSave();
           else if (key === 'copy') void onCopy();
           else if (key === 'source') {
@@ -710,6 +719,9 @@ function HeroVideo({ uri }: { uri: string }) {
     instance.loop = false;
     instance.muted = false;
   });
+  // Üstüne başka ekran (profil vb.) itilince oynatım arkadan sesli devam
+  // etmesin; geri dönünce kaldığı yerden sürdürür.
+  usePauseOnBlur(player);
   return (
     <VideoView
       player={player}

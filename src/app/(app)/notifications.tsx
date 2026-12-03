@@ -465,6 +465,40 @@ export default function NotificationsScreen() {
                       </Pressable>
                     </View>
                   ) : null}
+
+                  {notification.kind === 'earthquake' ? (
+                    <View style={styles.memberActions}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Deprem bildirimlerini kapat"
+                        onPress={() => {
+                          haptics.tap();
+                          if (!notification.read_at) {
+                            markRead.mutate([notification.id]);
+                          }
+                          router.push('/deprem/bildirimler' as never);
+                        }}
+                        style={({ pressed }) => [
+                          styles.memberAction,
+                          {
+                            backgroundColor: theme.colors.surfaceMuted,
+                            borderColor: theme.colors.border,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            opacity: pressed ? 0.6 : 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="notifications-off-outline"
+                          size={13}
+                          color={theme.colors.text}
+                        />
+                        <AppText variant="caption" color="text">
+                          Bildirimleri kapat
+                        </AppText>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
 
                 {unreadItem ? (
@@ -500,6 +534,9 @@ export default function NotificationsScreen() {
           ...(menuFor && !menuFor.read_at
             ? [{ key: 'read', label: 'Okundu işaretle', icon: 'checkmark-done-outline' as const }]
             : []),
+          ...(menuFor?.kind === 'earthquake'
+            ? [{ key: 'mute-earthquake', label: 'Deprem bildirimlerini kapat', icon: 'notifications-off-outline' as const }]
+            : []),
           { key: 'delete', label: 'Bildirimi sil', icon: 'trash-outline', destructive: true },
         ]}
         onClose={() => setMenuFor(null)}
@@ -509,6 +546,8 @@ export default function NotificationsScreen() {
           if (!target) return;
           if (key === 'read') {
             markRead.mutate([target.id]);
+          } else if (key === 'mute-earthquake') {
+            router.push('/deprem/bildirimler' as never);
           } else if (key === 'delete') {
             haptics.tap();
             remove.mutate([target.id]);

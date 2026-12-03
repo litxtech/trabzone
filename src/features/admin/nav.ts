@@ -362,6 +362,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: 'Merkezi uygulama konfigürasyonu',
       },
       {
+        key: 'splash',
+        label: 'Açılış Ekranı',
+        href: '/admin/splash',
+        icon: 'phone-portrait-outline',
+        permissions: ['settings.view'],
+        description: 'Görsel, video ve Lottie açılış animasyonları; taslak, yayın ve geri alma',
+      },
+      {
         key: 'features',
         label: 'Özellik Kontrolü',
         href: '/admin/features',

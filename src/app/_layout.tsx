@@ -1,5 +1,6 @@
 import { Stack, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { useQueryClient } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -8,6 +9,7 @@ import { InAppBrowserHost, InAppOAuthHost } from '@/features/in-app-browser';
 import { PushBridge } from '@/features/notifications/push/PushBridge';
 import { AnimatedSplash } from '@/features/splash/components/AnimatedSplash';
 import { useAppBootstrap } from '@/features/splash/hooks/use-app-bootstrap';
+import { useSplashContent } from '@/features/splash/hooks/use-splash-content';
 import { dismissBootShell } from '@/features/web/boot-shell';
 import { trackVisit } from '@/features/monitor/visit-tracker';
 import { useOAuthReturnGuard } from '@/features/web/use-oauth-return-guard';
@@ -16,6 +18,10 @@ import { perf } from '@/perf';
 import { useReduceMotion } from '@/perf/use-reduce-motion';
 import { AppProviders } from '@/providers/AppProviders';
 import { useTheme } from '@/theme/ThemeProvider';
+import { useSession } from '@/stores/auth-store';
+import { feedQueryKeys, fetchFeed } from '@/features/feed/services/feed-service';
+import { fetchStoryFeed } from '@/features/feed/services/stories-service';
+import { unwrap } from '@/utils/result';
 
 // Keep the native splash until fonts + session are ready, then hand over to the
 // animated brand intro so the user never sees a blank frame.
@@ -65,6 +71,11 @@ function RootNavigator() {
 
 function RootLayoutInner() {
   const { ready } = useAppBootstrap();
+  const queryClient = useQueryClient();
+  const session = useSession();
+  // Açılış içeriği bootstrap ile paralel çözülür; önbellek varsa ağ
+  // beklenmeden ilk karede gösterilir.
+  const splash = useSplashContent();
   // Web'de açılışı `index.html` içindeki statik kabuk karşılar; marka intro'su
   // ikinci bir bekleme ekranı olur ve ana sayfanın görünmesini geciktirir.
   const [introVisible, setIntroVisible] = useState(Platform.OS !== 'web');
@@ -77,10 +88,39 @@ function RootLayoutInner() {
     }
   }, [ready]);
 
+  // Akış ısınması: oturum açılışta hazır olduğunda (marka intro'su hâlâ
+  // ekrandayken) ilk sayfa + hikâye rayı önceden çekilir. Feed sekmesi
+  // mount olduğunda aynı queryKey'i kullandığı için istek dedupe olur;
+  // skeleton bekleme süresi intro çıkışıyla örtüşür.
+  useEffect(() => {
+    if (!ready || !session?.user) {
+      return;
+    }
+    void queryClient.prefetchInfiniteQuery({
+      queryKey: feedQueryKeys.feed('all', null),
+      queryFn: ({ pageParam }) =>
+        unwrap(
+          fetchFeed({
+            filter: 'all',
+            city: null,
+            cursor: pageParam as string | null,
+            limit: 16,
+          }),
+        ),
+      initialPageParam: null as string | null,
+    });
+    void queryClient.prefetchQuery({
+      queryKey: feedQueryKeys.storyFeed,
+      queryFn: () => unwrap(fetchStoryFeed()),
+    });
+  }, [ready, session?.user, queryClient]);
+
   return (
     <>
       {ready ? <RootNavigator /> : null}
-      {introVisible ? <AnimatedSplash ready={ready} onFinish={handleIntroFinish} /> : null}
+      {introVisible ? (
+        <AnimatedSplash ready={ready} onFinish={handleIntroFinish} media={splash.media} />
+      ) : null}
       {/* Emniyet kemeri: intro bittiyse ama oturum/font hazırlığı hâlâ
           sürüyorsa ekran boş kalmasın. */}
       {!ready && !introVisible ? <BootFallback /> : null}

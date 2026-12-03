@@ -27,6 +27,8 @@ import {
 import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { ProfileContentTabs } from '@/features/profile/components/ProfileContentTabs';
+import { StoryViewer } from '@/features/feed/components/StoryViewer';
+import { useStoriesForUser } from '@/features/feed/hooks/use-stories';
 import { openUrl } from '@/features/in-app-browser/open-url';
 import { useToggleFollow } from '@/features/profile/hooks/use-follow';
 import {
@@ -38,18 +40,25 @@ import {
 import { useFriendCount, useProfileView } from '@/features/profile/hooks/use-profile-view';
 import { useBlockUser, useUnblockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
-import {
-  detectLinkPlatform,
-  sanitizeProfileLinks,
-} from '@/features/profile/utils/profile-links';
+import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
+import { ModerationSheet } from '@/features/moderation/components/ModerationSheet';
+import type { ModerationTarget } from '@/features/moderation/types';
+import { detectLinkPlatform, sanitizeProfileLinks } from '@/features/profile/utils/profile-links';
 import { ChildProtectedBadge } from '@/features/safety/components/ChildProtectedBadge';
 import { FounderBadge } from '@/features/founder/FounderBadge';
 
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { useProfileSafetyFlags } from '@/features/safety/hooks/use-safety';
-import { useContentViewCount, useContentViewRegistration } from '@/features/views/use-content-views';
+import {
+  useContentViewCount,
+  useContentViewRegistration,
+} from '@/features/views/use-content-views';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+
+// Instagram tarzı hikâye halkası: görülmemiş hikâyesi olan profillerde
+// avatarın çevresinde turuncu-pembe-mor-mavi gradyan döner.
+const STORY_RING_COLORS = ['#FEDA75', '#FA7E1E', '#D62976', '#962FBF', '#4F5BD5'] as const;
 
 export default function PublicProfileScreen() {
   const { username } = useLocalSearchParams<{ username?: string }>();
@@ -86,7 +95,13 @@ export default function PublicProfileScreen() {
   const [notificationOverride, setNotificationOverride] = useState<boolean | null>(null);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
+  const canModerate = useCanModerate();
   const [actionError, setActionError] = useState<string | null>(null);
+  // Profil avatarındaki hikâye çemberi: aktif hikâyesi olan hesaplarda
+  // avatarın çevresinde Instagram tarzı halka görünür; tamamı izlendiğinde
+  // halka solar. Avatar'a dokunmak hikâyeyi oynatır.
+  const [storyOpen, setStoryOpen] = useState(false);
   // Kapak ve profil fotoğrafı dokununca tam ekran görüntüleyicide açılır.
   const [viewer, setViewer] = useState<{ items: MarketMediaViewerItem[]; index: number } | null>(
     null,
@@ -136,8 +151,7 @@ export default function PublicProfileScreen() {
       return;
     }
     const name =
-      `${profile.first_name ?? ''} ${profile.last_name ?? ''}`.trim() ||
-      `@${profile.username}`;
+      `${profile.first_name ?? ''} ${profile.last_name ?? ''}`.trim() || `@${profile.username}`;
     Alert.alert(
       'Bağlantıyı kaldır',
       `${name} ile olan bağlantı kaldırılsın mı? Birbirinizin bağlantı listelerinden silinirsiniz.`,
@@ -214,6 +228,13 @@ export default function PublicProfileScreen() {
   const displayBio = profile?.bio?.trim() ? profile.bio : isNewsPublisher ? corporateBio : null;
   const coverUrl = mediaPublicUrl('cover', profile?.cover_path);
   const avatarUrl = mediaPublicUrl('avatar', profile?.avatar_path);
+
+  const { data: storyGroup } = useStoriesForUser(profile && !profile.blocked ? profile.id : null);
+  const storyItems = storyGroup?.items ?? [];
+  const hasStories = storyItems.length > 0;
+  // `viewed` bayrağı görüntüleyen bazlıdır; hiç görülmemiş kare varsa çember
+  // parlak (accent gradyanı), hepsi görüldüyse soluk gri kalır.
+  const storyUnseen = storyItems.some((item) => !item.viewed);
 
   const toggleNotifications = () => {
     if (!profile) return;
@@ -345,6 +366,29 @@ export default function PublicProfileScreen() {
                 >
                   <Logo size={84} />
                 </View>
+              ) : hasStories ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Hikâyeyi aç"
+                  onPress={() => {
+                    haptics.tap();
+                    setStoryOpen(true);
+                  }}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
+                >
+                  <LinearGradient
+                    colors={
+                      storyUnseen
+                        ? STORY_RING_COLORS
+                        : ([theme.colors.border, theme.colors.border] as [string, string])
+                    }
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.storyRing}
+                  >
+                    <Avatar uri={avatarUrl} name={fullName} size={92} />
+                  </LinearGradient>
+                </Pressable>
               ) : avatarUrl ? (
                 <Pressable
                   accessibilityRole="imagebutton"
@@ -461,7 +505,12 @@ export default function PublicProfileScreen() {
                       ]}
                     >
                       <Ionicons name={meta.icon} size={15} color={meta.color} />
-                      <AppText variant="caption" color="text" numberOfLines={1} style={styles.linkChipText}>
+                      <AppText
+                        variant="caption"
+                        color="text"
+                        numberOfLines={1}
+                        style={styles.linkChipText}
+                      >
                         {link.title}
                       </AppText>
                     </Pressable>
@@ -549,10 +598,7 @@ export default function PublicProfileScreen() {
                   {profile.is_friend ? (
                     <View style={styles.friendRow}>
                       <View
-                        style={[
-                          styles.friendDot,
-                          { backgroundColor: theme.colors.successSoft },
-                        ]}
+                        style={[styles.friendDot, { backgroundColor: theme.colors.successSoft }]}
                       >
                         <Ionicons name="checkmark" size={12} color={theme.colors.success} />
                       </View>
@@ -593,9 +639,7 @@ export default function PublicProfileScreen() {
                       label="İsteği kabul et"
                       variant="primary"
                       loading={respondRequest.isPending}
-                      leftIcon={
-                        <Ionicons name="person-add" size={16} color="#FFFFFF" />
-                      }
+                      leftIcon={<Ionicons name="person-add" size={16} color="#FFFFFF" />}
                       onPress={() =>
                         respondRequest.mutate(
                           { requestId: profile.friend_request_in as string, action: 'accepted' },
@@ -613,9 +657,7 @@ export default function PublicProfileScreen() {
                       variant="primary"
                       loading={sendRequest.isPending}
                       disabled={!profile.accepts_friend_requests}
-                      leftIcon={
-                        <Ionicons name="person-add" size={16} color="#FFFFFF" />
-                      }
+                      leftIcon={<Ionicons name="person-add" size={16} color="#FFFFFF" />}
                       onPress={() =>
                         sendRequest.mutate(
                           { userId: profile.id },
@@ -686,7 +728,7 @@ export default function PublicProfileScreen() {
 
           <View style={[styles.statsRow, { borderColor: theme.colors.divider }]}>
             <Stat
-              value={isNewsPublisher ? profile.news_count ?? 0 : profile.posts_count}
+              value={isNewsPublisher ? (profile.news_count ?? 0) : profile.posts_count}
               label={isNewsPublisher ? 'Haber' : 'Gönderi'}
             />
             <View style={[styles.statDivider, { backgroundColor: theme.colors.divider }]} />
@@ -706,10 +748,7 @@ export default function PublicProfileScreen() {
               label="Görüntüleme"
               onPress={
                 profile.is_me
-                  ? () =>
-                      router.push(
-                        `/content-stats?type=profile&id=${profile.id}` as never,
-                      )
+                  ? () => router.push(`/content-stats?type=profile&id=${profile.id}` as never)
                   : undefined
               }
             />
@@ -760,6 +799,9 @@ export default function PublicProfileScreen() {
         title={profile ? `@${profile.username}` : undefined}
         items={[
           { key: 'share', label: 'Profili paylaş', icon: 'share-social-outline' },
+          ...(canModerate && profile && !profile.is_me
+            ? [{ key: 'moderate', label: 'Moderasyon', icon: 'shield-half-outline' as const }]
+            : []),
           { key: 'report', label: 'Profili bildir', icon: 'flag-outline', destructive: true },
           { key: 'block', label: 'Engelle', icon: 'ban-outline', destructive: true },
         ]}
@@ -767,6 +809,13 @@ export default function PublicProfileScreen() {
         onSelect={(key) => {
           if (key === 'share') {
             void shareProfile();
+          } else if (key === 'moderate' && profile) {
+            setModTarget({
+              kind: 'user',
+              id: profile.id,
+              ownerId: profile.id,
+              ownerName: `@${profile.username}`,
+            });
           } else if (key === 'report') {
             reportProfile();
           } else if (key === 'block') {
@@ -774,6 +823,8 @@ export default function PublicProfileScreen() {
           }
         }}
       />
+
+      <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
 
       {viewer ? (
         <MarketMediaViewer
@@ -785,6 +836,13 @@ export default function PublicProfileScreen() {
           closeOnBackdropPress
         />
       ) : null}
+
+      <StoryViewer
+        key={storyGroup ? storyGroup.author_id : 'profile-story'}
+        group={storyOpen && storyGroup ? storyGroup : null}
+        startIndex={0}
+        onClose={() => setStoryOpen(false)}
+      />
     </Screen>
   );
 }
@@ -893,6 +951,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
+  // Avatar (92) + 4px halka payı; köşe yarıçapı daireyi koruyacak kadar büyük.
+  storyRing: { padding: 4, borderRadius: 56 },
   bio: { marginTop: 8 },
   restricted: {
     flexDirection: 'row',

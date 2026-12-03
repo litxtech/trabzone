@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
   type InfiniteData,
+  type QueryClient,
 } from '@tanstack/react-query';
 
 import { unwrap } from '@/utils/result';
@@ -71,6 +72,21 @@ export function useReelsFeed() {
     queryFn: ({ pageParam }) => unwrap(fetchReels({ cursor: pageParam })),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => (lastPage.has_more ? lastPage.next_cursor : undefined),
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * Sekmeye basmadan önce Reels akışını arka planda ısıtır: Reels butonuna
+ * tıklandığında veri çoğu zaman çoktan hazır olur ve video doğrudan başlar
+ * (Instagram gibi — yükleniyor ekranı görünmez). Sorgu yapılandırması
+ * `useReelsFeed` ile birebir aynı tutulur.
+ */
+export function prefetchReelsFeed(queryClient: QueryClient) {
+  return queryClient.prefetchInfiniteQuery({
+    queryKey: reelQueryKeys.feed,
+    queryFn: ({ pageParam }) => unwrap(fetchReels({ cursor: pageParam })),
+    initialPageParam: null as string | null,
     staleTime: 30_000,
   });
 }

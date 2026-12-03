@@ -35,8 +35,15 @@ export async function uploadPostAssets(options: {
   signal: AbortSignal;
   onProgress?: (progress: PostUploadProgress) => void;
   onError?: (message: string) => void;
+  /**
+   * Önceki denemede tamamlanmış yüklemeler (paylaşım merkezinin kaldığı
+   * yerden devam özelliği). Dolu girdiler atlanır; medya sırası korunur.
+   */
+  resume?: (UploadedMedia | null)[];
+  /** Her varlık yüklendiğinde çağrılır; merkezi takip kaldığı noktayı saklar. */
+  onAssetUploaded?: (index: number, media: UploadedMedia) => void;
 }): Promise<UploadedMedia[] | null> {
-  const { assets, userId, signal, onProgress, onError } = options;
+  const { assets, userId, signal, onProgress, onError, resume, onAssetUploaded } = options;
   const total = assets.length;
   if (total === 0) {
     return [];
@@ -47,6 +54,14 @@ export async function uploadPostAssets(options: {
 
   const uploaded: (UploadedMedia | null)[] = new Array<UploadedMedia | null>(total).fill(null);
   const ratios = new Array<number>(total).fill(0);
+  // Önceki denemede biten varlıklar doğrudan tamamlanmış sayılır.
+  for (let index = 0; index < total; index += 1) {
+    const done = resume?.[index];
+    if (done) {
+      uploaded[index] = done;
+      ratios[index] = 1;
+    }
+  }
   let nextIndex = 0;
   let failed = false;
   let label: string | null = 'Medya hazırlanıyor';
@@ -59,6 +74,10 @@ export async function uploadPostAssets(options: {
 
   const uploadOne = async (index: number): Promise<UploadedMedia | null> => {
     const asset = assets[index]!;
+    const done = uploaded[index];
+    if (done) {
+      return done;
+    }
     const slot = index + 1;
     const setRatio = (ratio: number) => {
       // Aynı medya için ilerleme geri gitmesin.
@@ -143,6 +162,7 @@ export async function uploadPostAssets(options: {
       }
       uploaded[index] = result;
       ratios[index] = 1;
+      onAssetUploaded?.(index, result);
       emit();
     }
   };

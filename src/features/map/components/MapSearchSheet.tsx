@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, TextField } from '@/components/ui';
+import type { ExploreSearchItem } from '@/features/explore/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -18,6 +19,20 @@ const KIND_LABEL: Record<MapSearchResult['kind'], string> = {
   address: 'Adres',
 };
 
+const EXPLORE_KIND_LABEL: Record<ExploreSearchItem['kind'], string> = {
+  place: 'İşletme',
+  real_estate: 'Emlak',
+  district: 'İlçe',
+  neighborhood: 'Mahalle',
+};
+
+const EXPLORE_KIND_ICON: Record<ExploreSearchItem['kind'], React.ComponentProps<typeof Ionicons>['name']> = {
+  place: 'storefront-outline',
+  real_estate: 'home-outline',
+  district: 'map-outline',
+  neighborhood: 'location-outline',
+};
+
 /**
  * Merkezi harita araması. Sonuç seçildiği anda panel kapanır ve harita ilgili
  * bölgeye akıcı şekilde odaklanır. Kayıtlı yerler boş sorguda hızlı erişim
@@ -31,6 +46,10 @@ export function MapSearchSheet({
   onSaveResult,
   proximity,
   saved,
+  onQueryChange,
+  exploreItems,
+  exploreLoading,
+  onExplorePick,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -39,6 +58,12 @@ export function MapSearchSheet({
   onSaveResult?: (result: MapSearchResult) => void;
   proximity?: LatLng | null;
   saved: MapSavedPlace[];
+  /** Sorgu 350 ms sakinleşince çağrılır; işletme/emlak aramasını üst bileşen yürütür. */
+  onQueryChange?: (query: string) => void;
+  /** Keşfet kayıtları (işletme, emlak, ilçe, mahalle). */
+  exploreItems?: ExploreSearchItem[];
+  exploreLoading?: boolean;
+  onExplorePick?: (item: ExploreSearchItem) => void;
 }) {
   const { theme } = useTheme();
   const [query, setQuery] = useState('');
@@ -52,9 +77,11 @@ export function MapSearchSheet({
     const trimmed = query.trim();
     const id = ++requestId.current;
     if (trimmed.length < 2) {
+      onQueryChange?.('');
       return;
     }
     const timer = setTimeout(async () => {
+      onQueryChange?.(trimmed);
       setLoading(true);
       setMessage(null);
       const response = await searchPlaces(trimmed, { proximity, limit: 10 });
@@ -80,7 +107,7 @@ export function MapSearchSheet({
     return () => {
       clearTimeout(timer);
     };
-  }, [proximity, query]);
+  }, [proximity, query, onQueryChange]);
 
   const searching = query.trim().length >= 2;
 
@@ -179,6 +206,47 @@ export function MapSearchSheet({
             </Pressable>
           ))
         : null}
+
+      {searching && exploreItems && exploreItems.length > 0 ? (
+        <View style={styles.block}>
+          <AppText variant="label" color="textSecondary">
+            Trabzon kayıtları
+          </AppText>
+          {exploreItems.map((item) => (
+            <Pressable
+              key={`${item.kind}:${item.id}`}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.title}, ${EXPLORE_KIND_LABEL[item.kind]}`}
+              onPress={() => {
+                haptics.tap();
+                onExplorePick?.(item);
+              }}
+              style={({ pressed }) => [
+                styles.row,
+                {
+                  backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent',
+                  borderColor: theme.colors.divider,
+                },
+              ]}
+            >
+              <View style={[styles.icon, { backgroundColor: theme.colors.surfaceMuted }]}>
+                <Ionicons name={EXPLORE_KIND_ICON[item.kind]} size={17} color={theme.colors.primaryDeep} />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="body" numberOfLines={1}>
+                  {item.title}
+                </AppText>
+                <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                  {item.subtitle}
+                </AppText>
+              </View>
+              <AppText variant="caption" color="textTertiary">
+                {EXPLORE_KIND_LABEL[item.kind]}
+              </AppText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
 
       {!searching && saved.length > 0 ? (
         <View style={styles.block}>

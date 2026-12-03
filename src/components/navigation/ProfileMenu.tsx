@@ -5,7 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DrawerIdentity } from '@/components/navigation/DrawerIdentity';
 import { DrawerDivider, DrawerRow, DrawerSection } from '@/components/navigation/DrawerRow';
+import { DrawerStoreSection } from '@/components/navigation/DrawerStoreSection';
 import { AppText } from '@/components/ui';
+import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
 import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useMyRoles } from '@/features/profile/hooks/use-my-profile';
 import { useRideProfile } from '@/features/ride/hooks/use-ride';
@@ -40,6 +42,7 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
   const identityApproved = isIdentityVerified(rideProfile.data);
   const { data: roles } = useMyRoles();
   const isStaff = roles?.some((role) => STAFF_ROLES.includes(role)) ?? false;
+  const rideModuleOn = useFeatureFlags().data?.['module.ride'] !== false;
 
   const go = useCallback(
     (href: string) => {
@@ -97,6 +100,22 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
           hint={identityApproved ? 'Kimlik onaylı' : 'Kimlik doğrula'}
           onPress={() => go('/settings/verifications' as never)}
         />
+        <DrawerDivider />
+        <DrawerRow
+          icon="receipt-outline"
+          label="Siparişlerim"
+          onPress={() => go('/marketplace/orders')}
+        />
+        {rideModuleOn ? (
+          <>
+            <DrawerDivider />
+            <DrawerRow
+              icon="albums-outline"
+              label="Yolculuklarım"
+              onPress={() => go('/ride/trips')}
+            />
+          </>
+        ) : null}
       </DrawerSection>
 
       <DrawerSection title="Hesap ve gizlilik">
@@ -215,6 +234,9 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
           />
         </DrawerSection>
       ) : null}
+
+      {/* Mağaza vitrini: menünün en altındaki tanıtım alanı. */}
+      <DrawerStoreSection />
 
       <View style={styles.bottom}>
         <DrawerRow

@@ -14,6 +14,8 @@ type Props = {
   qualityLabel?: string | null;
   /** Sağ alt köşedeki süre etiketini gizle. */
   hideDuration?: boolean;
+  /** Ortadaki oynatma rozetini gizle (önizleme zaten oynatılıyorsa). */
+  hidePlay?: boolean;
   style?: StyleProp<ViewStyle>;
   imageStyle?: StyleProp<ImageStyle>;
 };
@@ -28,6 +30,7 @@ export function VideoThumbnail({
   durationMs,
   qualityLabel,
   hideDuration,
+  hidePlay,
   style,
   imageStyle,
 }: Props) {
@@ -49,9 +52,11 @@ export function VideoThumbnail({
       )}
 
       <View style={styles.scrim} pointerEvents="none" />
-      <View style={styles.play}>
-        <Ionicons name="play" size={18} color="#FFFFFF" style={styles.playIcon} />
-      </View>
+      {hidePlay ? null : (
+        <View style={styles.play}>
+          <Ionicons name="play" size={18} color="#FFFFFF" style={styles.playIcon} />
+        </View>
+      )}
 
       {qualityLabel ? (
         <View style={styles.qualityBadge}>

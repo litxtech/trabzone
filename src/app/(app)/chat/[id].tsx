@@ -18,7 +18,6 @@ import {
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Crypto from 'expo-crypto';
-import * as DocumentPicker from 'expo-document-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -589,29 +588,6 @@ export default function ChatScreen() {
     inputRef.current?.focus();
   }, []);
 
-  const attachFile = useCallback(async () => {
-    const result = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
-    if (result.canceled || !result.assets[0]) {
-      return;
-    }
-    const asset = result.assets[0];
-    setPending((current) =>
-      current.length >= 10
-        ? current
-        : [
-            ...current,
-            {
-              id: Crypto.randomUUID(),
-              uri: asset.uri,
-              kind: 'file',
-              mime: asset.mimeType ?? null,
-              fileName: asset.name,
-              size: asset.size ?? null,
-            },
-          ],
-    );
-  }, []);
-
   const removePending = useCallback((id: string) => {
     setPending((current) => current.filter((item) => item.id !== id));
   }, []);
@@ -1095,7 +1071,8 @@ export default function ChatScreen() {
           style={[
             styles.composerWrap,
             {
-              backgroundColor: chatTheme?.composer.bg ?? theme.colors.background,
+              // Kart zemini yok: input doğrudan sohbet arka planı üzerinde.
+              backgroundColor: 'transparent',
               borderTopColor: chatTheme ? 'transparent' : theme.colors.divider,
               // `Screen` klavye + sistem çubuğu payını ayırır; burada yalnızca
               // klavye ile giriş arasındaki ince nefes payı bırakılır.
@@ -1270,20 +1247,11 @@ export default function ChatScreen() {
             >
               <Ionicons name="add" size={22} color={chatTheme?.composer.icon ?? theme.colors.textSecondary} />
             </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Dosya ekle"
-              onPress={() => void attachFile()}
-              style={({ pressed }) => [styles.attach, { opacity: pressed ? 0.5 : 1 }]}
-            >
-              <Ionicons name="document-outline" size={20} color={chatTheme?.composer.icon ?? theme.colors.textSecondary} />
-            </Pressable>
-
             <View
               style={[
                 styles.inputShell,
                 {
-                  backgroundColor: chatTheme?.composer.input ?? theme.colors.surface,
+                  backgroundColor: chatTheme?.composer.input ?? theme.colors.inputBackground,
                   borderColor: chatTheme
                     ? (chatTheme.composer.border ?? 'transparent')
                     : theme.colors.border,
@@ -1322,8 +1290,10 @@ export default function ChatScreen() {
                 style={({ pressed }) => [
                   styles.send,
                   {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
+                    backgroundColor: chatTheme?.composer.input ?? theme.colors.inputBackground,
+                    borderColor: chatTheme
+                      ? (chatTheme.composer.border ?? 'transparent')
+                      : theme.colors.border,
                     borderWidth: StyleSheet.hairlineWidth,
                     opacity: pressed || voiceRecorder.busy ? 0.6 : 1,
                   },
@@ -1373,17 +1343,16 @@ export default function ChatScreen() {
           scrimOpacity={chatTheme.scrimOpacity}
         />
       ) : null}
-      <View
-        style={[
-          styles.headerWrap,
-          chatTheme ? { backgroundColor: chatTheme.header.bg } : null,
-        ]}
-      >
+      <View style={styles.headerWrap}>
         {conversation.isGroup ? (
           <ScreenHeader
             title={conversation.title}
             subtitle={`${members.data?.length ?? 0} katılımcı`}
             onBack={() => router.back()}
+            titleColor={chatTheme?.header.text}
+            subtitleColor={chatTheme?.header.subtitle}
+            iconColor={chatTheme?.header.icon}
+            dividerColor={chatTheme ? 'transparent' : undefined}
             right={
               <View style={styles.headerActions}>
                 <Pressable
@@ -1439,7 +1408,7 @@ export default function ChatScreen() {
               <Avatar
                 uri={mediaPublicUrl('avatar', conversation.avatarPath)}
                 name={conversation.title}
-                size={38}
+                size={40}
               />
               <View style={styles.headerText}>
                 <View style={styles.headerTitleRow}>
@@ -1464,6 +1433,7 @@ export default function ChatScreen() {
                 </AppText>
               </View>
             </Pressable>
+            <View style={styles.headerSpacer} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Sohbet temasını özelleştir"
@@ -2063,10 +2033,11 @@ function MessageMedia({
 }
 
 const styles = StyleSheet.create({
-  headerWrap: { paddingHorizontal: 16, paddingTop: 2 },
+  headerWrap: { paddingHorizontal: 16, paddingTop: 4 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6 },
-  headerPerson: { flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 },
-  headerText: { flex: 1, gap: 1 },
+  headerSpacer: { flex: 1 },
+  headerPerson: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  headerText: { flexShrink: 1, gap: 1 },
   headerAction: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },

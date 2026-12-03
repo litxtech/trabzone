@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
+import { usePauseOnBlur } from '@/hooks/use-pause-on-blur';
 import { haptics } from '@/utils/haptics';
 
 import { pingVideoWatch, startVideoView, videoFileUrl } from '../services/video-service';
@@ -62,6 +63,10 @@ export function VideoPlayer({
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   void retryKey;
+
+  // Üstüne başka ekran (profil vb.) itilince sesli oynatma arkadan devam
+  // etmesin; geri dönünce oynuyorsa sürdürür.
+  usePauseOnBlur(player);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/immutability -- expo-video imperative player API

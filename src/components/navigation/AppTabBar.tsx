@@ -1,10 +1,16 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
+import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { AccountSwitcherSheet } from '@/features/accounts/components/AccountSwitcherSheet';
 import {
@@ -23,25 +29,26 @@ import { useKeyboard } from '@/providers/keyboard';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
-
-type IconName = React.ComponentProps<typeof Ionicons>['name'];
+import { tabBarCompact } from '@/features/navigation/tab-bar-anim';
+import { TabIcon, type TabIconKind } from './tab-icons';
 
 type TabConfig = {
   name: string;
   label: string;
-  icon: IconName;
-  activeIcon: IconName;
+  icon: TabIconKind;
 };
 
 /**
  * Alt menunun tek kaynagi. Mesajlar artik sekme degil; ust basliktaki mesaj
  * simgesi ve hamburger menuden acilir. Ortadaki + butonu yerinde kalir.
+ * İkonlar `tab-icons`'daki Trabzone ailesinden gelir (pasif outline,
+ * aktif filled — aynı geometri).
  */
 export const TAB_CONFIG: TabConfig[] = [
-  { name: 'feed', label: 'Akış', icon: 'home-outline', activeIcon: 'home' },
-  { name: 'checkin', label: 'Buradayım', icon: 'location-outline', activeIcon: 'location' },
-  { name: 'reels', label: 'Reels', icon: 'play-circle-outline', activeIcon: 'play-circle' },
-  { name: 'profile', label: 'Profil', icon: 'person-outline', activeIcon: 'person' },
+  { name: 'feed', label: 'Akış', icon: 'home' },
+  { name: 'checkin', label: 'Buradayım', icon: 'pin' },
+  { name: 'reels', label: 'Reels', icon: 'reels' },
+  { name: 'profile', label: 'Profil', icon: 'user' },
 ];
 
 export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
@@ -83,8 +90,17 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
   }, [hidden, keyboardVisible, reduceMotion]);
 
   const barStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: hidden.get() * 110 }],
+    transform: [{ translateY: hidden.get() * 140 }],
     opacity: 1 - hidden.get(),
+  }));
+
+  /**
+   * Reels scroll'a duyarlı kompakt mod: kapsül, ikonlar ve orta buton
+   * tek transform ile orantılı küçülür; ölçek merkezi alt kenar olduğundan
+   * kapsül zeminden kopmaz, aynı merkez hizasında kalır.
+   */
+  const capsuleStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: interpolate(tabBarCompact.get(), [0, 1], [1, 0.8]) }],
   }));
 
   // Rota sirasindan bagimsiz olarak her zaman istenen sirada cizilir.
@@ -117,6 +133,9 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
 
   const activeColor = reelsActive ? '#FFFFFF' : theme.colors.primary;
   const inactiveColor = reelsActive ? 'rgba(255,255,255,0.58)' : theme.colors.textTertiary;
+  // Dolgulu ikonların iç boşluğu: kapsül zemini yarı saydam olduğundan
+  // düz kontrast renk kullanılır.
+  const iconHoleColor = reelsActive ? '#0B1020' : '#FFFFFF';
 
   // Profil sekmesine art arda iki kez dokunmak sıradaki hesaba geçer
   // (Instagram'daki hızlı hesap değiştirme). Geçilecek oturumu açık tek
@@ -204,18 +223,22 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
                 recycleKey={profile?.id ?? 'me'}
               />
             ) : (
-              <Ionicons
-                name={focused ? 'person' : 'person-outline'}
-                size={22}
+              <TabIcon
+                kind="user"
+                filled={focused}
+                size={23}
                 color={focused ? activeColor : inactiveColor}
+                holeColor={iconHoleColor}
               />
             )}
           </View>
         ) : (
-          <Ionicons
-            name={focused ? config.activeIcon : config.icon}
+          <TabIcon
+            kind={config.icon}
+            filled={focused}
             size={23}
             color={focused ? activeColor : inactiveColor}
+            holeColor={iconHoleColor}
           />
         )}
         <AppText
@@ -232,51 +255,71 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
   const left = ordered.slice(0, 2);
   const right = ordered.slice(2);
 
+  const capsuleBg = reelsActive
+    ? 'rgba(10,14,26,0.74)'
+    : Platform.OS === 'ios'
+      ? // iOS'ta BlurView gerçek bulanıklık verir; zemin hafif kalır.
+        'rgba(0,0,0,0)'
+      : // Blur desteği olmayan/performansı düşük platformlarda yarı opak
+        // cam rengi fallback'i kullanılır.
+        theme.colors.glass;
+  const capsuleBorder = reelsActive ? 'rgba(255,255,255,0.14)' : theme.colors.glassBorder;
+  const blurTint = reelsActive || theme.scheme === 'dark' ? 'dark' : 'light';
+
   return (
     <>
       <Animated.View
-        style={[
-          styles.bar,
-          {
-            backgroundColor: reelsActive ? 'rgba(6,9,18,0.94)' : theme.colors.tabBar,
-            borderTopColor: reelsActive ? 'rgba(255,255,255,0.08)' : theme.colors.tabBarBorder,
-            paddingBottom: Math.max(insets.bottom, 10),
-          },
-          barStyle,
-        ]}
+        style={[styles.bar, { paddingBottom: Math.max(insets.bottom + 6, 14) }, barStyle]}
       >
-        <View style={styles.row}>
-          {left.map(({ route, index, config }) => renderTab(route, index, config))}
+        <Animated.View style={[styles.capsule, capsuleStyle]}>
+          {/* Zemin kendi katmanında kırpılır; satır içeriği (taşan + butonu)
+              kapsül sınırından çıkabilir. */}
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, styles.capsuleBg, { borderColor: capsuleBorder }]}
+          >
+            {Platform.OS === 'ios' ? (
+              <BlurView
+                intensity={reelsActive ? 55 : 42}
+                tint={blurTint}
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: capsuleBg }]} />
+          </View>
+          <View style={styles.row}>
+            {left.map(({ route, index, config }) => renderTab(route, index, config))}
 
-          {shareEnabled ? (
-            <View style={styles.shareSlot}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="İçerik oluştur"
-                hitSlop={8}
-                onPress={() => {
-                  haptics.press();
-                  setShareOpen(true);
-                }}
-                style={({ pressed }) => [
-                  styles.shareButton,
-                  { transform: [{ scale: pressed ? 0.93 : 1 }] },
-                ]}
-              >
-                <LinearGradient
-                  colors={theme.gradients.primary}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
-                <View style={styles.shareHighlight} pointerEvents="none" />
-                <Ionicons name="add" size={29} color={theme.colors.onPrimary} />
-              </Pressable>
-            </View>
-          ) : null}
+            {shareEnabled ? (
+              <View style={styles.shareSlot}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="İçerik oluştur"
+                  hitSlop={8}
+                  onPress={() => {
+                    haptics.press();
+                    setShareOpen(true);
+                  }}
+                  style={({ pressed }) => [
+                    styles.shareButton,
+                    { transform: [{ scale: pressed ? 0.93 : 1 }] },
+                  ]}
+                >
+                  <LinearGradient
+                    colors={theme.gradients.primary}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <View style={styles.shareHighlight} pointerEvents="none" />
+                  <Ionicons name="add" size={29} color={theme.colors.onPrimary} />
+                </Pressable>
+              </View>
+            ) : null}
 
-          {right.map(({ route, index, config }) => renderTab(route, index, config))}
-        </View>
+            {right.map(({ route, index, config }) => renderTab(route, index, config))}
+          </View>
+        </Animated.View>
       </Animated.View>
 
       <ShareSheet visible={shareOpen} onClose={() => setShareOpen(false)} />
@@ -286,14 +329,39 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
 }
 
 const styles = StyleSheet.create({
+  // Yüzen kapsülün dış sarmalı: absolute konumlandırma sayesinde ekran
+  // içeriği kapsülün arkasından akar (gerçek "floating" görünüm); zemin
+  // tamamen saydam, kapsül yatay boşluklarla kenarlardan koparılır.
   bar: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 8,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 4,
+    paddingHorizontal: 14,
     overflow: 'visible',
+  },
+  capsule: {
+    // Ölçek animasyonunun merkezi alt kenar: kompakt modda kapsül zemine
+    // doğru küçülür, yerinden zıplamaz.
+    transformOrigin: 'bottom',
+    // Kırpma iç katmandadır; burada görünür kalması + butonunun kapsül
+    // üstünden taşmasına ve iOS gölgesine izin verir.
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    elevation: 10,
+  },
+  capsuleBg: {
+    borderRadius: 30,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingVertical: 4,
   },
   tab: {
     flex: 1,
@@ -320,7 +388,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-    marginTop: -8,
+    marginTop: -14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 8,
   },
   shareHighlight: {
     position: 'absolute',

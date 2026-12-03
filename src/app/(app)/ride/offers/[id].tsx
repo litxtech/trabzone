@@ -1,15 +1,19 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
-import { AppText, Avatar, Badge, Button, Card, SelectSheet } from '@/components/ui';
+import { AppText, Avatar, Badge, Button, Card, IconButton, SelectSheet } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
 import { MarketMediaViewer, type MarketMediaViewerItem } from '@/features/marketplace/components/MarketMediaViewer';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { availableSeatCount, normalizeSeatSelection, occupiedSeatSet } from '@/features/pricing';
 import { useAuthStore } from '@/stores/auth-store';
+import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
+import { ModerationSheet } from '@/features/moderation/components/ModerationSheet';
+import type { ModerationTarget } from '@/features/moderation/types';
 import { errorMessage } from '@/services/errors';
 import { useContentViewCount, useContentViewRegistration } from '@/features/views/use-content-views';
 import { ViewCount } from '@/features/views/components/ViewCount';
@@ -111,6 +115,8 @@ export default function RideOfferDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
+  const canModerate = useCanModerate();
   const [nowTick, setNowTick] = useState(() => Date.now());
   const idempotency = useRef<string | null>(null);
 
@@ -338,8 +344,75 @@ export default function RideOfferDetailScreen() {
       <RideHeader
         title={`${offer.origin_city} → ${offer.dest_city}`}
         subtitle={`${formatDate(offer.depart_at)} · ${formatTime(offer.depart_at)}`}
-        right={<StatusPill status={offer.status} />}
+        right={
+          <View style={styles.headerRight}>
+            <StatusPill status={offer.status} />
+            {canModerate && !offer.is_driver ? (
+              <IconButton
+                name="shield-half-outline"
+                accessibilityLabel="Moderasyon"
+                variant="surface"
+                size={18}
+                onPress={() =>
+                  setModTarget({
+                    kind: 'ride_offer',
+                    id: offer.id,
+                    label: `${offer.origin_label} → ${offer.dest_label}`,
+                    ownerId: offer.driver.id,
+                    ownerName: `@${offer.driver.username}`,
+                  })
+                }
+              />
+            ) : null}
+          </View>
+        }
       />
+
+      <LinearGradient
+        colors={['#2F55D4', '#4169F5', '#8057F4']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.heroCard}
+      >
+        <View style={styles.heroRoute}>
+          <View style={styles.flex}>
+            <AppText variant="caption" style={styles.heroLabel}>
+              Kalkış
+            </AppText>
+            <AppText variant="bodyStrong" style={styles.heroText} numberOfLines={2}>
+              {offer.origin_label}
+            </AppText>
+          </View>
+          <Ionicons name="arrow-forward" size={18} color="rgba(255,255,255,0.85)" />
+          <View style={[styles.flex, styles.heroDest]}>
+            <AppText variant="caption" style={styles.heroLabel}>
+              Varış
+            </AppText>
+            <AppText
+              variant="bodyStrong"
+              style={[styles.heroText, styles.heroDestText]}
+              numberOfLines={2}
+            >
+              {offer.dest_label}
+            </AppText>
+          </View>
+        </View>
+        <View style={styles.heroFoot}>
+          <View style={styles.heroChip}>
+            <Ionicons name="calendar-outline" size={12} color="#FFFFFF" />
+            <AppText variant="caption" style={styles.heroText}>
+              {formatDate(offer.depart_at)} · {formatTime(offer.depart_at)}
+            </AppText>
+          </View>
+          <View style={styles.flex} />
+          <AppText variant="h2" style={styles.heroPrice}>
+            {formatMoney(offer.price_per_seat_cents, offer.currency)}
+          </AppText>
+          <AppText variant="caption" style={styles.heroLabel}>
+            / koltuk
+          </AppText>
+        </View>
+      </LinearGradient>
 
       <View style={styles.viewMeta}>
         <ViewCount type="ride_offer" id={offer.id} initial={rideViewCount} showLabel />
@@ -510,40 +583,56 @@ export default function RideOfferDetailScreen() {
           />
         </RideSection>
         <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Biniş noktası seç"
-          onPress={() => setPickupOpen(true)}
-          style={styles.selectRow}
-        >
-          <View style={[styles.selectDot, { backgroundColor: theme.colors.success }]} />
-          <View style={styles.flex}>
-            <AppText variant="caption" color="textTertiary">
-              Biniş
-            </AppText>
-            <AppText variant="label" numberOfLines={1}>
-              {pickupStop?.label ?? 'Seç'}
-            </AppText>
-          </View>
-          <Ionicons name="chevron-down" size={16} color={theme.colors.textTertiary} />
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="İniş noktası seç"
-          onPress={() => setDropoffOpen(true)}
-          style={styles.selectRow}
-        >
-          <View style={[styles.selectDot, { backgroundColor: theme.colors.primary }]} />
-          <View style={styles.flex}>
-            <AppText variant="caption" color="textTertiary">
-              İniş
-            </AppText>
-            <AppText variant="label" numberOfLines={1}>
-              {dropoffStop?.label ?? 'Seç'}
-            </AppText>
-          </View>
-          <Ionicons name="chevron-down" size={16} color={theme.colors.textTertiary} />
-        </Pressable>
+        <View style={styles.selectGroup}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Biniş noktası seç"
+            onPress={() => setPickupOpen(true)}
+            style={({ pressed }) => [
+              styles.selectRow,
+              {
+                backgroundColor: theme.colors.inputBackground,
+                borderColor: theme.colors.border,
+                opacity: pressed ? 0.75 : 1,
+              },
+            ]}
+          >
+            <View style={[styles.selectDot, { backgroundColor: theme.colors.success }]} />
+            <View style={styles.flex}>
+              <AppText variant="caption" color="textTertiary">
+                Biniş
+              </AppText>
+              <AppText variant="label" numberOfLines={1}>
+                {pickupStop?.label ?? 'Seç'}
+              </AppText>
+            </View>
+            <Ionicons name="chevron-down" size={16} color={theme.colors.textTertiary} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="İniş noktası seç"
+            onPress={() => setDropoffOpen(true)}
+            style={({ pressed }) => [
+              styles.selectRow,
+              {
+                backgroundColor: theme.colors.inputBackground,
+                borderColor: theme.colors.border,
+                opacity: pressed ? 0.75 : 1,
+              },
+            ]}
+          >
+            <View style={[styles.selectDot, { backgroundColor: theme.colors.primary }]} />
+            <View style={styles.flex}>
+              <AppText variant="caption" color="textTertiary">
+                İniş
+              </AppText>
+              <AppText variant="label" numberOfLines={1}>
+                {dropoffStop?.label ?? 'Seç'}
+              </AppText>
+            </View>
+            <Ionicons name="chevron-down" size={16} color={theme.colors.textTertiary} />
+          </Pressable>
+        </View>
         <AppText variant="caption" color="textTertiary">
           Bu bölümde {segmentAvailability} koltuk uygun. Koltuklar yalnızca seçtiğin bölüm için
           tutulur; başka bölümlerdeki boş koltuklar diğer yolculara açık kalır.
@@ -555,22 +644,22 @@ export default function RideOfferDetailScreen() {
           <PreferenceChips preferences={offer.preferences} />
         </RideSection>
         <View style={styles.metaGrid}>
-          <View style={styles.metaItem}>
-            <Ionicons name="time-outline" size={15} color={theme.colors.textTertiary} />
+          <View style={[styles.metaItem, { backgroundColor: theme.colors.surfaceMuted }]}>
+            <Ionicons name="time-outline" size={15} color={theme.colors.primaryDeep} />
             <AppText variant="caption" color="textSecondary">
               {offer.duration_minutes
                 ? formatDuration(offer.duration_minutes)
                 : 'Süre hesaplanmadı'}
             </AppText>
           </View>
-          <View style={styles.metaItem}>
-            <Ionicons name="calendar-outline" size={15} color={theme.colors.textTertiary} />
+          <View style={[styles.metaItem, { backgroundColor: theme.colors.surfaceMuted }]}>
+            <Ionicons name="calendar-outline" size={15} color={theme.colors.primaryDeep} />
             <AppText variant="caption" color="textSecondary">
               {offer.mode === 'instant' ? 'Anlık yolculuk' : 'Planlı yolculuk'}
             </AppText>
           </View>
-          <View style={styles.metaItem}>
-            <Ionicons name="hand-left-outline" size={15} color={theme.colors.textTertiary} />
+          <View style={[styles.metaItem, { backgroundColor: theme.colors.surfaceMuted }]}>
+            <Ionicons name="hand-left-outline" size={15} color={theme.colors.primaryDeep} />
             <AppText variant="caption" color="textSecondary">
               {offer.booking_mode === 'auto' ? 'Otomatik onay' : 'Sürücü onayı'}
             </AppText>
@@ -1046,12 +1135,36 @@ export default function RideOfferDetailScreen() {
         />
       ) : null}
 
+      <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  heroCard: {
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  heroRoute: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  heroDest: { alignItems: 'flex-end' },
+  heroDestText: { textAlign: 'right' },
+  heroFoot: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  heroChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
+  heroText: { color: '#FFFFFF' },
+  heroLabel: { color: 'rgba(255,255,255,0.72)' },
+  heroPrice: { color: '#FFFFFF' },
   viewMeta: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
   stack: { gap: 8 },
   center: { paddingVertical: 60, alignItems: 'center', gap: 8 },
@@ -1101,10 +1214,26 @@ const styles = StyleSheet.create({
   },
   block: { gap: 12 },
   divider: { height: StyleSheet.hairlineWidth, marginVertical: 2 },
-  selectRow: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 4 },
-  selectDot: { width: 8, height: 8, borderRadius: 4 },
-  metaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  metaItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  selectGroup: { gap: 8 },
+  selectRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  selectDot: { width: 9, height: 9, borderRadius: 5 },
+  metaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
+  },
   statsRow: { flexDirection: 'row', gap: 8 },
   stat: { flex: 1, borderRadius: 12, padding: 10, gap: 2 },
   reservationRow: {
@@ -1120,9 +1249,9 @@ const styles = StyleSheet.create({
   counterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   counter: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   stepBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1148,15 +1277,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginTop: 1,
   },
-  payRow: { flexDirection: 'row', gap: 8 },
+  payRow: { flexDirection: 'row', gap: 9 },
   payOption: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    borderRadius: 13,
-    borderWidth: 1,
-    padding: 11,
+    gap: 9,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    padding: 12,
   },
   totalRow: {
     flexDirection: 'row',

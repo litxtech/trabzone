@@ -37,7 +37,7 @@ export const MAP_MODE_LIST: {
 }[] = [
   { key: 'social', label: 'Sosyal', icon: 'people-outline', layers: ['friends', 'live', 'reels', 'events'] },
   { key: 'ride', label: 'Yolculuk', icon: 'car-sport-outline', layers: ['rides'] },
-  { key: 'explore', label: 'Keşfet', icon: 'compass-outline', layers: ['places', 'events', 'reels', 'live'] },
+  { key: 'explore', label: 'Keşfet', icon: 'compass-outline', layers: ['places', 'realestate', 'events', 'reels', 'live'] },
   { key: 'support', label: 'Destek', icon: 'help-buoy-outline', layers: ['help'] },
 ];
 
@@ -77,10 +77,18 @@ export const MAP_LAYER_LIST: {
   {
     key: 'places',
     label: 'Mekânlar',
-    hint: 'İşletme ve mekân modülü bağlandığında görünür',
+    hint: 'İşletmeler ve kayıtlı mekânlar',
     icon: 'storefront-outline',
     tone: 'accent',
-    ready: false,
+    ready: true,
+  },
+  {
+    key: 'realestate',
+    label: 'Emlak',
+    hint: 'Aktif emlak ilanları',
+    icon: 'home-outline',
+    tone: 'primary',
+    ready: true,
   },
   {
     key: 'live',
@@ -170,6 +178,7 @@ export type QuickActionKey =
   | 'post_location'
   | 'discover_live'
   | 'discover_places'
+  | 'suggest_place'
   | 'safety';
 
 export const MAP_QUICK_ACTIONS: {
@@ -253,8 +262,15 @@ export const MAP_QUICK_ACTIONS: {
     key: 'discover_places',
     label: 'Mekânları keşfet',
     icon: 'storefront-outline',
-    hint: 'Mekân modülü fazı bekleniyor',
-    ready: false,
+    hint: 'İşletme ve emlak katmanı açılır',
+    ready: true,
+  },
+  {
+    key: 'suggest_place',
+    label: 'Yer öner',
+    icon: 'pin-outline',
+    hint: 'Haritaya işletme ekle',
+    ready: true,
   },
 ];
 

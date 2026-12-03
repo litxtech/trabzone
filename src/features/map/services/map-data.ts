@@ -140,6 +140,7 @@ function parsePoint(raw: unknown): MapPoint | null {
     'ride_request',
     'event',
     'place',
+    'real_estate',
     'live',
     'reel',
     'story',

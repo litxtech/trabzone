@@ -357,14 +357,31 @@ export default function CreateRideOfferScreen() {
                 },
               ]}
             >
-              <Ionicons
-                name={item === 'intracity' ? 'business-outline' : 'trail-sign-outline'}
-                size={16}
-                color={active ? theme.colors.primaryDeep : theme.colors.textSecondary}
-              />
-              <AppText variant="label" color={active ? 'primaryDeep' : 'textSecondary'}>
-                {item === 'intracity' ? 'Şehir içi' : 'Şehirler arası'}
-              </AppText>
+              <View
+                style={[
+                  styles.optionIcon,
+                  {
+                    backgroundColor: active ? theme.colors.primary : theme.colors.surfaceMuted,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={item === 'intracity' ? 'business-outline' : 'trail-sign-outline'}
+                  size={19}
+                  color={active ? '#FFFFFF' : theme.colors.textSecondary}
+                />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="bodyStrong" color={active ? 'primaryDeep' : 'text'}>
+                  {item === 'intracity' ? 'Şehir içi' : 'Şehirler arası'}
+                </AppText>
+                <AppText variant="caption" color="textTertiary">
+                  {item === 'intracity' ? 'Trabzon sınırları içinde' : 'Başka şehre yolculuk'}
+                </AppText>
+              </View>
+              {active ? (
+                <Ionicons name="checkmark-circle" size={20} color={theme.colors.primaryDeep} />
+              ) : null}
             </Pressable>
           );
         })}
@@ -1143,10 +1160,10 @@ const styles = StyleSheet.create({
   stack: { gap: 8 },
   page: { width: '100%', maxWidth: 880, alignSelf: 'center', gap: 12 },
   sectionCard: {
-    borderRadius: 16,
+    borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
-    padding: 14,
-    gap: 12,
+    padding: 16,
+    gap: 13,
   },
   footer: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1155,23 +1172,30 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
   },
   footerInner: { width: '100%', maxWidth: 880, alignSelf: 'center', gap: 8 },
-  optionRow: { flexDirection: 'row', gap: 8 },
+  optionRow: { flexDirection: 'row', gap: 10 },
   option: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
+    gap: 10,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  optionIcon: {
+    width: 40,
+    height: 40,
     borderRadius: 13,
-    borderWidth: 1,
-    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   fieldGroup: { gap: 7 },
   input: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     fontSize: 14,
   },
   smallInput: { width: 72 },
@@ -1198,9 +1222,9 @@ const styles = StyleSheet.create({
   counterRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   counter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stepBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',

@@ -102,7 +102,7 @@ export default function RealEstateHomeScreen() {
   const listMode = isFiltering || showAll;
   const browse = !listMode;
 
-  const newest = useRealEstateList({ sort: 'new', limit: 9 }, { enabled: browse });
+  const newest = useRealEstateList({ sort: 'new', limit: 10 }, { enabled: browse });
   const rent = useRealEstateList({ sort: 'new', listing_kind: 'rent', limit: 8 }, { enabled: browse });
   const sale = useRealEstateList({ sort: 'new', listing_kind: 'sale', limit: 8 }, { enabled: browse });
   const favorites = useRealEstateList(
@@ -207,7 +207,7 @@ export default function RealEstateHomeScreen() {
     if (filters.minM2 != null) params.set('minM2', String(filters.minM2));
     if (filters.rooms != null) params.set('rooms', String(filters.rooms));
     if (debounced.trim()) params.set('q', debounced.trim());
-    navigate(`/explore?${params.toString()}`);
+    navigate(`/map?${params.toString()}`);
   };
 
   const toggleFavorite = (listing: RealEstateListing) => {
@@ -245,7 +245,7 @@ export default function RealEstateHomeScreen() {
         params.set(target, String(value));
       }
     }
-    navigate(`/explore?${params.toString()}`);
+    navigate(`/map?${params.toString()}`);
   };
 
   const submitSaved = () => {
@@ -687,10 +687,11 @@ export default function RealEstateHomeScreen() {
             )}
 
             {(rent.data?.items.length ?? 0) > 0 ? (
-              <Rail
+              <GridSection
                 title="Kiralık konutlar"
                 subtitle="Aylık kiralık daire, villa ve müstakil evler"
                 items={rent.data?.items ?? []}
+                cardWidth={cardWidth}
                 onMore={() => {
                   setFilters((current) => ({ ...current, listingKind: 'rent', category: null }));
                 }}
@@ -700,10 +701,11 @@ export default function RealEstateHomeScreen() {
             ) : null}
 
             {(sale.data?.items.length ?? 0) > 0 ? (
-              <Rail
+              <GridSection
                 title="Satılık ve ticari"
                 subtitle="Satılık konut, işyeri ve arsa ilanları"
                 items={sale.data?.items ?? []}
+                cardWidth={cardWidth}
                 onMore={() => {
                   setFilters((current) => ({ ...current, listingKind: 'sale', category: null }));
                 }}
@@ -713,10 +715,11 @@ export default function RealEstateHomeScreen() {
             ) : null}
 
             {(favorites.data?.items.length ?? 0) > 0 ? (
-              <Rail
+              <GridSection
                 title="Favorilerin"
                 subtitle="Kalbe dokunarak kaydettiğin ilanlar"
                 items={favorites.data?.items ?? []}
+                cardWidth={cardWidth}
                 onOpen={openListing}
                 onFavorite={toggleFavorite}
               />
@@ -1038,10 +1041,11 @@ function SectionHead({
   );
 }
 
-function Rail({
+function GridSection({
   title,
   subtitle,
   items,
+  cardWidth,
   onMore,
   onOpen,
   onFavorite,
@@ -1049,6 +1053,7 @@ function Rail({
   title: string;
   subtitle: string;
   items: RealEstateListing[];
+  cardWidth: number;
   onMore?: () => void;
   onOpen: (listing: RealEstateListing) => void;
   onFavorite: (listing: RealEstateListing) => void;
@@ -1056,23 +1061,17 @@ function Rail({
   return (
     <View style={styles.section}>
       <SectionHead title={title} subtitle={subtitle} onMore={onMore} />
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.hScroll}
-        contentContainerStyle={styles.rail}
-      >
+      <View style={styles.grid}>
         {items.map((listing) => (
           <ListingCard
             key={listing.id}
             listing={listing}
-            width={252}
+            width={cardWidth}
             onPress={() => onOpen(listing)}
             onToggleFavorite={() => onFavorite(listing)}
           />
         ))}
-      </ScrollView>
+      </View>
     </View>
   );
 }
@@ -1285,7 +1284,6 @@ const styles = StyleSheet.create({
     height: 28,
     borderRadius: 14,
   },
-  rail: { gap: GRID_GAP, paddingRight: 8 },
   myCard: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   myRow: {
     flexDirection: 'row',

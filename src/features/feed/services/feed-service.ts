@@ -40,13 +40,15 @@ export type PostNewsMeta = {
   updated_at?: string | null;
   ai_generated?: boolean;
   source_count?: number | null;
-  sources?: {
-    domain: string;
-    kind: string;
-    url: string;
-    title: string | null;
-    retrieved_at?: string | null;
-  }[] | null;
+  sources?:
+    | {
+        domain: string;
+        kind: string;
+        url: string;
+        title: string | null;
+        retrieved_at?: string | null;
+      }[]
+    | null;
 };
 
 export type PostSource = {
@@ -100,12 +102,7 @@ export type PostLiveNewsMeta = {
   cross_post_reel: boolean;
   reel_id: string | null;
   verification_status:
-    | 'citizen'
-    | 'reviewing'
-    | 'verified'
-    | 'corrected'
-    | 'unverified'
-    | 'removed';
+    'citizen' | 'reviewing' | 'verified' | 'corrected' | 'unverified' | 'removed';
   verification_note: string | null;
   verified_at: string | null;
   moderation_status: 'pending' | 'visible' | 'hidden' | 'removed';
@@ -205,7 +202,7 @@ export const feedQueryKeys = {
   post: (postId: string) => ['feed', 'post', postId] as const,
   comments: (postId: string) => ['feed', 'comments', postId] as const,
   saved: ['feed', 'saved'] as const,
-  profile: (username: string, kind: 'posts' | 'media' | 'news') =>
+  profile: (username: string, kind: 'posts' | 'media' | 'news' | 'archive') =>
     ['feed', 'profile', username, kind] as const,
   storyFeed: ['stories', 'feed'] as const,
   storyUser: (userId: string) => ['stories', 'user', userId] as const,
@@ -298,6 +295,21 @@ export async function deletePost(postId: string): Promise<Result<null>> {
     return fail(rpcError(error));
   }
   return ok(null);
+}
+
+/** Gönderiyi arşivler (true) veya arşivden çıkarır (false); yalnızca yazar. */
+export async function setPostArchived(
+  postId: string,
+  archived: boolean,
+): Promise<Result<FeedPost>> {
+  const { data, error } = await supabase.rpc('feed_set_post_archived', {
+    p_post_id: postId,
+    p_archived: archived,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(data as FeedPost);
 }
 
 export async function togglePostLike(
@@ -410,7 +422,7 @@ export async function deleteComment(commentId: string): Promise<Result<null>> {
 
 export async function fetchProfilePosts(params: {
   username: string;
-  kind?: 'posts' | 'media' | 'news';
+  kind?: 'posts' | 'media' | 'news' | 'archive';
   limit?: number;
   offset?: number;
 }): Promise<Result<FeedPost[]>> {

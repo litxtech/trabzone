@@ -1,5 +1,5 @@
 import type { Theme } from '@/theme/themes';
-import { hexWithAlpha } from './color-utils';
+import { hexWithAlpha, readableTextOn } from './color-utils';
 import type {
   ChatTheme,
   ChatThemeBackground,
@@ -78,12 +78,28 @@ export function resolveBubble(
 export function resolveHeader(
   theme: Theme,
   header: ChatThemeHeader,
+  background: ChatThemeBackground | 'default',
 ): ResolvedChatTheme['header'] {
+  const explicitBg = firstNonNull(header.bg);
+  const areaBase =
+    background === 'default'
+      ? theme.colors.background
+      : background.kind === 'image'
+        ? '#000000'
+        : areaBackgroundColor(background);
+  const bg =
+    explicitBg ??
+    (background === 'default'
+      ? theme.colors.background
+      : background.kind === 'image'
+        ? theme.colors.overlay
+        : hexWithAlpha(areaBase, 0.94));
+  const text = firstNonNull(header.text) ?? readableTextOn(explicitBg ?? areaBase);
   return {
-    bg: firstNonNull(header.bg) ?? theme.colors.background,
-    text: firstNonNull(header.text) ?? theme.colors.text,
-    icon: firstNonNull(header.icon) ?? theme.colors.text,
-    subtitle: firstNonNull(header.subtitle) ?? theme.colors.textSecondary,
+    bg,
+    text,
+    icon: firstNonNull(header.icon) ?? text,
+    subtitle: firstNonNull(header.subtitle) ?? hexWithAlpha(text, 0.62),
   };
 }
 
@@ -119,7 +135,7 @@ export function resolveChatTheme(
     areaBg: chatTheme.background,
     scrim: chatTheme.scrim,
     scrimOpacity: chatTheme.scrimOpacity,
-    header: resolveHeader(theme, chatTheme.header),
+    header: resolveHeader(theme, chatTheme.header, chatTheme.background),
     outgoing: resolveBubble(theme, chatTheme.outgoing, true),
     incoming: resolveBubble(theme, chatTheme.incoming, false),
     composer: resolveComposer(theme, chatTheme.composer),

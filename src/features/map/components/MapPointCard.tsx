@@ -45,11 +45,14 @@ export function MapPointCard({
   onLeave,
   onZoomIn,
   onDirections,
+  onOpenDetail,
 }: {
   point: MapPoint;
   onLeave: () => void;
   onZoomIn: () => void;
   onDirections: (target: { lat: number; lng: number }) => void;
+  /** Mekân/emlak işaretlerinde kaydın detayını açar. */
+  onOpenDetail?: (point: MapPoint) => void;
 }) {
   const { theme } = useTheme();
   const tone = toneColor(theme, markerTone(point.kind));
@@ -94,6 +97,27 @@ export function MapPointCard({
         <RideOfferBody point={point} onLeave={onLeave} onDirections={onDirections} />
       ) : point.kind === 'ride_request' ? (
         <RideRequestBody point={point} onLeave={onLeave} />
+      ) : null}
+
+      {point.kind === 'place' || point.kind === 'real_estate' ? (
+        <View style={styles.actionRow}>
+          {onOpenDetail ? (
+            <Button
+              label={point.kind === 'place' ? 'İşletmeyi aç' : 'İlanı aç'}
+              size="sm"
+              style={styles.action}
+              onPress={() => onOpenDetail(point)}
+            />
+          ) : null}
+          <Button
+            label="Yol tarifi"
+            variant="secondary"
+            size="sm"
+            style={styles.action}
+            rightIcon={<Ionicons name="navigate-outline" size={15} color={theme.colors.primaryDeep} />}
+            onPress={() => onDirections({ lat: point.lat, lng: point.lng })}
+          />
+        </View>
       ) : null}
 
       {point.kind !== 'friend' && point.kind !== 'cluster' ? (

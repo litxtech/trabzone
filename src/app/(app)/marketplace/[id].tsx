@@ -20,6 +20,9 @@ import { ActionSheet, AppText, Avatar, Button, IconButton, Skeleton } from '@/co
 import { publicMediaUrl } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
+import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
+import { ModerationSheet } from '@/features/moderation/components/ModerationSheet';
+import type { ModerationTarget } from '@/features/moderation/types';
 import { listingShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
@@ -153,6 +156,7 @@ export default function MarketListingDetailScreen() {
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const galleryRef = useRef<FlatList<MarketMediaItem>>(null);
 
@@ -160,6 +164,7 @@ export default function MarketListingDetailScreen() {
   const listing = detail?.listing;
   const seller = detail?.seller;
   const isAdmin = useIsAdmin();
+  const canModerate = useCanModerate();
   const viewCount = useContentViewCount({
     type: 'marketplace_listing',
     id: listingId || null,
@@ -375,6 +380,16 @@ export default function MarketListingDetailScreen() {
           icon: 'flag-outline' as const,
           destructive: true,
         },
+        ...(canModerate
+          ? [
+              {
+                key: 'moderate',
+                label: 'Moderasyon',
+                icon: 'shield-half-outline' as const,
+                description: 'İlanı kaldırma ve satıcı yaptırımı',
+              },
+            ]
+          : []),
       ];
 
   return (
@@ -908,9 +923,21 @@ export default function MarketListingDetailScreen() {
                 targetLabel: listing.title,
               }),
             );
+          } else if (key === 'moderate') {
+            afterSheetDismiss(() =>
+              setModTarget({
+                kind: 'listing',
+                id: listing.id,
+                label: listing.title,
+                ownerId: listing.seller_id,
+                ownerName: seller ? `@${seller.username}` : null,
+              }),
+            );
           }
         }}
       />
+
+      <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
 
       {listing.is_mine || isAdmin ? (
         <ContentStatsSheet

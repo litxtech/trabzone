@@ -3,8 +3,26 @@ import { useQueryClient } from '@tanstack/react-query';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Clipboard from 'expo-clipboard';
 import { useRouter } from '@/utils/router';
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Alert, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+} from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { ActionSheet, AppImage, AppText, Avatar } from '@/components/ui';
 import { openUrl } from '@/features/in-app-browser';
@@ -17,15 +35,21 @@ import { FounderBadge } from '@/features/founder/FounderBadge';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { useBlockedUserIds } from '@/features/profile/hooks/use-relations';
 import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
+import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
+import { ModerationSheet } from '@/features/moderation/components/ModerationSheet';
+import type { ModerationTarget } from '@/features/moderation/types';
 import { prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { ViewCount } from '@/features/views/components/ViewCount';
 import { prefetchComments } from '@/features/comments/prefetch';
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
+import { usePauseOnBlur } from '@/hooks/use-pause-on-blur';
 import { liveNewsShareLink, postShareLink, shareSnippet } from '@/features/share/links';
 import { didShare, shareContent } from '@/features/share/share-action';
 import { newsCategoryPalette, newsFormatLabel } from '@/features/news/category-theme';
 import { NewsImageFrame } from '@/features/news/components/NewsImageFrame';
 import { prefetchNews } from '@/features/news/prefetch';
+import { prefetchShareCardRpc } from '@/features/share-card/hooks/use-share-card';
+import { shareCardRpcKind } from '@/features/share-card/services/share-card-service';
 import { useDeleteLiveNews } from '@/features/live-news/hooks/use-live-news';
 import {
   categoryLabel,
@@ -40,10 +64,8 @@ import {
 } from '../hooks/use-feed';
 import type { FeedPost, PostMedia } from '../services/feed-service';
 import { FeedVideoOverlay } from '../video/FeedVideoOverlay';
-import {
-  FeedVideoSurface,
-  type FeedVideoExpandPayload,
-} from '../video/FeedVideoSurface';
+import { FeedVideoSurface, type FeedVideoExpandPayload } from '../video/FeedVideoSurface';
+import { useFeedVideoSuspended } from '../video/feed-video-store';
 import { PostLikersSheet } from './PostLikersSheet';
 import { previewText, resolveNewsMeta } from '../utils/post-news-meta';
 import { prefetchPostDetail } from '../utils/prefetch-post';
@@ -51,6 +73,9 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { formatRelativeTr } from '@/utils/date';
 import { afterSheetDismiss } from '@/utils/sheet';
+
+/** Gönderi kartı alt bilgisinde görünen yerel platform etiketi. */
+const PLATFORM_LABEL = Platform.OS === 'ios' ? 'iOS' : Platform.OS === 'android' ? 'Android' : null;
 
 /**
  * Yorum kartı ve tam ekran medya görüntüleyici yalnızca kullanıcı dokunduğunda
@@ -70,11 +95,43 @@ function preloadMediaViewer() {
   void import('./MediaViewer').catch(() => {});
 }
 
+// Görsel kart stüdyosu chunk'ı tüm kartlar arasında paylaşılır: import()
+// zaten global önbelleklidir ama her PostCard kendi state'ini tuttuğu için
+// modül seviyesinde tek promise tutulur. Hata durumunda promise sıfırlanır;
+// aksi halde reddedilen import sonsuza dek cache'lenip kart hiç açılmazdı
+// (lazy()'nin bilinen tuzağı).
+let cardStudioLoader: Promise<ComponentType<Record<string, unknown>>> | null = null;
+function loadCardStudio() {
+  cardStudioLoader ??= import('@/features/share-card/components/ShareCardStudio')
+    .then((module) => module.ShareCardStudio as ComponentType<Record<string, unknown>>)
+    .catch((error) => {
+      cardStudioLoader = null;
+      throw error;
+    });
+  return cardStudioLoader;
+}
+
 function VideoSurface({ uri, compact }: { uri: string; compact?: boolean }) {
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = compact ?? false;
     instance.muted = compact ?? false;
   });
+  // Üstüne başka ekran itilince elle başlatılan oynatım arkadan sesli
+  // devam etmesin; geri dönünce kaldığı yerden sürdürür.
+  usePauseOnBlur(player);
+  // Arama/canlı yayın gibi dış ses oturumu açıkken kart videosu (elle
+  // başlatılmış nativeControls oynatımı dahil) arka planda çalmaz.
+  const suspended = useFeedVideoSuspended();
+  useEffect(() => {
+    if (!suspended) {
+      return;
+    }
+    try {
+      player.pause();
+    } catch {
+      // Oynatıcı serbest bırakılmış olabilir.
+    }
+  }, [suspended, player]);
 
   return (
     <VideoView
@@ -234,6 +291,7 @@ function PostMediaBlock({
   onOpen,
   onExpandVideo,
   presentedPostId,
+  forceActiveVideo = false,
 }: {
   media: PostMedia[];
   postId: string;
@@ -242,6 +300,8 @@ function PostMediaBlock({
   onExpandVideo?: (payload: FeedVideoExpandPayload) => void;
   /** Tam ekran katmanı açık olan gönderi kimliği (VideoView çakışmasını önler). */
   presentedPostId?: string | null;
+  /** Detay ekranı: feed görünürlük kaydı yok, video doğrudan oynatılır. */
+  forceActiveVideo?: boolean;
 }) {
   const { theme } = useTheme();
   const { width: windowWidth, height: viewportHeight } = useWindowDimensions();
@@ -279,9 +339,7 @@ function PostMediaBlock({
     // geçişi). Görüntü ~%62 ekran yüksekliğinde, oranı korunarak gösterilir.
     if (item.media_type === 'video' && onExpandVideo) {
       const videoRatio =
-        item.width && item.height && item.height > 0
-          ? item.width / item.height
-          : 16 / 9;
+        item.width && item.height && item.height > 0 ? item.width / item.height : 16 / 9;
       return (
         <FeedVideoSurface
           postId={postId}
@@ -291,6 +349,7 @@ function PostMediaBlock({
           ratio={videoRatio}
           presented={presentedPostId === postId}
           onExpand={onExpandVideo}
+          alwaysActive={forceActiveVideo}
           style={[
             styles.singleMedia,
             {
@@ -636,6 +695,7 @@ export const PostCard = memo(function PostCard({
   const { openReport } = useReportSheet();
   const { data: blockedIds } = useBlockedUserIds();
   const isAdmin = useIsAdmin();
+  const canModerate = useCanModerate();
 
   const toggleLike = useTogglePostLike();
   const toggleSave = useTogglePostSave();
@@ -647,12 +707,18 @@ export const PostCard = memo(function PostCard({
   // Ağır katmanlar ilk açılıştan sonra bağlı kalır: kapanış animasyonu kesilmez.
   const [commentsReady, setCommentsReady] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [cardOpen, setCardOpen] = useState(false);
+  const [cardReady, setCardReady] = useState(false);
   // lazy() reddedilen import'u önbelleğe alır (ölü tunnel/ağ = kalıcı çökme).
   // Elle import(): hata kullanıcıya uyarı olarak düşer, sonraki dokunuş yeniden dener.
   const [ViewerCmp, setViewerCmp] = useState<ComponentType<Record<string, unknown>> | null>(null);
+  const [CardStudioCmp, setCardStudioCmp] = useState<ComponentType<Record<string, unknown>> | null>(
+    null,
+  );
   // Akıllı feed videosu tam ekran katmanı: aynı player örneği payload ile
   // taşınır; kapandığında feed'deki yüzey oynatmaya kaldığı yerden devam eder.
   const [expandedVideo, setExpandedVideo] = useState<FeedVideoExpandPayload | null>(null);
@@ -668,18 +734,23 @@ export const PostCard = memo(function PostCard({
     preloadCommentsSheet();
   }, []);
 
-  const openViewer = useCallback((index: number) => {
-    setViewerIndex(index);
-    setViewerOpen(true);
-    if (!ViewerCmp) {
-      void import('./MediaViewer')
-        .then((module) => setViewerCmp(() => module.MediaViewer as ComponentType<Record<string, unknown>>))
-        .catch(() => {
-          setViewerOpen(false);
-          Alert.alert('Yüklenemedi', 'Bağlantı kurulamadı. Tekrar dene.');
-        });
-    }
-  }, [ViewerCmp]);
+  const openViewer = useCallback(
+    (index: number) => {
+      setViewerIndex(index);
+      setViewerOpen(true);
+      if (!ViewerCmp) {
+        void import('./MediaViewer')
+          .then((module) =>
+            setViewerCmp(() => module.MediaViewer as ComponentType<Record<string, unknown>>),
+          )
+          .catch(() => {
+            setViewerOpen(false);
+            Alert.alert('Yüklenemedi', 'Bağlantı kurulamadı. Tekrar dene.');
+          });
+      }
+    },
+    [ViewerCmp],
+  );
 
   const openComments = useCallback(() => {
     preloadCommentsSheet();
@@ -687,6 +758,47 @@ export const PostCard = memo(function PostCard({
     setCommentsReady(true);
     setCommentsOpen(true);
   }, [post.id, queryClient]);
+
+  // Kart açılabilir gönderi mi: koşul hem menü öğesinde hem de chunk
+  // ısıtmasında ortak kullanılır.
+  const canShareCard = Boolean(
+    post.visibility === 'public' &&
+    post.moderation_status === 'visible' &&
+    !post.author_is_child_protected &&
+    !post.media?.some((item) => item.media_type === 'video'),
+  );
+
+  const ensureCardStudio = useCallback(() => {
+    if (CardStudioCmp) return;
+    void loadCardStudio()
+      .then((component) => setCardStudioCmp(() => component))
+      .catch(() => {});
+  }, [CardStudioCmp]);
+
+  // Uygun kart görünür olur olmaz stüdyo chunk'ı ısıtılır; ⋯ menüsü
+  // açıldığında import çoğu zaman çoktan bitmiştir. İlk import() global
+  // bundle cache'ten okunduğu için sonraki kartlar anında çözülür.
+  useEffect(() => {
+    if (canShareCard) {
+      ensureCardStudio();
+    }
+  }, [canShareCard, ensureCardStudio]);
+
+  // Menü açılır açılmaz kart chunk'ı ve RPC verisi ısıtılır; "Görsel kart"
+  // seçeneğine basıldığında editör verisi hazır olur.
+  const preloadShareCard = useCallback(() => {
+    if (!canShareCard) {
+      return;
+    }
+    ensureCardStudio();
+    prefetchShareCardRpc(queryClient, post.id, shareCardRpcKind(post));
+  }, [canShareCard, ensureCardStudio, post, queryClient]);
+
+  const openShareCard = useCallback(() => {
+    setCardReady(true);
+    ensureCardStudio();
+    setCardOpen(true);
+  }, [ensureCardStudio]);
 
   // Parmağın düğmeye değdiği an yorum verisi istenir; sheet açıldığında
   // istek çoğu zaman çoktan dönmüş olur.
@@ -881,11 +993,7 @@ export const PostCard = memo(function PostCard({
                 <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
               ) : null}
               {post.author_is_founder ? (
-                <FounderBadge
-                  size={14}
-                  username={post.author_username}
-                  displayName={authorName}
-                />
+                <FounderBadge size={14} username={post.author_username} displayName={authorName} />
               ) : null}
               {post.author_is_child_protected ? <ChildProtectedBadge /> : null}
             </View>
@@ -923,6 +1031,16 @@ export const PostCard = memo(function PostCard({
               {post.visibility === 'followers' ? (
                 <Ionicons name="people-outline" size={13} color={theme.colors.textTertiary} />
               ) : null}
+              {PLATFORM_LABEL ? (
+                <>
+                  <AppText variant="caption" color="textTertiary">
+                    ·
+                  </AppText>
+                  <AppText variant="caption" color="textTertiary">
+                    {PLATFORM_LABEL}
+                  </AppText>
+                </>
+              ) : null}
             </View>
           </View>
         </Pressable>
@@ -931,7 +1049,11 @@ export const PostCard = memo(function PostCard({
           accessibilityRole="button"
           accessibilityLabel="Gönderi seçenekleri"
           hitSlop={8}
-          onPress={() => setMenuOpen(true)}
+          onPressIn={preloadShareCard}
+          onPress={() => {
+            preloadShareCard();
+            setMenuOpen(true);
+          }}
           style={({ pressed }) => [styles.moreButton, { opacity: pressed ? 0.5 : 1 }]}
         >
           <Ionicons name="ellipsis-horizontal" size={18} color={theme.colors.textSecondary} />
@@ -970,7 +1092,12 @@ export const PostCard = memo(function PostCard({
             <LiveNewsVerificationPill meta={liveNews} />
           </View>
 
-          <AppText variant="h2" color={headlineColor} style={styles.newsTitle} numberOfLines={detail ? undefined : 4}>
+          <AppText
+            variant="h2"
+            color={headlineColor}
+            style={styles.newsTitle}
+            numberOfLines={detail ? undefined : 4}
+          >
             {liveNews.title}
           </AppText>
 
@@ -1048,7 +1175,12 @@ export const PostCard = memo(function PostCard({
             ) : null}
           </View>
 
-          <AppText variant="h2" color={headlineColor} style={styles.newsTitle} numberOfLines={detail ? undefined : 4}>
+          <AppText
+            variant="h2"
+            color={headlineColor}
+            style={styles.newsTitle}
+            numberOfLines={detail ? undefined : 4}
+          >
             {newsMeta.title}
           </AppText>
 
@@ -1121,6 +1253,7 @@ export const PostCard = memo(function PostCard({
           onOpen={openViewer}
           onExpandVideo={handleExpandVideo}
           presentedPostId={expandedVideo?.postId ?? null}
+          forceActiveVideo={detail}
         />
       )}
 
@@ -1227,10 +1360,7 @@ export const PostCard = memo(function PostCard({
       ) : null}
 
       {expandedVideo ? (
-        <FeedVideoOverlay
-          payload={expandedVideo}
-          onClosed={() => setExpandedVideo(null)}
-        />
+        <FeedVideoOverlay payload={expandedVideo} onClosed={() => setExpandedVideo(null)} />
       ) : null}
 
       {commentsReady ? (
@@ -1244,11 +1374,7 @@ export const PostCard = memo(function PostCard({
         </Suspense>
       ) : null}
 
-      <PostLikersSheet
-        postId={post.id}
-        visible={likersOpen}
-        onClose={() => setLikersOpen(false)}
-      />
+      <PostLikersSheet postId={post.id} visible={likersOpen} onClose={() => setLikersOpen(false)} />
 
       <ActionSheet
         visible={menuOpen}
@@ -1287,6 +1413,16 @@ export const PostCard = memo(function PostCard({
                   : []),
                 { key: 'profile', label: 'Profili görüntüle', icon: 'person-outline' as const },
                 { key: 'report', label: 'Gönderiyi şikâyet et', icon: 'flag-outline' as const },
+                ...(canModerate
+                  ? [
+                      {
+                        key: 'moderate',
+                        label: 'Moderasyon',
+                        icon: 'shield-half-outline' as const,
+                        description: 'İçerik kaldırma ve hesap yaptırımı',
+                      },
+                    ]
+                  : []),
                 {
                   key: 'block',
                   label: 'Kullanıcıyı engelle',
@@ -1295,6 +1431,9 @@ export const PostCard = memo(function PostCard({
                 },
               ]),
           { key: 'share', label: 'Bağlantıyı paylaş', icon: 'share-social-outline' as const },
+          ...(canShareCard
+            ? [{ key: 'card', label: 'Görsel kart olarak paylaş', icon: 'image-outline' as const }]
+            : []),
           ...(isNews
             ? [
                 {
@@ -1342,10 +1481,22 @@ export const PostCard = memo(function PostCard({
                 targetLabel: post.body?.slice(0, 60) || 'Gönderi',
               });
             });
+          } else if (key === 'moderate') {
+            afterSheetDismiss(() =>
+              setModTarget({
+                kind: 'post',
+                id: post.id,
+                label: post.body?.slice(0, 60) || 'Gönderi',
+                ownerId: post.author_id,
+                ownerName: `@${post.author_username}`,
+              }),
+            );
           } else if (key === 'block') {
             confirmBlock();
           } else if (key === 'share') {
             void onShare();
+          } else if (key === 'card') {
+            afterSheetDismiss(openShareCard);
           } else if (key === 'save') {
             onSave();
           } else if (key === 'copy') {
@@ -1367,6 +1518,36 @@ export const PostCard = memo(function PostCard({
           title={post.body?.slice(0, 80) || 'Gönderi'}
         />
       ) : null}
+
+      <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
+
+      {cardReady && CardStudioCmp ? (
+        <CardStudioCmp
+          key={cardOpen ? 'open' : 'closed'}
+          visible={cardOpen}
+          postId={post.id}
+          post={post}
+          onClose={() => setCardOpen(false)}
+        />
+      ) : null}
+
+      {/* Stüdyo chunk'ı hâlâ yüklenirken boş ekran yerine bekleme katmanı:
+          aksi halde dokunuş "hiçbir şey olmuyor" gibi görünüyordu. */}
+      {cardOpen && !CardStudioCmp ? (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setCardOpen(false)}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Kapat"
+            onPress={() => setCardOpen(false)}
+            style={styles.cardLoading}
+          >
+            <ActivityIndicator color={theme.colors.primary} />
+            <AppText variant="caption" color="textSecondary">
+              Kart hazırlanıyor…
+            </AppText>
+          </Pressable>
+        </Modal>
+      ) : null}
     </View>
   );
 });
@@ -1380,6 +1561,13 @@ const styles = StyleSheet.create({
   name: { flexShrink: 1 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap' },
   moreButton: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  cardLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
   singleMedia: { width: '100%', overflow: 'hidden' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
   gridCell: { width: '49%', overflow: 'hidden' },

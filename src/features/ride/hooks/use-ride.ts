@@ -107,10 +107,11 @@ export function useRideOffer(id: string | null) {
   });
 }
 
-export function useRideSearch(filters: SearchFilters, refetchInterval?: number) {
+export function useRideSearch(filters: SearchFilters, refetchInterval?: number, enabled = true) {
   return useQuery({
     queryKey: ride.rideQueryKeys.search(filters as unknown as Record<string, unknown>),
     queryFn: () => unwrap(ride.searchOffers(filters)),
+    enabled,
     staleTime: 15_000,
     refetchInterval,
   });

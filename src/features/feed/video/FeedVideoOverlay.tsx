@@ -32,6 +32,7 @@ const EXIT_MS = 210;
 const DISMISS_DISTANCE_RATIO = 0.24;
 const DISMISS_VELOCITY = -650;
 const CONTROLS_HIDE_MS = 2800;
+const FAST_FORWARD_RATE = 3;
 
 function clamp(value: number, min: number, max: number) {
   'worklet';
@@ -52,8 +53,9 @@ function formatTime(seconds: number): string {
  * Feed videosu için Instagram tarzı tam ekran katmanı.
  *
  * - Açılışta kartın ölçülen dikdörtgeninden büyüyerek yerine oturur.
- * - Kapatma: X düğmesi, Android geri tuşu veya sola kaydırma. Yetersiz
+ * - Kapatma: X düğmesi, Android geri tuşu veya sağa kaydırma. Yetersiz
  *   kaydırmada video eski yerine yaylanarak döner; oynatma kesintisiz sürer.
+ *   Kaydırırken arka plan solar, arkadaki akış boşluklardan görünür.
  * - Aynı `player` örneği kullanılır: ses ve konum korunur, yeniden indirme
  *   ve siyah ekran olmaz. Feed'deki yüzey `presented` ile VideoView'ini
  *   gizler ama oynatmaya devam eder.
@@ -112,11 +114,21 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
   const dragScale = useSharedValue(1);
   const dragOpacity = useSharedValue(1);
   const closing = useSharedValue(false);
+  // Scrub: -1 = sürükleme yok; 0..1 = parmağın çubuk üzerindeki oranı.
+  const scrubRatio = useSharedValue(-1);
+  const scrubbing = useSharedValue(false);
+  const barW = useSharedValue(0);
 
   const [controlsVisible, setControlsVisible] = useState(true);
   const [hideTick, setHideTick] = useState(0);
-  const [barWidth, setBarWidth] = useState(0);
   const entered = useRef(false);
+
+  // Tam ekran açılışta ses otomatik açılır: kullanıcı videoyu bilerek
+  // büyüttü, sessiz izlemesi beklenmez. Aynı player örneği paylaşıldığı için
+  // feed'deki yüzey de anında sesli devam eder; tercih kalıcı güncellenir.
+  useEffect(() => {
+    setFeedVideoMuted(false);
+  }, []);
 
   const duration =
     player.duration && Number.isFinite(player.duration) && player.duration > 0
@@ -142,6 +154,31 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* ---- Video bitişi: overlay'de reels gibi başa sarar. Sonda kalmış
+     bir oynatıcıyla açılırsa (önceki izleme sonuna gelmişse) sıfırlanır;
+     yoksa play() sonda takılı kalır ve video görüntülenmez. ---- */
+  useEffect(() => {
+    const restartIfEnded = () => {
+      try {
+        if (duration > 0 && player.currentTime >= duration - 0.2) {
+          player.currentTime = 0;
+        }
+      } catch {
+        // Süre henüz hazır değilse ilk timeUpdate'te yeniden denenir.
+      }
+    };
+    restartIfEnded();
+    const endSub = player.addListener('playToEnd', () => {
+      try {
+        player.currentTime = 0;
+        player.play();
+      } catch {
+        // Oynatıcı serbest bırakılmış olabilir.
+      }
+    });
+    return () => endSub.remove();
+  }, [duration, player]);
+
   /* ---- Kapanış: hedeften kart dikdörtgenine küçül + soldan kayma ---- */
   const finishClose = useCallback(() => {
     onClosed();
@@ -165,7 +202,7 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
     });
   }, [boxH, boxR, boxW, boxX, boxY, closing, finishClose, payload.rect, rootOpacity]);
 
-  /* ---- Sola kaydırarak kapatma (Instagram tarzı) ---- */
+  /* ---- Sağa kaydırarak kapatma (Instagram tarzı) ---- */
   const pan = useMemo(
     () =>
       Gesture.Pan()
@@ -178,25 +215,25 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
         })
         .onUpdate((event) => {
           'worklet';
-          if (closing.value) {
+          if (closing.value || scrubbing.value) {
             return;
           }
-          const dx = Math.min(0, event.translationX);
+          const dx = Math.max(0, event.translationX);
           dragX.value = dx;
-          const progress = clamp(-dx / Math.max(W, 1), 0, 1);
+          const progress = clamp(dx / Math.max(W, 1), 0, 1);
           dragScale.value = 1 - progress * 0.12;
           dragOpacity.value = 1 - progress * 0.35;
         })
         .onEnd((event) => {
           'worklet';
-          if (closing.value) {
+          if (closing.value || scrubbing.value) {
             return;
           }
           const dismissed =
-            -dragX.value > W * DISMISS_DISTANCE_RATIO || event.velocityX < DISMISS_VELOCITY;
+            dragX.value > W * DISMISS_DISTANCE_RATIO || event.velocityX > -DISMISS_VELOCITY;
           if (dismissed) {
             closing.value = true;
-            dragX.value = withTiming(-W - 80, {
+            dragX.value = withTiming(W + 80, {
               duration: 190,
               easing: Easing.out(Easing.cubic),
             });
@@ -216,7 +253,7 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
           dragScale.value = withSpring(1, { damping: 22, stiffness: 220 });
           dragOpacity.value = withSpring(1, { damping: 22, stiffness: 220 });
         }),
-    [closing, dragOpacity, dragScale, dragX, finishClose, W],
+    [closing, dragOpacity, dragScale, dragX, finishClose, scrubbing, W],
   );
 
   /* ---- Kontroller: dokununca görünür, süre dolunca gizlenir ---- */
@@ -253,6 +290,42 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
     setFeedVideoMuted(!muted);
   }, [muted, pokeControls]);
 
+  /* ---- Basılı tut = hızlı ileri sarma; tek dokunuş = oynat/duraklat ---- */
+  const [fastForwarding, setFastForwarding] = useState(false);
+  const ffActive = useRef(false);
+  const suppressTap = useRef(false);
+  const baseRate = useRef(1);
+
+  const startFastForward = useCallback(() => {
+    ffActive.current = true;
+    suppressTap.current = true;
+    setFastForwarding(true);
+    pokeControls();
+    haptics.selection();
+    try {
+      baseRate.current = player.playbackRate > 0 ? player.playbackRate : 1;
+      player.playbackRate = FAST_FORWARD_RATE;
+    } catch {
+      // Hız desteklenmiyorsa sessizce geç.
+    }
+  }, [player, pokeControls]);
+
+  const stopFastForward = useCallback(() => {
+    if (!ffActive.current) {
+      return;
+    }
+    ffActive.current = false;
+    setFastForwarding(false);
+    try {
+      player.playbackRate = baseRate.current;
+    } catch {
+      // Oynatıcı serbest bırakılmış olabilir.
+    }
+  }, [player]);
+
+  // Katman kapanırken basılı tutma sürüyorsa hızı eski haline döndür.
+  useEffect(() => stopFastForward, [stopFastForward]);
+
   const seek = useCallback(
     (ratio: number) => {
       if (duration <= 0) {
@@ -265,6 +338,77 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
       }
     },
     [duration, player],
+  );
+
+  const commitSeek = useCallback(
+    (ratio: number) => {
+      haptics.selection();
+      seek(ratio);
+    },
+    [seek],
+  );
+
+  /* Sürükleme sırasında canlı önizleme: video parmağın altındaki ana sarar,
+     baloncukta o anın süresi görünür (Instagram davranışı). */
+  const [scrubTime, setScrubTime] = useState(0);
+  const lastPreviewSeek = useRef(0);
+  const previewSeek = useCallback(
+    (ratio: number) => {
+      if (duration <= 0) {
+        return;
+      }
+      // ~100ms'de bir güncelle: baloncuk ve canlı sarma akıcı ama aşırı
+      // seek çağrısı olmaz.
+      const now = Date.now();
+      if (now - lastPreviewSeek.current < 100) {
+        return;
+      }
+      lastPreviewSeek.current = now;
+      const r = clamp(ratio, 0, 1);
+      setScrubTime(r * duration);
+      try {
+        player.currentTime = r * duration;
+      } catch {
+        // Canlı/stream kaynağında seek desteklenmeyebilir.
+      }
+    },
+    [duration, player],
+  );
+
+  /* ---- İlerleme çubuğu: dokun veya sürükle; bırakınca sarar ---- */
+  const seekPan = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(0)
+        .maxPointers(1)
+        // Çubuk sürüklenirken ekranın sağa-kaydır-kapat jesti devreye
+        // girmesin.
+        .blocksExternalGesture(pan)
+        .onBegin((event) => {
+          'worklet';
+          scrubbing.value = true;
+          scrubRatio.value = clamp(event.x / Math.max(barW.value, 1), 0, 1);
+          runOnJS(previewSeek)(scrubRatio.value);
+        })
+        .onUpdate((event) => {
+          'worklet';
+          const ratio = clamp(event.x / Math.max(barW.value, 1), 0, 1);
+          scrubRatio.value = ratio;
+          runOnJS(previewSeek)(ratio);
+        })
+        .onEnd((event) => {
+          'worklet';
+          const ratio = clamp(event.x / Math.max(barW.value, 1), 0, 1);
+          scrubbing.value = false;
+          scrubRatio.value = -1;
+          runOnJS(commitSeek)(ratio);
+        })
+        .onFinalize(() => {
+          'worklet';
+          scrubbing.value = false;
+          scrubRatio.value = -1;
+        }),
+    [barW, commitSeek, pan, previewSeek, scrubRatio, scrubbing],
   );
 
   const boxStyle = useAnimatedStyle(() => ({
@@ -283,20 +427,85 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
     transform: [{ translateX: dragX.value }, { scale: dragScale.value }],
   }));
 
+  // Modal saydam: siyah zemin ayrı bir katmanda, kaydırma ilerledikçe solar;
+  // boşluklardan alttaki akış görünür (Instagram'daki gibi beyaz flaş olmaz).
+  const backdropStyle = useAnimatedStyle(() => ({
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#000000',
+    opacity: rootOpacity.value * (1 - clamp(dragX.value / Math.max(W, 1), 0, 1)),
+  }));
+
+  // Sürükleme sırasında çubuk: normal dolgu gizlenir, scrub konumu gösterilir.
+  const liveFillStyle = useAnimatedStyle(() => ({
+    opacity: scrubRatio.value >= 0 ? 0 : 1,
+  }));
+  const scrubFillStyle = useAnimatedStyle(() => ({
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#FFFFFF',
+    width: scrubRatio.value >= 0 ? clamp(scrubRatio.value, 0, 1) * barW.value : 0,
+    opacity: scrubRatio.value >= 0 ? 1 : 0,
+  }));
+  const scrubKnobStyle = useAnimatedStyle(() => ({
+    position: 'absolute',
+    top: 8,
+    left: 0,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: '#FFFFFF',
+    opacity: scrubRatio.value >= 0 ? 1 : 0,
+    transform: [
+      {
+        translateX:
+          scrubRatio.value >= 0
+            ? clamp(scrubRatio.value, 0, 1) * Math.max(barW.value, 1) - 7
+            : -20,
+      },
+    ],
+  }));
+
+  // Sürükleme baloncuğu: tutamağın üstünde, o anın zamanını gösterir.
+  const scrubBubbleStyle = useAnimatedStyle(() => {
+    const w = Math.max(barW.value, 1);
+    const bubbleW = 76;
+    const x =
+      scrubRatio.value >= 0
+        ? clamp(clamp(scrubRatio.value, 0, 1) * w - bubbleW / 2, 0, Math.max(w - bubbleW, 0))
+        : 0;
+    return {
+      position: 'absolute',
+      bottom: 38,
+      left: 0,
+      width: bubbleW,
+      alignItems: 'center',
+      opacity: scrubRatio.value >= 0 ? 1 : 0,
+      transform: [{ translateX: x }],
+    };
+  });
+
   const buffering = status === 'loading' || status === 'idle';
 
   return (
     <Modal
       visible
-      transparent={false}
+      transparent
       animationType="none"
       onRequestClose={requestClose}
       statusBarTranslucent
       presentationStyle="fullScreen"
     >
       <GestureHandlerRootView style={styles.flex}>
+        <Animated.View style={backdropStyle} pointerEvents="none" />
         <Animated.View style={[styles.root, rootStyle]}>
-          {/* Sola kaydırma jesti tüm ekranı kapsar: letterbox boşluklarından
+          {/* Sağa kaydırma jesti tüm ekranı kapsar: letterbox boşluklarından
               da kapatma çalışır; kontroller dokunma jestini engellemez. */}
           <GestureDetector gesture={pan}>
             <View style={styles.flex}>
@@ -323,12 +532,31 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
                   accessibilityLabel={
                     controlsVisible ? 'Kontrolleri gizle' : 'Kontrolleri göster'
                   }
+                  delayLongPress={300}
+                  onPressIn={() => {
+                    suppressTap.current = false;
+                  }}
+                  onLongPress={startFastForward}
+                  onPressOut={stopFastForward}
                   onPress={() => {
-                    setControlsVisible((current) => !current);
-                    setHideTick((tick) => tick + 1);
+                    // Basılı tutma sonrası gelen bırakma dokunuşu oynatmayı
+                    // ters çevirmesin.
+                    if (suppressTap.current) {
+                      suppressTap.current = false;
+                      return;
+                    }
+                    togglePlay();
                   }}
                   style={StyleSheet.absoluteFill}
                 />
+                {fastForwarding ? (
+                  <View style={styles.ffBadge} pointerEvents="none">
+                    <Ionicons name="play-forward" size={14} color="#FFFFFF" />
+                    <AppText variant="caption" color="#FFFFFF">
+                      {FAST_FORWARD_RATE}x
+                    </AppText>
+                  </View>
+                ) : null}
               </Animated.View>
 
               {buffering ? (
@@ -373,21 +601,35 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
                   {formatTime(currentTime)}
                 </AppText>
 
-                <Pressable
-                  accessibilityRole="adjustable"
-                  accessibilityLabel="İlerleme çubuğu"
-                  onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
-                  onPress={(event) => {
-                    if (barWidth > 0) {
-                      seek(event.nativeEvent.locationX / barWidth);
-                    }
-                  }}
-                  style={styles.seekWrap}
-                >
-                  <View style={styles.seekTrack}>
-                    <View style={[styles.seekFill, { width: `${progress * 100}%` }]} />
+                <GestureDetector gesture={seekPan}>
+                  <View
+                    accessibilityRole="adjustable"
+                    accessibilityLabel="İlerleme çubuğu"
+                    onLayout={(event) => {
+                      barW.value = event.nativeEvent.layout.width;
+                    }}
+                    style={styles.seekWrap}
+                  >
+                    <View style={styles.seekTrack}>
+                      <Animated.View
+                        style={[
+                          styles.seekFill,
+                          { width: `${progress * 100}%` },
+                          liveFillStyle,
+                        ]}
+                      />
+                      <Animated.View style={scrubFillStyle} />
+                    </View>
+                    <Animated.View style={scrubKnobStyle} pointerEvents="none" />
+                    <Animated.View style={scrubBubbleStyle} pointerEvents="none">
+                      <View style={styles.scrubBubble}>
+                        <AppText variant="caption" color="#FFFFFF">
+                          {formatTime(scrubTime)}
+                        </AppText>
+                      </View>
+                    </Animated.View>
                   </View>
-                </Pressable>
+                </GestureDetector>
 
                 <AppText variant="caption" color="rgba(255,255,255,0.85)" style={styles.timeLabel}>
                   {formatTime(duration)}
@@ -423,7 +665,7 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  root: { flex: 1, backgroundColor: '#000000' },
+  root: { flex: 1 },
   buffering: {
     position: 'absolute',
     top: 0,
@@ -473,4 +715,22 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   seekFill: { height: '100%', borderRadius: 2, backgroundColor: '#FFFFFF' },
+  ffBadge: {
+    position: 'absolute',
+    top: 10,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  scrubBubble: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+  },
 });

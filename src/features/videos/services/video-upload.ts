@@ -304,6 +304,20 @@ export async function hasResumableUpload(key: string): Promise<boolean> {
 }
 
 /**
+ * Yarım kalan multipart oturumunu sunucuda da kapatır ve yerel kaydını siler.
+ * Paylaşım merkezinin "İptal Et" akışı bunu çağırır; böylece R2'de açık
+ * kalan upload oturumu parçaları kontrolsüz birikmez.
+ */
+export async function abortResumableUpload(key: string): Promise<void> {
+  const session = await sessionFor(key);
+  if (!session) {
+    return;
+  }
+  await abortUpload(key, session.uploadId);
+  await clearSession(key);
+}
+
+/**
  * Videoyu R2'ye yükler. Büyük dosyalarda multipart + resume; küçüklerde
  * mevcut tek PUT yolu. `input.key` verilirse önceki oturumla devam edilir.
  */

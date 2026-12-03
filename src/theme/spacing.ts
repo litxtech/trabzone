@@ -40,6 +40,12 @@ export const layout = {
   inputHeight: 54,
   buttonHeight: 54,
   tabBarHeight: 64,
+  /**
+   * Yüzen tab kapsülü ekran içeriğinin üstünde durur (absolute). Sekme
+   * ekranlarındaki kaydırılabilir içerik son satırlar kapsülün altında
+   * kalmasın diye bu kadar ek alt boşluk bırakır.
+   */
+  tabBarOverlay: 84,
   headerHeight: 56,
   avatarSm: 32,
   avatarMd: 44,

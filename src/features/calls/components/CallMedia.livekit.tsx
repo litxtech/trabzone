@@ -124,7 +124,7 @@ function CallStage({
   const room = useRoomContext();
   const participants = useParticipants();
   const { isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
-  const cameraTracks = useTracks([Track.Source.Camera]);
+  const cameraTracks = useTracks([Track.Source.Camera], { onlySubscribed: true });
 
   // Susturulmuş (kapatılmış) kamera yayınları son kareyi dondurmasın diye
   // yalnızca etkin ve abone olunmuş izler çizilir.

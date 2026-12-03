@@ -462,6 +462,10 @@ export function deleteRealEstateMedia(mediaId: string) {
   return call<{ ok: boolean }>('re_media_delete', { p_media_id: mediaId });
 }
 
+export function deleteRealEstateListing(listingId: string) {
+  return call<{ ok: boolean }>('re_delete', { p_listing_id: listingId });
+}
+
 export function setRealEstateCover(mediaId: string) {
   return call<{ ok: boolean }>('re_media_set_cover', { p_media_id: mediaId });
 }

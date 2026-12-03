@@ -99,6 +99,15 @@ const TTL_BY_KIND: Record<string, number> = {
 };
 const DEFAULT_TTL = 3600;
 
+// Bildirime dokunmadan yazılan yanıt için sistem bildirimi kategorileri.
+// İstemci `push-registration.ts` içindeki ensureNotificationCategories ile
+// aynı kimlikleri kaydeder; burada yalnızca eşleme yapılır.
+const CATEGORY_BY_KIND: Record<string, string> = {
+  message: 'message_reply',
+  comment: 'comment_reply',
+  mention: 'comment_reply',
+};
+
 const RETRYABLE_EXPO_ERRORS = new Set(['MessageRateExceeded', 'ExpoError', 'ServiceUnavailable']);
 
 function expoHeaders(): Record<string, string> {
@@ -122,10 +131,17 @@ function expoMessage(item: PushItem) {
     typeof item.badge === 'number' && Number.isFinite(item.badge)
       ? Math.max(0, Math.min(999, Math.floor(item.badge)))
       : undefined;
+  // Sistem bildirimi eylemleri: istemci `setNotificationCategoryAsync` ile
+  // bu kimlikleri kaydeder; kategori yoksa bildirim düğmesiz görünür
+  // (eski uygulama sürümleri etkilenmez). `data.categoryId` Android'de
+  // expo-notifications'ın kategori eşleşmesi için okuduğu anahtardır;
+  // üst düzey `categoryId` iOS'ta aps.category olur.
+  const categoryId = CATEGORY_BY_KIND[item.kind];
   return {
     to: item.token,
     title: (item.title ?? 'Trabzone').slice(0, 160),
     body: (item.body ?? '').slice(0, 400),
+    categoryId,
     // Android'de sesi kanal (`channelId`) belirler; FCM yüküne "default"
     // yazmak expo-notifications'ın bunu özel bir ses dosyası sanıp
     // "Custom sound 'default' not found" hatası basmasına yol açıyordu.
@@ -141,6 +157,7 @@ function expoMessage(item: PushItem) {
       ...(item.data ?? {}),
       type: 'notification',
       route: item.route ?? undefined,
+      ...(categoryId ? { categoryId } : {}),
     },
   };
 }

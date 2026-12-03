@@ -17,6 +17,7 @@ export type MapLayerKey =
   | 'rides'
   | 'events'
   | 'places'
+  | 'realestate'
   | 'live'
   | 'reels'
   | 'help'

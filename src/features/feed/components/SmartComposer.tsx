@@ -13,7 +13,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -26,24 +25,25 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar } from '@/components/ui';
 import { MediaViewer, type ViewerMedia } from './MediaViewer';
-import { useCreatePost } from '@/features/feed/hooks/use-feed';
+import { useComposerTextActions } from './use-composer-text-actions';
 import type { PostVisibility } from '@/features/feed/services/feed-service';
 import { captureWithCamera } from '@/features/media/camera-capture';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
-import { uploadPostAssets, type PostUploadAsset } from '@/features/media/post-upload';
-import type { UploadedMedia } from '@/features/media/media-service';
+import { VideoTrimEditor } from '@/features/media/components/VideoTrimEditor';
+import type { PostUploadAsset } from '@/features/media/post-upload';
 import {
   cancelVideoPreparation,
   generateVideoPoster,
   prepareVideoForUpload,
 } from '@/features/media/video-service';
+import { enqueueShare } from '@/features/share-center/share-runner';
+import { useShareCenter } from '@/features/share-center/share-store';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useReduceMotion } from '@/perf/use-reduce-motion';
 import { useSafetyState } from '@/features/safety/hooks/use-safety';
 import { useRouter } from '@/utils/router';
 import { useTheme } from '@/theme/ThemeProvider';
-import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
 
 const MAX_MEDIA = 10;
@@ -53,7 +53,7 @@ const DRAFT_PREFIX = 'trabzone.smartcomposer.draft.v1:';
 // Sırayla dönen teşvik metinleri: boş inputta kullanıcıyı yazmaya
 // davet eder, alan canlı görünür.
 const PLACEHOLDERS = [
-  'Trabzon\'da neler oluyor?',
+  "Trabzon'da neler oluyor?",
   'Aklından geçenleri paylaş…',
   'Deniz, spor, semt — anlat…',
   'Bugün ne yaptın?',
@@ -165,20 +165,22 @@ export function SmartComposer({
   const compactControls = windowWidth < 400;
   const { data: profile } = useMyProfile();
   const { data: safetyState } = useSafetyState();
-  const createPost = useCreatePost();
 
   const restricted = safetyState?.is_child_protected ?? false;
   const visibility: PostVisibility = restricted ? 'followers' : 'public';
 
   const [body, setBody] = useState('');
+  // Basılı tut: pano metni varsa yapıştır, metin varsa tümünü kopyala.
+  const textActions = useComposerTextActions({ body, setBody, maxLength: MAX_BODY });
   const [assets, setAssets] = useState<ComposerAsset[]>([]);
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<{ ratio: number; label: string | null } | null>(null);
   const [postedFlash, setPostedFlash] = useState(false);
   const [draftHydrated, setDraftHydrated] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   // Önizleme şeridindeki medyaya dokununca açılan tam ekran görüntüleyici.
   const [previewAsset, setPreviewAsset] = useState<ComposerAsset | null>(null);
+  // Kırpma ekranında bekleyen video; `null` iken kapalı.
+  const [trimAsset, setTrimAsset] = useState<PickedAsset | null>(null);
   const previewIndex = useMemo(() => {
     if (!previewAsset) {
       return 0;
@@ -256,7 +258,6 @@ export function SmartComposer({
     return () => clearInterval(id);
   }, [body, inputFocused]);
 
-  const abortRef = useRef<AbortController | null>(null);
   // state güncellemesi render sonrasına düşer; aynı karedeki çift
   // dokunuşu senkron ref ile de keseriz.
   const submittingRef = useRef(false);
@@ -264,9 +265,7 @@ export function SmartComposer({
   const draftKey = profileId ? `${DRAFT_PREFIX}${profileId}` : null;
 
   const displayName =
-    `${profile?.first_name ?? ''} ${profile?.last_name ?? ''}`.trim() ||
-    profile?.username ||
-    '';
+    `${profile?.first_name ?? ''} ${profile?.last_name ?? ''}`.trim() || profile?.username || '';
   const avatarUrl = mediaPublicUrl('avatar', profile?.avatar_path);
 
   // Taslak geri yükleme: kullanıcıya özel, uygulama yeniden açılınca döner.
@@ -404,9 +403,9 @@ export function SmartComposer({
   const addPicked = useCallback((picked: PickedAsset[]) => {
     setAssets((current) => [
       ...current,
-      ...picked.slice(0, MAX_MEDIA - current.length).map((asset, index) =>
-        toComposerAsset(asset, current.length + index),
-      ),
+      ...picked
+        .slice(0, MAX_MEDIA - current.length)
+        .map((asset, index) => toComposerAsset(asset, current.length + index)),
     ]);
   }, []);
 
@@ -452,101 +451,87 @@ export function SmartComposer({
       source: 'library',
       kind: 'video',
       multiple: false,
-      allowVideoTrim: true,
     });
-    if (picked?.length) {
-      addPicked(picked);
+    // Video önce kırpma ekranına düşer; kırpma ffmpeg ile gerçekten
+    // uygulanır (iOS allowsEditing Android'de çalışmaz).
+    if (picked?.[0]?.mediaType === 'video') {
+      setTrimAsset(picked[0]);
     }
-  }, [addPicked, busy]);
+  }, [busy]);
 
-  const removeAsset = useCallback((key: string) => {
-    const target = assets.find((asset) => asset.key === key);
-    if (target?.mediaType === 'video') {
-      cancelVideoPreparation(target.uri);
-    }
-    setAssets((current) => current.filter((asset) => asset.key !== key));
-  }, [assets]);
+  const removeAsset = useCallback(
+    (key: string) => {
+      const target = assets.find((asset) => asset.key === key);
+      if (target?.mediaType === 'video') {
+        cancelVideoPreparation(target.uri);
+      }
+      setAssets((current) => current.filter((asset) => asset.key !== key));
+    },
+    [assets],
+  );
 
   const canShare = !busy && Boolean(profileId) && (body.trim().length > 0 || assets.length > 0);
 
-  const cancelUpload = useCallback(() => {
-    abortRef.current?.abort();
-  }, []);
-
   const submit = useCallback(async () => {
     const trimmed = body.trim();
-    if (!canShare || submittingRef.current || !profileId) {
+    if (!canShare || submittingRef.current || !profile?.id) {
       return;
     }
     submittingRef.current = true;
     haptics.tap();
     setBusy(true);
-    setProgress({ ratio: 0, label: assets.length > 0 ? 'Medya hazırlanıyor' : 'Paylaşılıyor' });
-    setPostedFlash(false);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
     try {
-      let media: UploadedMedia[] = [];
-      if (assets.length > 0) {
-        const uploaded = await uploadPostAssets({
-          assets,
-          userId: profileId,
-          signal: controller.signal,
-          onProgress: setProgress,
-          onError: (message) => Alert.alert('Yükleme başarısız', message),
-        });
-        if (!uploaded || controller.signal.aborted) {
-          return;
-        }
-        media = uploaded;
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        createPost.mutate(
-          {
-            body: trimmed || null,
-            visibility,
-            city: null,
-            media: media.map((item) => ({
-              storage_path: item.path,
-              thumbnail_path: item.thumbnailPath ?? null,
-              media_type: item.mediaType,
-              width: item.width,
-              height: item.height,
-              duration_ms: item.durationMs,
-            })),
-          },
-          { onSuccess: () => resolve(), onError: reject },
-        );
+      // Paylaşım merkezi kuyruğuna bırakılır: yükleme ve yayınlama arka planda
+      // sürer, kullanıcı akışta gezmeye devam eder.
+      enqueueShare({
+        ownerId: profile.id,
+        ownerUsername: profile.username,
+        payload: {
+          kind: 'post',
+          body: trimmed,
+          visibility,
+          city: null,
+          assets: assets.map((asset) => ({
+            key: asset.key,
+            uri: asset.uri,
+            mediaType: asset.mediaType,
+            mimeType: asset.mimeType,
+            fileName: asset.fileName,
+            durationMs: asset.durationMs ?? null,
+            width: asset.width ?? null,
+            height: asset.height ?? null,
+            fileSize: asset.fileSize ?? null,
+          })),
+          placeTag: null,
+          matchTag: null,
+        },
+        title: trimmed.split('\n')[0]?.slice(0, 80) ?? '',
+        thumbnailUri: assets[0]?.thumbnailUri ?? assets[0]?.uri ?? null,
       });
+      useShareCenter
+        .getState()
+        .showNotice('Paylaşımın kuyruğa alındı — uygulamada gezmeye devam edebilirsin.', 'info');
 
-      // Başarı: alan temizlenir, taslak silinir, feed invalidate mutation
-      // içinde zaten tetiklenir.
+      // Başarı: alan temizlenir, taslak silinir; feed invalidate iş yayınlandığında
+      // ShareCenterHost tarafından tetiklenir.
       setBody('');
       setAssets([]);
-      setProgress(null);
       setPostedFlash(true);
       haptics.success();
       if (draftKey) {
         void AsyncStorage.removeItem(draftKey).catch(() => undefined);
       }
       setTimeout(() => setPostedFlash(false), 2200);
-    } catch (error) {
-      Alert.alert('Paylaşılamadı', toMessage(error));
     } finally {
       submittingRef.current = false;
-      abortRef.current = null;
       setBusy(false);
-      setProgress(null);
     }
-  }, [assets, body, canShare, createPost, draftKey, profileId, visibility]);
+  }, [assets, body, canShare, draftKey, profile, visibility]);
 
   if (!profileId) {
     return null;
   }
 
-  const progressRatio = progress?.ratio ?? 0;
   // Önizleme çerçevesi tema token'ından gelir (açık/koyu uyumlu).
   const previewFrameStyle = {
     borderWidth: StyleSheet.hairlineWidth,
@@ -555,364 +540,341 @@ export function SmartComposer({
 
   return (
     <Animated.View style={enterStyle}>
-    <LinearGradient
-      colors={
-        theme.scheme === 'dark' ? theme.gradients.darkGlass : theme.gradients.glass
-      }
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={[styles.card, theme.shadows.card, { borderColor: theme.colors.glassBorder }]}
-    >
-      {/* Cam yüzeyin üst kenarındaki ince ışık çizgisi. */}
-      <View
-        pointerEvents="none"
-        style={[styles.glassHighlight, { backgroundColor: theme.colors.glassHighlight }]}
-      />
-      {/* Dönen ışık süpürmesi: premium parıltı, reduce-motion'da kapalı. */}
-      {!reduceMotion ? (
-        <Animated.View pointerEvents="none" style={[styles.shineBand, shineStyle]}>
-          <LinearGradient
-            colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.shineFill}
-          />
-        </Animated.View>
-      ) : null}
-
-      <View style={styles.headRow}>
-        <Avatar
-          uri={avatarUrl}
-          name={displayName}
-          size={40}
-          recycleKey={profileId}
-          ring
-          borderColor={theme.colors.primarySoft}
-        />
-        <View style={styles.headText}>
-          <AppText variant="bodyStrong" numberOfLines={1}>
-            Yeni bir gönderi oluştur
-          </AppText>
-          <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-            Trabzone topluluğuyla paylaş
-          </AppText>
-        </View>
-        {postedFlash ? (
-          <View
-            style={[
-              styles.postedBadge,
-              { backgroundColor: theme.colors.successSoft },
-            ]}
-          >
-            <Ionicons name="checkmark" size={12} color={theme.colors.success} />
-            <AppText variant="caption" color="success">
-              Paylaşıldı
-            </AppText>
-          </View>
-        ) : (
-          // Hızlı kart görünürlüğünü/şehir gibi gelişmiş opsiyonlar için
-          // tam editöre kısayol.
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Gelişmiş düzenleyiciyi aç"
-            onPress={() => {
-              haptics.tap();
-              router.push('/compose/post' as never);
-            }}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.editButton,
-              { backgroundColor: theme.colors.surfaceMuted },
-              { opacity: pressed ? 0.6 : 1 },
-            ]}
-          >
-            <Ionicons name="create-outline" size={16} color={theme.colors.textSecondary} />
-          </Pressable>
-        )}
-        {onDismiss ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Paylaşım alanını kapat"
-            onPress={() => {
-              haptics.tap();
-              onDismiss();
-            }}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.editButton,
-              { backgroundColor: theme.colors.surfaceMuted },
-              { opacity: pressed ? 0.6 : 1 },
-            ]}
-          >
-            <Ionicons name="close" size={16} color={theme.colors.textSecondary} />
-          </Pressable>
-        ) : null}
-      </View>
-
-      <View
-        style={[
-          styles.inputBox,
-          {
-            backgroundColor: theme.colors.inputBackground,
-            borderColor: inputFocused ? theme.colors.primary : theme.colors.border,
-            borderWidth: inputFocused ? 1.5 : StyleSheet.hairlineWidth,
-          },
-        ]}
+      <LinearGradient
+        colors={theme.scheme === 'dark' ? theme.gradients.darkGlass : theme.gradients.glass}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[styles.card, theme.shadows.card, { borderColor: theme.colors.glassBorder }]}
       >
-        <TextInput
-          value={body}
-          onChangeText={setBody}
-          placeholder={PLACEHOLDERS[placeholderIndex]}
-          placeholderTextColor={theme.colors.textTertiary}
-          multiline
-          maxLength={MAX_BODY}
-          editable={!busy}
-          blurOnSubmit={false}
-          style={[styles.input, { color: theme.colors.text }]}
-          onFocus={() => {
-            setInputFocused(true);
-            // Klavye açılınca başlık/medya listesiyle composer görünür
-            // kalsın diye liste başa kayar.
-            onFocusRequest?.();
-          }}
-          onBlur={() => setInputFocused(false)}
-        />
-
-        {busy && progress ? (
-          <View style={styles.progressWrap}>
-            <View
-              style={[
-                styles.progressTrack,
-                { backgroundColor: theme.colors.surfaceMuted },
-              ]}
-            >
-              <View
-                style={[
-                  styles.progressFill,
-                  {
-                    width: `${Math.round(progressRatio * 100)}%`,
-                    backgroundColor: theme.colors.primary,
-                  },
-                ]}
-              />
-            </View>
-            <View style={styles.progressRow}>
-              <AppText variant="caption" color="textTertiary" numberOfLines={1} style={styles.flex}>
-                {progress.label ?? 'Paylaşılıyor'}
-              </AppText>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Paylaşımı iptal et"
-                onPress={cancelUpload}
-                hitSlop={8}
-              >
-                <AppText variant="caption" color="primary">
-                  İptal
-                </AppText>
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
-
-        {body.length > 0 && !busy ? (
-          <View style={styles.charCountRow}>
-            <AppText variant="caption" color="textTertiary" style={styles.charCount}>
-              {body.length}/{MAX_BODY}
-            </AppText>
-          </View>
-        ) : null}
-
+        {/* Cam yüzeyin üst kenarındaki ince ışık çizgisi. */}
         <View
           pointerEvents="none"
-          style={[styles.controlsDivider, { backgroundColor: theme.colors.divider }]}
+          style={[styles.glassHighlight, { backgroundColor: theme.colors.glassHighlight }]}
         />
-        <View style={styles.controlsRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Galeriden medya ekle"
-            onPress={() => void pickGallery()}
-            disabled={busy}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.controlButton,
-              { backgroundColor: theme.colors.primarySoft },
-              { opacity: pressed || busy ? 0.55 : 1 },
-            ]}
-          >
-            <Ionicons name="images-outline" size={17} color={theme.colors.primaryDeep} />
-            {compactControls ? null : (
-              <AppText variant="caption" color="primaryDeep" style={styles.controlLabel}>
-                Galeri
-              </AppText>
-            )}
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Video ekle"
-            onPress={() => void pickVideo()}
-            disabled={busy}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.controlButton,
-              { backgroundColor: theme.colors.accentSoft },
-              { opacity: pressed || busy ? 0.55 : 1 },
-            ]}
-          >
-            <Ionicons name="videocam-outline" size={18} color={theme.colors.accent} />
-            {compactControls ? null : (
-              <AppText variant="caption" color="accent" style={styles.controlLabel}>
-                Video
-              </AppText>
-            )}
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Kamerayla fotoğraf veya video çek"
-            onPress={() => void openCamera()}
-            disabled={busy}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.controlButton,
-              { backgroundColor: theme.colors.surfaceMuted },
-              { opacity: pressed || busy ? 0.55 : 1 },
-            ]}
-          >
-            <Ionicons name="camera-outline" size={18} color={theme.colors.text} />
-            {compactControls ? null : (
-              <AppText variant="caption" color="text" style={styles.controlLabel}>
-                Kamera
-              </AppText>
-            )}
-          </Pressable>
-
-          <View style={styles.flex} />
-
-          {busy ? (
+        {/* Dönen ışık süpürmesi: premium parıltı, reduce-motion'da kapalı. */}
+        {!reduceMotion ? (
+          <Animated.View pointerEvents="none" style={[styles.shineBand, shineStyle]}>
             <LinearGradient
-              colors={theme.gradients.primary}
+              colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.14)', 'rgba(255,255,255,0)']}
               start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.shareButton}
-            >
-              <ActivityIndicator size="small" color={theme.colors.onPrimary} />
-            </LinearGradient>
+              end={{ x: 1, y: 0 }}
+              style={styles.shineFill}
+            />
+          </Animated.View>
+        ) : null}
+
+        <View style={styles.headRow}>
+          <Avatar
+            uri={avatarUrl}
+            name={displayName}
+            size={40}
+            recycleKey={profileId}
+            ring
+            borderColor={theme.colors.primarySoft}
+          />
+          <View style={styles.headText}>
+            <AppText variant="bodyStrong" numberOfLines={1}>
+              Yeni bir gönderi oluştur
+            </AppText>
+            <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+              Trabzone topluluğuyla paylaş
+            </AppText>
+          </View>
+          {postedFlash ? (
+            <View style={[styles.postedBadge, { backgroundColor: theme.colors.successSoft }]}>
+              <Ionicons name="checkmark" size={12} color={theme.colors.success} />
+              <AppText variant="caption" color="success">
+                Paylaşıldı
+              </AppText>
+            </View>
           ) : (
+            // Hızlı kart görünürlüğünü/şehir gibi gelişmiş opsiyonlar için
+            // tam editöre kısayol.
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Paylaş"
-              onPress={() => void submit()}
-              disabled={!canShare}
-              style={{ opacity: !canShare ? 0.5 : 1 }}
+              accessibilityLabel="Gelişmiş düzenleyiciyi aç"
+              onPress={() => {
+                haptics.tap();
+                router.push('/compose/post' as never);
+              }}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.editButton,
+                { backgroundColor: theme.colors.surfaceMuted },
+                { opacity: pressed ? 0.6 : 1 },
+              ]}
             >
-              {({ pressed }) => (
-                <Animated.View style={pulseStyle}>
-                <LinearGradient
-                  colors={theme.gradients.primary}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={[styles.shareButton, { opacity: pressed ? 0.85 : 1 }]}
-                >
-                  <AppText variant="label" color="onPrimary">
-                    Paylaş
-                  </AppText>
-                </LinearGradient>
-                </Animated.View>
-              )}
+              <Ionicons name="create-outline" size={16} color={theme.colors.textSecondary} />
             </Pressable>
           )}
+          {onDismiss ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Paylaşım alanını kapat"
+              onPress={() => {
+                haptics.tap();
+                onDismiss();
+              }}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.editButton,
+                { backgroundColor: theme.colors.surfaceMuted },
+                { opacity: pressed ? 0.6 : 1 },
+              ]}
+            >
+              <Ionicons name="close" size={16} color={theme.colors.textSecondary} />
+            </Pressable>
+          ) : null}
         </View>
-      </View>
 
-      {/* Seçilen medya inputun altında listelenir; dokununca tam ekran
-          önizleme açılır. */}
-      {assets.length > 0 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.previewRow}
-          keyboardShouldPersistTaps="handled"
+        <View
+          style={[
+            styles.inputBox,
+            {
+              backgroundColor: theme.colors.inputBackground,
+              borderColor: inputFocused ? theme.colors.primary : theme.colors.border,
+              borderWidth: inputFocused ? 1.5 : StyleSheet.hairlineWidth,
+            },
+          ]}
         >
-          {assets.map((asset) => (
-            <View key={asset.key} style={styles.previewCell}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Medyayı önizle"
-                onPress={() => setPreviewAsset(asset)}
-                disabled={busy}
-                style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
-              >
-              {asset.mediaType === 'image' ? (
-                <Image
-                  source={{ uri: asset.uri }}
-                  style={[styles.previewImage, previewFrameStyle]}
-                  contentFit="cover"
-                  recyclingKey={asset.uri}
-                />
-              ) : asset.thumbnailUri ? (
-                <Image
-                  source={{ uri: asset.thumbnailUri }}
-                  style={[styles.previewImage, previewFrameStyle]}
-                  contentFit="cover"
-                  recyclingKey={asset.thumbnailUri}
-                />
-              ) : (
-                <View
-                  style={[
-                    styles.previewImage,
-                    styles.previewVideoFallback,
-                    previewFrameStyle,
-                    { backgroundColor: theme.colors.surfaceMuted },
-                  ]}
-                >
-                  <Ionicons name="videocam" size={22} color={theme.colors.textSecondary} />
-                </View>
-              )}
-              {asset.mediaType === 'video' ? (
-                <View style={styles.previewPlay} pointerEvents="none">
-                  <Ionicons name="play" size={13} color="#FFFFFF" />
-                </View>
-              ) : null}
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Medyayı kaldır"
-                onPress={() => removeAsset(asset.key)}
-                disabled={busy}
-                hitSlop={6}
-                style={[styles.previewRemove, { backgroundColor: theme.colors.overlay }]}
-              >
-                <Ionicons name="close" size={12} color="#FFFFFF" />
-              </Pressable>
-            </View>
-          ))}
-        </ScrollView>
-      ) : null}
-    </LinearGradient>
+          {/* Basılı tut menüsü (yapıştır/kopyala) TextInput'un native
+              jestleriyle çakışmasın diye ayrı Pressable katmanında. */}
+          <Pressable onLongPress={textActions.onLongPress} delayLongPress={350}>
+            <TextInput
+              value={body}
+              onChangeText={setBody}
+              placeholder={PLACEHOLDERS[placeholderIndex]}
+              placeholderTextColor={theme.colors.textTertiary}
+              multiline
+              maxLength={MAX_BODY}
+              editable={!busy}
+              blurOnSubmit={false}
+              selection={textActions.selection}
+              onSelectionChange={textActions.onSelectionChange}
+              style={[styles.input, { color: theme.colors.text }]}
+              onFocus={() => {
+                setInputFocused(true);
+                // Klavye açılınca başlık/medya listesiyle composer görünür
+                // kalsın diye liste başa kayar.
+                onFocusRequest?.();
+              }}
+              onBlur={() => setInputFocused(false)}
+            />
+          </Pressable>
 
-    {/* Tam ekran önizleme: görseller feed'in ortak görüntüleyicisinde,
+          {body.length > 0 && !busy ? (
+            <View style={styles.charCountRow}>
+              <AppText variant="caption" color="textTertiary" style={styles.charCount}>
+                {body.length}/{MAX_BODY}
+              </AppText>
+            </View>
+          ) : null}
+
+          <View
+            pointerEvents="none"
+            style={[styles.controlsDivider, { backgroundColor: theme.colors.divider }]}
+          />
+          <View style={styles.controlsRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Galeriden medya ekle"
+              onPress={() => void pickGallery()}
+              disabled={busy}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.controlButton,
+                { backgroundColor: theme.colors.primarySoft },
+                { opacity: pressed || busy ? 0.55 : 1 },
+              ]}
+            >
+              <Ionicons name="images-outline" size={17} color={theme.colors.primaryDeep} />
+              {compactControls ? null : (
+                <AppText variant="caption" color="primaryDeep" style={styles.controlLabel}>
+                  Galeri
+                </AppText>
+              )}
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Video ekle"
+              onPress={() => void pickVideo()}
+              disabled={busy}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.controlButton,
+                { backgroundColor: theme.colors.accentSoft },
+                { opacity: pressed || busy ? 0.55 : 1 },
+              ]}
+            >
+              <Ionicons name="videocam-outline" size={18} color={theme.colors.accent} />
+              {compactControls ? null : (
+                <AppText variant="caption" color="accent" style={styles.controlLabel}>
+                  Video
+                </AppText>
+              )}
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Kamerayla fotoğraf veya video çek"
+              onPress={() => void openCamera()}
+              disabled={busy}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.controlButton,
+                { backgroundColor: theme.colors.surfaceMuted },
+                { opacity: pressed || busy ? 0.55 : 1 },
+              ]}
+            >
+              <Ionicons name="camera-outline" size={18} color={theme.colors.text} />
+              {compactControls ? null : (
+                <AppText variant="caption" color="text" style={styles.controlLabel}>
+                  Kamera
+                </AppText>
+              )}
+            </Pressable>
+
+            <View style={styles.flex} />
+
+            {busy ? (
+              <LinearGradient
+                colors={theme.gradients.primary}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.shareButton}
+              >
+                <ActivityIndicator size="small" color={theme.colors.onPrimary} />
+              </LinearGradient>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Paylaş"
+                onPress={() => void submit()}
+                disabled={!canShare}
+                style={{ opacity: !canShare ? 0.5 : 1 }}
+              >
+                {({ pressed }) => (
+                  <Animated.View style={pulseStyle}>
+                    <LinearGradient
+                      colors={theme.gradients.primary}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={[styles.shareButton, { opacity: pressed ? 0.85 : 1 }]}
+                    >
+                      <AppText variant="label" color="onPrimary">
+                        Paylaş
+                      </AppText>
+                    </LinearGradient>
+                  </Animated.View>
+                )}
+              </Pressable>
+            )}
+          </View>
+        </View>
+
+        {/* Seçilen medya inputun altında listelenir; dokununca tam ekran
+          önizleme açılır. */}
+        {assets.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.previewRow}
+            keyboardShouldPersistTaps="handled"
+          >
+            {assets.map((asset) => (
+              <View key={asset.key} style={styles.previewCell}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Medyayı önizle"
+                  onPress={() => setPreviewAsset(asset)}
+                  disabled={busy}
+                  style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+                >
+                  {asset.mediaType === 'image' ? (
+                    <Image
+                      source={{ uri: asset.uri }}
+                      style={[styles.previewImage, previewFrameStyle]}
+                      contentFit="cover"
+                      recyclingKey={asset.uri}
+                    />
+                  ) : asset.thumbnailUri ? (
+                    <Image
+                      source={{ uri: asset.thumbnailUri }}
+                      style={[styles.previewImage, previewFrameStyle]}
+                      contentFit="cover"
+                      recyclingKey={asset.thumbnailUri}
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.previewImage,
+                        styles.previewVideoFallback,
+                        previewFrameStyle,
+                        { backgroundColor: theme.colors.surfaceMuted },
+                      ]}
+                    >
+                      <Ionicons name="videocam" size={22} color={theme.colors.textSecondary} />
+                    </View>
+                  )}
+                  {asset.mediaType === 'video' ? (
+                    <View style={styles.previewPlay} pointerEvents="none">
+                      <Ionicons name="play" size={13} color="#FFFFFF" />
+                    </View>
+                  ) : null}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Medyayı kaldır"
+                  onPress={() => removeAsset(asset.key)}
+                  disabled={busy}
+                  hitSlop={6}
+                  style={[styles.previewRemove, { backgroundColor: theme.colors.overlay }]}
+                >
+                  <Ionicons name="close" size={12} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            ))}
+          </ScrollView>
+        ) : null}
+      </LinearGradient>
+
+      {/* Tam ekran önizleme: görseller feed'in ortak görüntüleyicisinde,
         videolar kendi tam ekran oynatıcısında açılır (MarketMediaViewer
         video için oran koruyup küçük kutu gösterir). */}
-    {previewAsset?.mediaType === 'image' ? (
-      <MediaViewer
-        visible={previewAsset !== null}
-        media={previewMedia}
-        startIndex={previewIndex}
-        onClose={() => setPreviewAsset(null)}
-      />
-    ) : null}
-    {previewAsset?.mediaType === 'video' ? (
-      <Modal
-        visible
-        animationType="fade"
-        onRequestClose={() => setPreviewAsset(null)}
-        statusBarTranslucent
-      >
-        <ComposerVideoPreview
-          uri={previewAsset.uri}
+      {previewAsset?.mediaType === 'image' ? (
+        <MediaViewer
+          visible={previewAsset !== null}
+          media={previewMedia}
+          startIndex={previewIndex}
           onClose={() => setPreviewAsset(null)}
         />
+      ) : null}
+      {previewAsset?.mediaType === 'video' ? (
+        <Modal
+          visible
+          animationType="fade"
+          onRequestClose={() => setPreviewAsset(null)}
+          statusBarTranslucent
+        >
+          <ComposerVideoPreview uri={previewAsset.uri} onClose={() => setPreviewAsset(null)} />
+        </Modal>
+      ) : null}
+      <Modal
+        visible={trimAsset !== null}
+        animationType="fade"
+        onRequestClose={() => setTrimAsset(null)}
+        statusBarTranslucent
+      >
+        {trimAsset ? (
+          <VideoTrimEditor
+            asset={trimAsset}
+            onDone={(asset) => {
+              setTrimAsset(null);
+              addPicked([asset]);
+            }}
+            onCancel={() => setTrimAsset(null)}
+          />
+        ) : null}
       </Modal>
-    ) : null}
     </Animated.View>
   );
 }
@@ -1050,10 +1012,6 @@ const styles = StyleSheet.create({
     padding: 0,
     textAlignVertical: 'top',
   },
-  progressWrap: { gap: 6 },
-  progressTrack: { height: 4, borderRadius: 2, overflow: 'hidden' },
-  progressFill: { height: 4, borderRadius: 2 },
-  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   controlsDivider: { height: StyleSheet.hairlineWidth, marginTop: 2 },
   controlsRow: {
     flexDirection: 'row',

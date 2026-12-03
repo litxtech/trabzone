@@ -490,6 +490,13 @@ export default function RealEstateCreateScreen() {
             <Chip
               key={item}
               label={item === 'rent' ? 'Kiralık' : item === 'sale' ? 'Satılık' : 'Devren'}
+              icon={
+                item === 'rent'
+                  ? 'key-outline'
+                  : item === 'sale'
+                    ? 'pricetag-outline'
+                    : 'swap-horizontal-outline'
+              }
               active={kind === item}
               onPress={() => switchKind(item)}
               flex
@@ -1177,7 +1184,8 @@ function FormSection({
     <View
       style={[
         styles.section,
-        { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+        theme.shadows.xs,
+        { backgroundColor: theme.colors.surface },
       ]}
     >
       <View style={styles.sectionHead}>
@@ -1250,14 +1258,27 @@ function TriChip({
   disabled?: boolean;
 }) {
   const next = value == null ? true : value ? false : null;
+  const { theme } = useTheme();
+  const icon =
+    value == null ? 'remove-outline' : value ? 'checkmark-circle' : 'close-circle-outline';
+  const color =
+    value == null ? theme.colors.textTertiary : value ? theme.colors.success : theme.colors.danger;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${label}: ${value == null ? 'belirtilmedi' : value ? 'var' : 'yok'}`}
       disabled={disabled}
       onPress={() => onChange(next)}
-      style={({ pressed }) => [styles.triChip, { opacity: disabled ? 0.5 : pressed ? 0.8 : 1 }]}
+      style={({ pressed }) => [
+        styles.triChip,
+        {
+          borderColor: value != null ? `${color}55` : theme.colors.border,
+          backgroundColor: value != null ? `${color}14` : theme.colors.surfaceMuted,
+          opacity: disabled ? 0.5 : pressed ? 0.8 : 1,
+        },
+      ]}
     >
+      <Ionicons name={icon} size={13} color={color} />
       <AppText variant="caption" color="textSecondary">
         {label}: {value == null ? '—' : value ? 'Var' : 'Yok'}
       </AppText>
@@ -1369,10 +1390,16 @@ function ToggleRow({
       <View
         style={[
           styles.switchTrack,
-          { backgroundColor: value ? theme.colors.primaryDeep : theme.colors.borderStrong },
+          { backgroundColor: value ? theme.colors.primaryDeep : theme.colors.surfaceMuted },
         ]}
       >
-        <View style={[styles.switchThumb, { alignSelf: value ? 'flex-end' : 'flex-start' }]} />
+        <View
+          style={[
+            styles.switchThumb,
+            theme.shadows.sm,
+            { alignSelf: value ? 'flex-end' : 'flex-start' },
+          ]}
+        />
       </View>
     </Pressable>
   );
@@ -1401,10 +1428,9 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   section: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 20,
-    padding: 14,
-    gap: 12,
+    borderRadius: 22,
+    padding: 16,
+    gap: 13,
     marginBottom: 14,
   },
   sectionHead: { gap: 2 },
@@ -1416,10 +1442,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingHorizontal: 12,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
   },
   row: { flexDirection: 'row', gap: 9, alignItems: 'flex-end' },
   currencyWrap: { flexDirection: 'row', gap: 6, paddingBottom: 4 },
@@ -1556,11 +1582,12 @@ const styles = StyleSheet.create({
     minHeight: 50,
   },
   triChip: {
-    paddingHorizontal: 10,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(127,137,160,0.4)',
+    flexDirection: 'row',
+    gap: 5,
+    paddingHorizontal: 11,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

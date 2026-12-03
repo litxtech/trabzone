@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { usePathname, useRouter } from 'expo-router';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import {
   lazy,
   Suspense,
@@ -39,6 +40,9 @@ import { useCallAccessToken } from './hooks/use-call-access-token';
 import { callHistoryQueryKeys } from './services/call-history-service';
 import { useCall, useCallRealtime } from '@/features/messaging/hooks/use-chat';
 
+const CALL_OUTGOING_RING = require('../../../assets/sounds/call_outgoing.wav');
+const CALL_INCOMING_RING = require('../../../assets/sounds/call_incoming.wav');
+
 /** Uygulamadan çıkıldıktan sonra aramanın kapanması için tanınan süre. */
 const BACKGROUND_END_DELAY_MS = 20_000;
 /** Görüşme bittiğinde kartın iki tarafta da kapanması için kısa bir gösterim. */
@@ -64,6 +68,8 @@ export function ActiveCallProvider({ children }: PropsWithChildren) {
   const [media, setMedia] = useState<CallMediaState>(INITIAL_CALL_MEDIA_STATE);
   const [clock, setClock] = useState(() => Date.now());
   const mediaRef = useRef<CallMediaHandle | null>(null);
+  const outgoingRing = useAudioPlayer(CALL_OUTGOING_RING, { updateInterval: 1000 });
+  const incomingRing = useAudioPlayer(CALL_INCOMING_RING, { updateInterval: 1000 });
 
   const call = useCall(callId);
   useCallRealtime(callId);
@@ -73,10 +79,39 @@ export function ActiveCallProvider({ children }: PropsWithChildren) {
   const active = status === 'accepted';
   const finished = isCallFinished(status);
   const hasActiveCall = Boolean(callId && data && !finished);
+  const ringing = Boolean(data && data.status === 'ringing');
 
   // Katılım anahtarı yalnızca kabul edilmiş ve bitmemiş aramada istenir.
   const accessToken = useCallAccessToken(callId, Boolean(callId && active));
   const live = Boolean(accessToken.data) && !finished;
+
+  useEffect(() => {
+    Object.assign(outgoingRing, { loop: true, volume: 0.8 });
+    Object.assign(incomingRing, { loop: true, volume: 0.8 });
+  }, [incomingRing, outgoingRing]);
+
+  useEffect(() => {
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      interruptionMode: ringing ? 'doNotMix' : 'mixWithOthers',
+      allowsRecording: false,
+      shouldPlayInBackground: false,
+      shouldRouteThroughEarpiece: false,
+    });
+  }, [ringing]);
+
+  useEffect(() => {
+    outgoingRing.pause();
+    incomingRing.pause();
+
+    if (!ringing || !data || finished) {
+      return;
+    }
+
+    const player = data.is_caller ? outgoingRing : incomingRing;
+    void player.seekTo(0).catch(() => undefined);
+    player.play();
+  }, [data, finished, incomingRing, outgoingRing, ringing]);
 
   const endMutation = useMutation({
     mutationFn: (id: string) => unwrap(endCall(id)),
@@ -126,8 +161,25 @@ export function ActiveCallProvider({ children }: PropsWithChildren) {
       ? Math.max(0, Math.floor((clock - new Date(data.started_at).getTime()) / 1000))
       : 0;
 
+  // Yanıt gelmezse sunucu 30 saniyede aramayı cevapsız kapatır; ekran açıkken
+  // istemci de aynı anda temizlenir ve çalan ses durur.
+  useEffect(() => {
+    if (!ringing || !data) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void endCall(data.id).then(() => {
+        void queryClient.invalidateQueries({ queryKey: chatQueryKeys.call(data.id) });
+      });
+      clear();
+    }, 30_000);
+
+    return () => clearTimeout(timer);
+  }, [callId, clear, data, finished, queryClient, ringing]);
+
   // İki taraf da düzenli kalp atışı gönderir. Uygulaması kapanan tarafın
-  // damgası bayatlayınca sunucu aramayı kapatır (20 sn).
+  // damgası bayatlayınca sunucu aramayı kapatır (30 sn).
   useEffect(() => {
     if (!callId || !active) {
       return;

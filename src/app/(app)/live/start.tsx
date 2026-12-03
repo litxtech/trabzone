@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import type { CameraType } from 'expo-camera';
 import { useRouter } from '@/utils/router';
@@ -148,7 +149,9 @@ export default function LiveStartScreen() {
         </Pressable>
       ) : (
         <Pressable style={styles.placeholder} onPress={dismissKeyboard}>
-          <Ionicons name="videocam-off-outline" size={40} color="rgba(255,255,255,0.6)" />
+          <View style={styles.placeholderIconWrap}>
+            <Ionicons name="videocam" size={44} color="rgba(255,255,255,0.85)" />
+          </View>
           <AppText variant="body" color="rgba(255,255,255,0.75)" align="center">
             {permissionError ??
               (Platform.OS === 'web'
@@ -158,6 +161,18 @@ export default function LiveStartScreen() {
         </Pressable>
       )}
 
+      {/* Üst ve alt okunabilirlik perdeleri */}
+      <LinearGradient
+        colors={['rgba(4,8,18,0.72)', 'rgba(4,8,18,0)']}
+        style={styles.topScrim}
+        pointerEvents="none"
+      />
+      <LinearGradient
+        colors={['rgba(4,8,18,0)', 'rgba(4,8,18,0.78)']}
+        style={styles.bottomScrim}
+        pointerEvents="none"
+      />
+
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
         <IconButton
           name="close"
@@ -166,22 +181,41 @@ export default function LiveStartScreen() {
           color="#FFFFFF"
           onPress={close}
         />
-        <AppText variant="h3" color="#FFFFFF">
-          Canlı Yayın
-        </AppText>
+        <View style={styles.titleWrap}>
+          <View style={styles.liveDot} />
+          <AppText variant="h3" color="#FFFFFF">
+            Canlı Yayın
+          </AppText>
+        </View>
         <View style={styles.topSpacer} />
       </View>
 
       <Animated.View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }, keyboardShift]}>
-        <TextInput
-          value={title}
-          onChangeText={setTitle}
-          placeholder="Yayın başlığı (opsiyonel)"
-          placeholderTextColor="rgba(255,255,255,0.55)"
-          maxLength={120}
-          editable={!starting}
-          style={[styles.titleInput, { color: '#FFFFFF' }]}
-        />
+        <View style={styles.panel}>
+          <View style={styles.inputRow}>
+            <Ionicons name="create-outline" size={18} color="rgba(255,255,255,0.6)" />
+            <TextInput
+              value={title}
+              onChangeText={setTitle}
+              placeholder="Yayınına bir başlık ver…"
+              placeholderTextColor="rgba(255,255,255,0.5)"
+              maxLength={120}
+              editable={!starting}
+              style={[styles.titleInput, { color: '#FFFFFF' }]}
+            />
+            {title.length > 0 ? (
+              <AppText variant="caption" color="rgba(255,255,255,0.45)">
+                {120 - title.length}
+              </AppText>
+            ) : null}
+          </View>
+          <View style={styles.hintRow}>
+            <Ionicons name="people-outline" size={13} color="rgba(255,255,255,0.55)" />
+            <AppText variant="caption" color="rgba(255,255,255,0.55)">
+              Yayın herkese açık başlar; izleyiciler katılabilir.
+            </AppText>
+          </View>
+        </View>
         <Button
           label={starting ? 'Yayın başlatılıyor…' : 'Yayını Başlat'}
           size="lg"
@@ -235,13 +269,14 @@ function CameraPreview({ camera }: { camera: CameraModule }) {
     <>
       <CameraView style={StyleSheet.absoluteFill} facing={facing} mode="video" />
       <View style={styles.flipWrap} pointerEvents="box-none">
-        <IconButton
-          name="camera-reverse-outline"
+        <Pressable
+          accessibilityRole="button"
           accessibilityLabel="Kamerayı çevir"
-          variant="glass"
-          color="#FFFFFF"
           onPress={() => setFacing((current) => (current === 'front' ? 'back' : 'front'))}
-        />
+          style={styles.flipButton}
+        >
+          <Ionicons name="camera-reverse-outline" size={22} color="#FFFFFF" />
+        </Pressable>
       </View>
     </>
   );
@@ -253,9 +288,21 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 12,
+    gap: 14,
     paddingHorizontal: 32,
   },
+  placeholderIconWrap: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.14)',
+  },
+  topScrim: { position: 'absolute', top: 0, left: 0, right: 0, height: 150 },
+  bottomScrim: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 320 },
   topBar: {
     position: 'absolute',
     top: 0,
@@ -268,7 +315,19 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   topSpacer: { width: 44, height: 44 },
-  flipWrap: { position: 'absolute', right: 16, top: 120 },
+  titleWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  liveDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: '#E5484D' },
+  flipWrap: { position: 'absolute', right: 16, top: '42%' },
+  flipButton: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(11,16,32,0.55)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
   bottom: {
     position: 'absolute',
     left: 0,
@@ -277,14 +336,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 12,
   },
-  titleInput: {
-    backgroundColor: 'rgba(11,16,32,0.65)',
-    borderRadius: 14,
+  panel: {
+    borderRadius: 18,
+    backgroundColor: 'rgba(11,16,32,0.55)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.18)',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    fontSize: 15,
+    borderColor: 'rgba(255,255,255,0.14)',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
   },
+  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  titleInput: { flex: 1, fontSize: 15, paddingVertical: 6 },
+  hintRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   retryLink: { paddingVertical: 6 },
 });

@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { useFocusEffect, usePreventRemove } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { setStatusBarStyle } from 'expo-status-bar';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -18,19 +18,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Button, Screen } from '@/components/ui';
 import { PlaceTagPicker, PlaceTagRow } from '@/features/explore/components/PlaceTagPicker';
-import { linkPlaceContent } from '@/features/explore/services/explore-service';
 import type { ExploreSearchItem } from '@/features/explore/types';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
-import { uploadMedia } from '@/features/media/media-service';
 import { loadVideoThumbnails, prepareVideoForUpload } from '@/features/media/video-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useSafetyState } from '@/features/safety/hooks/use-safety';
 import { useTheme } from '@/theme/ThemeProvider';
-import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
 
-import { useCreateReel } from '@/features/reels/hooks/use-reels';
-import { removeReelUploads } from '@/features/reels/services/reels-service';
+import { consumeReelDraft } from '@/features/share-center/share-drafts';
+import { enqueueShare } from '@/features/share-center/share-runner';
+import { useShareCenter } from '@/features/share-center/share-store';
 import { formatDuration } from '@/features/reels/utils/format';
 
 const MAX_CAPTION = 2200;
@@ -41,7 +39,6 @@ const CARD_BORDER = 'rgba(255,255,255,0.08)';
 const MUTED = '#8F9BB6';
 
 type CoverAsset = { uri: string; mime: string | null };
-type Stage = { label: string; step: number; total: number } | null;
 
 function formatBytes(bytes: number | null): string | null {
   if (!bytes || bytes <= 0) {
@@ -83,9 +80,9 @@ export default function ComposeReelScreen() {
   const { theme, scheme } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ fromShare?: string }>();
 
   const { data: profile } = useMyProfile();
-  const createReel = useCreateReel();
 
   const [asset, setAsset] = useState<PickedAsset | null>(null);
   const [cover, setCover] = useState<CoverAsset | null>(null);
@@ -95,11 +92,10 @@ export default function ComposeReelScreen() {
   const [placePickerOpen, setPlacePickerOpen] = useState(false);
   const [muted, setMuted] = useState(true);
   const [thumbBusy, setThumbBusy] = useState(false);
-  const [stage, setStage] = useState<Stage>(null);
   const [leaving, setLeaving] = useState(false);
   const coverRequest = useRef(0);
-
-  const busy = Boolean(stage) || createReel.isPending;
+  // Paylaşım merkezinden düzenlemeye açılan işin taslağı bir kez yüklenir.
+  const shareDraftLoaded = useRef(false);
 
   /**
    * Çocuk hesabı (18 yaş altı): Reels yalnızca arkadaşlara görünür ve keşfet
@@ -125,11 +121,7 @@ export default function ComposeReelScreen() {
     }
   }, [leaving, router]);
 
-  usePreventRemove((hasUnsaved || busy) && !leaving, ({ data }) => {
-    if (busy) {
-      Alert.alert('Yayınlanıyor', 'Yükleme tamamlanana kadar ekrandan ayrılma.');
-      return;
-    }
+  usePreventRemove(hasUnsaved && !leaving, ({ data }) => {
     Alert.alert('Taslağı sil?', 'Seçtiğin video ve yazdıkların kaybolacak.', [
       { text: 'Vazgeç', style: 'cancel' },
       {
@@ -214,6 +206,53 @@ export default function ComposeReelScreen() {
     setCover(null);
   }, []);
 
+  // Paylaşım merkezinden "Düzenle" ile gelen taslak: video, kapak, açıklama,
+  // ses adı ve mekân etiketi aynen geri yüklenir. Kullanıcı buradan çıksa bile
+  // içerik iş kaydında taslak olarak korunur.
+  useEffect(() => {
+    if (params.fromShare !== '1' || shareDraftLoaded.current) {
+      return;
+    }
+    shareDraftLoaded.current = true;
+    let active = true;
+    void consumeReelDraft().then((draft) => {
+      if (!active || !draft) {
+        return;
+      }
+      setAsset({
+        uri: draft.video.uri,
+        mediaType: 'video',
+        mimeType: draft.video.mimeType,
+        fileName: draft.video.fileName,
+        durationMs: draft.video.durationMs,
+        width: draft.video.width,
+        height: draft.video.height,
+        fileSize: draft.video.fileSize,
+      });
+      setCover(draft.cover);
+      setCaption(draft.caption);
+      setAudioTitle(draft.audioTitle);
+      if (draft.placeTag) {
+        setPlaceTag(draft.placeTag);
+      }
+      void prepareVideoForUpload(
+        {
+          uri: draft.video.uri,
+          durationMs: draft.video.durationMs,
+          width: draft.video.width,
+          height: draft.video.height,
+          size: draft.video.fileSize,
+        },
+      ).catch(() => undefined);
+      if (!draft.cover) {
+        void generateCover(draft.video.uri);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [generateCover, params.fromShare]);
+
   const durationLabel = useMemo(() => formatDuration(asset?.durationMs), [asset?.durationMs]);
   const sizeLabel = useMemo(() => formatBytes(asset?.fileSize ?? null), [asset?.fileSize]);
   const isVertical = useMemo(() => {
@@ -245,89 +284,41 @@ export default function ComposeReelScreen() {
     }
 
     haptics.press();
-    let videoPath: string | null = null;
-    let coverPath: string | null = null;
 
-    try {
-      setStage({ label: 'Video hazırlanıyor', step: 1, total: 3 });
-      const uploadedVideo = await uploadMedia({
-        bucket: 'reels',
-        folder: profile.id,
-        uri: asset.uri,
-        mime: asset.mimeType,
-        fileName: asset.fileName,
-        durationMs: asset.durationMs,
-        width: asset.width,
-        height: asset.height,
-        fileSize: asset.fileSize,
-        onProgress: (phase, ratio) => {
-          setStage({
-            label:
-              phase === 'preparing'
-                ? `Video hazırlanıyor • %${Math.round(ratio * 100)}`
-                : 'Video yükleniyor',
-            step: 1,
-            total: 3,
-          });
+    // Paylaşım merkezi kuyruğuna bırakılır: video yükleme, kapak ve yayınlama
+    // arka planda sürer; ilerleme "Paylaşımlarım" ekranından izlenir.
+    enqueueShare({
+      ownerId: profile.id,
+      ownerUsername: profile.username,
+      payload: {
+        kind: 'reel',
+        caption: trimmedCaption,
+        audioTitle: trimmedAudio,
+        video: {
+          key: asset.uri,
+          uri: asset.uri,
+          mediaType: 'video',
+          mimeType: asset.mimeType,
+          fileName: asset.fileName,
+          durationMs: asset.durationMs ?? null,
+          width: asset.width ?? null,
+          height: asset.height ?? null,
+          fileSize: asset.fileSize ?? null,
         },
-      });
-      if (!uploadedVideo.ok) {
-        Alert.alert('Video yüklenemedi', uploadedVideo.error.message);
-        return;
-      }
-      videoPath = uploadedVideo.data.path;
+        cover: cover ? { uri: cover.uri, mime: cover.mime } : null,
+        placeTag,
+      },
+      title: trimmedCaption.split('\n')[0]?.slice(0, 80) ?? '',
+      thumbnailUri: cover?.uri ?? asset.uri,
+    });
+    useShareCenter
+      .getState()
+      .showNotice('Reels paylaşımın kuyruğa alındı — uygulamada gezmeye devam edebilirsin.', 'info');
+    haptics.success();
+    setLeaving(true);
+  }, [asset, audioTitle, caption, cover, placeTag, profile]);
 
-      if (cover) {
-        setStage({ label: 'Kapak yükleniyor', step: 2, total: 3 });
-        const uploadedCover = await uploadMedia({
-          bucket: 'reels',
-          folder: profile.id,
-          uri: cover.uri,
-          mime: cover.mime,
-          fileName: 'cover.jpg',
-        });
-        if (!uploadedCover.ok) {
-          Alert.alert('Kapak yüklenemedi', uploadedCover.error.message);
-          return;
-        }
-        coverPath = uploadedCover.data.path;
-      }
-
-      setStage({ label: 'Reels yayınlanıyor', step: 3, total: 3 });
-      const reel = await createReel.mutateAsync({
-        videoPath,
-        coverPath,
-        caption: trimmedCaption || null,
-        audioTitle: trimmedAudio || null,
-        durationMs: uploadedVideo.data.durationMs ?? asset.durationMs,
-        width: uploadedVideo.data.width ?? asset.width,
-        height: uploadedVideo.data.height ?? asset.height,
-      });
-
-      if (reel && placeTag) {
-        try {
-          await linkPlaceContent(String(placeTag.id), { reelId: reel.id });
-        } catch (error) {
-          Alert.alert(
-            'Reels yayınlandı',
-            `Video paylaşıldı ancak işletme etiketi eklenemedi: ${toMessage(error)}`,
-          );
-        }
-      }
-      haptics.success();
-      setStage(null);
-      setLeaving(true);
-      if (!reel) {
-        router.replace('/reels' as never);
-      }
-    } catch (error) {
-      await removeReelUploads([videoPath, coverPath]);
-      setStage(null);
-      Alert.alert('Reels yayınlanamadı', toMessage(error));
-    }
-  }, [asset, audioTitle, caption, cover, createReel, placeTag, profile, router]);
-
-  const canPublish = Boolean(asset) && !busy;
+  const canPublish = Boolean(asset);
 
   return (
     <Screen
@@ -338,29 +329,16 @@ export default function ComposeReelScreen() {
       contentContainerStyle={{ backgroundColor: BG }}
       footer={
         <View style={styles.footer}>
-          {stage ? (
-            <View style={styles.stageBox}>
-              <ActivityIndicator size="small" color="#FFFFFF" />
-              <View style={styles.stageText}>
-                <AppText variant="label" color="#FFFFFF">
-                  {stage.label}
-                </AppText>
-                <AppText variant="caption" color={MUTED}>
-                  Adım {stage.step}/{stage.total} • Ekrandan ayrılma
-                </AppText>
-              </View>
-            </View>
-          ) : null}
           <Button
             label="Reels yayınla"
             size="lg"
-            loading={busy}
             disabled={!canPublish}
             onPress={() => void publish()}
             leftIcon={<Ionicons name="sparkles" size={17} color={theme.colors.onPrimary} />}
           />
           <AppText variant="caption" color={MUTED} align="center">
-            Yayınlandığında Reels akışında ve profilinde görünür.
+            Yayınlandığında Reels akışında ve profilinde görünür. Paylaştıktan sonra
+            gezmeye devam edebilirsin.
           </AppText>
         </View>
       }
@@ -370,11 +348,10 @@ export default function ComposeReelScreen() {
           accessibilityRole="button"
           accessibilityLabel="Kapat"
           hitSlop={8}
-          disabled={busy}
           onPress={() => router.back()}
           style={({ pressed }) => [
             styles.closeButton,
-            { opacity: busy ? 0.4 : pressed ? 0.65 : 1 },
+            { opacity: pressed ? 0.65 : 1 },
           ]}
         >
           <Ionicons name="close" size={22} color="#FFFFFF" />
@@ -400,13 +377,9 @@ export default function ComposeReelScreen() {
             },
           ]}
         >
-          {busy ? (
-            <ActivityIndicator size="small" color="#0B1020" />
-          ) : (
-            <AppText variant="label" color={canPublish ? '#0B1020' : MUTED}>
-              Yayınla
-            </AppText>
-          )}
+          <AppText variant="label" color={canPublish ? '#0B1020' : MUTED}>
+            Yayınla
+          </AppText>
         </Pressable>
       </View>
 
@@ -634,7 +607,6 @@ export default function ComposeReelScreen() {
                 placeholder="Videonu anlat, bağlantılarını konuya dahil et..."
                 placeholderTextColor="#5E6B85"
                 multiline
-                editable={!busy}
                 accessibilityLabel="Reels açıklaması"
                 style={styles.captionInput}
               />
@@ -658,8 +630,7 @@ export default function ComposeReelScreen() {
                   onChangeText={(value) => setAudioTitle(value.slice(0, MAX_AUDIO))}
                   placeholder="Orijinal ses veya parça adı"
                   placeholderTextColor="#5E6B85"
-                  editable={!busy}
-                  accessibilityLabel="Ses veya müzik adı"
+                    accessibilityLabel="Ses veya müzik adı"
                   style={styles.audioInput}
                 />
               </View>
@@ -931,15 +902,4 @@ const styles = StyleSheet.create({
     borderTopColor: CARD_BORDER,
     backgroundColor: BG,
   },
-  stageBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 11,
-    borderRadius: 14,
-    backgroundColor: CARD,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: CARD_BORDER,
-  },
-  stageText: { flex: 1, gap: 1 },
 });

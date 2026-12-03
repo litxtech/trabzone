@@ -19,6 +19,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar, Button } from '@/components/ui';
+import { openUrl } from '@/features/in-app-browser';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -68,11 +69,13 @@ export function MapDiscoveryPanel({
   onClearSelection,
   onZoomIn,
   onDirections,
+  onOpenDetail,
   mode,
   radiusKm,
   updatedAt,
   center,
   onLocate,
+  showOsmAttribution,
 }: {
   state: PanelState;
   onChangeState: (state: PanelState) => void;
@@ -86,6 +89,8 @@ export function MapDiscoveryPanel({
   onClearSelection: () => void;
   onZoomIn: () => void;
   onDirections: (target: { lat: number; lng: number }) => void;
+  /** Mekân/emlak işaretlerinde kayıt detayını açar. */
+  onOpenDetail?: (point: MapPoint) => void;
   mode: MapMode;
   radiusKm: number;
   updatedAt?: string | null;
@@ -93,6 +98,8 @@ export function MapDiscoveryPanel({
   center: MapCamera;
   /** Boş durumda "Konumuma git" kısayolu; verilmezse gösterilmez. */
   onLocate?: () => void;
+  /** Mekân/emlak katmanı açıkken OSM veri atfı listenin sonunda gösterilir. */
+  showOsmAttribution?: boolean;
 }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -306,6 +313,7 @@ export function MapDiscoveryPanel({
               onLeave={onClearSelection}
               onZoomIn={onZoomIn}
               onDirections={onDirections}
+              onOpenDetail={onOpenDetail}
             />
           ) : loading && nearby.length === 0 ? (
             <View style={styles.centerBox}>
@@ -401,6 +409,20 @@ export function MapDiscoveryPanel({
               })}
             </View>
           )}
+
+          {showOsmAttribution ? (
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="OpenStreetMap veri lisansı"
+              onPress={() => void openUrl('https://www.openstreetmap.org/copyright')}
+              hitSlop={6}
+              style={styles.attribution}
+            >
+              <AppText variant="caption" color="textTertiary" align="center">
+                Mekân verileri: © OpenStreetMap katkıcıları
+              </AppText>
+            </Pressable>
+          ) : null}
         </ScrollView>
       ) : null}
     </Animated.View>
@@ -458,6 +480,7 @@ const styles = StyleSheet.create({
   },
   distance: { minWidth: 44, textAlign: 'right' },
   centerBox: { alignItems: 'center', gap: 8, paddingVertical: 22, paddingHorizontal: 12 },
+  attribution: { paddingTop: 10, paddingHorizontal: 8 },
   retry: {
     paddingHorizontal: 14,
     paddingVertical: 8,

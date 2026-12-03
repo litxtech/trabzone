@@ -60,13 +60,6 @@ const SHORTCUTS: {
     href: '/eczaneler',
   },
   {
-    key: 'explore',
-    label: 'Trabzon Keşfet',
-    hint: 'İşletme · Emlak · Alan',
-    icon: 'compass-outline',
-    href: '/explore',
-  },
-  {
     key: 'market',
     label: 'Marketplace',
     hint: 'Ürün · Araç · Hizmet',
@@ -145,13 +138,12 @@ export default function SearchScreen() {
         go(`/marketplace/real-estate/${item.id}`);
         return;
       }
-      // Ilce/mahalle sonucu kesif haritasinda ilgili alana odaklanir.
+      // Ilce/mahalle sonucu etkilesim haritasinda ilgili alana odaklanir.
       haptics.tap();
       Keyboard.dismiss();
-      router.push({
-        pathname: '/explore',
-        params: item.kind === 'district' ? { districtId: String(item.id) } : { neighborhoodId: String(item.id) },
-      } as never);
+      router.push(
+        `/map?lat=${item.lat}&lng=${item.lng}&zoom=${item.kind === 'district' ? 13 : 15}&label=${encodeURIComponent(item.title)}` as never,
+      );
     },
     [go, router],
   );

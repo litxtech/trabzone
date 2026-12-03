@@ -34,11 +34,12 @@ function bboxKey(input: { west: number; east: number; south: number; north: numb
   return [input.west, input.east, input.south, input.north].map((value) => value.toFixed(3)).join(':');
 }
 
-export function useExploreBootstrap() {
+export function useExploreBootstrap(options?: { enabled?: boolean }) {
   return useQuery<ExploreBootstrap>({
     queryKey: api.exploreKeys.bootstrap,
     queryFn: () => unwrap(api.fetchExploreBootstrap()),
     staleTime: 5 * 60_000,
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -247,11 +248,12 @@ export function useAreaSearch() {
   });
 }
 
-export function useSavedAreas() {
+export function useSavedAreas(options?: { enabled?: boolean }) {
   return useQuery<SavedArea[]>({
     queryKey: api.exploreKeys.savedAreas,
     queryFn: () => unwrap(api.fetchSavedAreas()),
     staleTime: 60_000,
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -392,6 +394,19 @@ export function useDeleteRealEstateMedia(listingId: string) {
     mutationFn: (mediaId: string) => unwrap(api.deleteRealEstateMedia(mediaId)),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: api.exploreKeys.listing(listingId) });
+    },
+  });
+}
+
+export function useDeleteRealEstateListing() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (listingId: string) => unwrap(api.deleteRealEstateListing(listingId)),
+    onSuccess: (_data, listingId) => {
+      void client.invalidateQueries({ queryKey: api.exploreKeys.myListings });
+      void client.invalidateQueries({ queryKey: api.exploreKeys.listing(listingId) });
+      void client.invalidateQueries({ queryKey: ['explore', 're-list'] });
+      void client.invalidateQueries({ queryKey: ['explore', 'listings'] });
     },
   });
 }

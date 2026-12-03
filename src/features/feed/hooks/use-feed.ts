@@ -17,6 +17,7 @@ import {
   fetchPostLikers,
   fetchProfilePosts,
   fetchSavedPosts,
+  setPostArchived,
   sharePost,
   togglePostLike,
   togglePostSave,
@@ -33,7 +34,11 @@ import { unwrap } from '@/utils/result';
 
 type InfiniteFeed = InfiniteData<FeedPage, string | null>;
 
-function mapPostInPages(data: InfiniteFeed | undefined, postId: string, fn: (post: FeedPost) => FeedPost) {
+function mapPostInPages(
+  data: InfiniteFeed | undefined,
+  postId: string,
+  fn: (post: FeedPost) => FeedPost,
+) {
   if (!data) {
     return data;
   }
@@ -90,9 +95,7 @@ export function findCachedPost(
 
   const lists = queryClient.getQueriesData<InfiniteFeed>({ queryKey: ['feed', 'list'] });
   for (const [, data] of lists) {
-    const found = data?.pages
-      .flatMap((page) => page.items)
-      .find((item) => item.id === postId);
+    const found = data?.pages.flatMap((page) => page.items).find((item) => item.id === postId);
     if (found) {
       return found;
     }
@@ -115,20 +118,22 @@ export function findCachedPost(
 export function useFeed(filter: FeedFilter, city: string | null) {
   return useInfiniteQuery({
     queryKey: feedQueryKeys.feed(filter, city),
-    queryFn: ({ pageParam }) => unwrap(fetchFeed({ filter, city, cursor: pageParam })),
+    // Sayfa başına 16 kart: 12'ye göre %33 daha az sayfalama isteği; uzun
+    // kaydırmalarda "yükleniyor" boşlukları seyrekleşir.
+    queryFn: ({ pageParam }) => unwrap(fetchFeed({ filter, city, cursor: pageParam, limit: 16 })),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => (lastPage.has_more ? lastPage.next_cursor : undefined),
     staleTime: 30_000,
   });
 }
 
-export function usePost(postId: string) {
+export function usePost(postId: string, enabled = true) {
   const queryClient = useQueryClient();
 
   return useQuery({
     queryKey: feedQueryKeys.post(postId),
     queryFn: () => unwrap(fetchPost(postId)),
-    enabled: Boolean(postId),
+    enabled: enabled && Boolean(postId),
     staleTime: 15_000,
     // Akışta/profil listesinde zaten yüklü olan gönderi detay ekranında anında
     // boyanır; RPC yanıtı gelene kadar boş spinner gösterilmez.
@@ -147,7 +152,7 @@ export function useSavedPosts(enabled = true) {
 
 export function useProfilePosts(
   username: string,
-  kind: 'posts' | 'media' | 'news' = 'posts',
+  kind: 'posts' | 'media' | 'news' | 'archive' = 'posts',
   limit = 18,
   enabled = true,
 ) {
@@ -215,6 +220,25 @@ export function useDeletePost() {
       queryClient.removeQueries({ queryKey: feedQueryKeys.post(postId) });
       void queryClient.invalidateQueries({ queryKey: ['feed'] });
       void queryClient.invalidateQueries({ queryKey: ['my-profile'] });
+    },
+  });
+}
+
+/**
+ * Gönderiyi arşivler/çıkarır. Arşivlenen gönderi profil sekmelerinden ve
+ * akıştan düşer; sahibin "Arşiv" sekmesinde görünmeye devam eder.
+ */
+export function useSetPostArchived() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ postId, archived }: { postId: string; archived: boolean }) =>
+      unwrap(setPostArchived(postId, archived)),
+    onSuccess: () => {
+      // Aktif sekme anında tazelenir; diğer sekmeler stale işaretlenir ve
+      // açıldıklarında yeniden çekilir.
+      void queryClient.invalidateQueries({ queryKey: ['feed', 'profile'] });
+      void queryClient.invalidateQueries({ queryKey: ['feed', 'list'] });
     },
   });
 }

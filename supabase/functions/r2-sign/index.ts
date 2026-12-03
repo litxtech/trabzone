@@ -36,11 +36,15 @@ const ALLOWED_BUCKETS = [
   'message-media',
   'ad-media',
   'videos',
+  'splash-media',
 ];
 /** Public özel alan adından sunulmayan, yalnızca imzalı okunan kovalar. */
 const PRIVATE_BUCKETS = ['message-media'];
 /** Yalnızca belirli yönetici yetkisine sahip kullanıcıların yazabildiği kovalar. */
-const PERMISSION_BUCKETS: Record<string, string> = { 'ad-media': 'ads.manage' };
+const PERMISSION_BUCKETS: Record<string, string> = {
+  'ad-media': 'ads.manage',
+  'splash-media': 'settings.manage',
+};
 // Görseller ve videolar aynı bucket'a gider; uzantı listesi medya türlerinin
 // tamamını kapsamak zorunda, aksi halde görsel yüklemeleri `invalid_key` döner.
 const ALLOWED_EXTENSIONS = [
@@ -310,7 +314,13 @@ async function isAllowedKey(
     return false;
   }
   const extension = fileName.split('.').pop()?.toLowerCase() ?? '';
-  if (!/^[A-Za-z0-9._-]{1,120}$/.test(fileName) || !ALLOWED_EXTENSIONS.includes(extension)) {
+  // Lottie açılış animasyonları JSON olarak yüklenir; `.json` uzantısı yalnızca
+  // splash-media kovasında kabul edilir, diğerlerinde medya dışı dosya sızıntısını
+  // engeller.
+  const extensionAllowed =
+    ALLOWED_EXTENSIONS.includes(extension) ||
+    (bucket === 'splash-media' && extension === 'json');
+  if (!/^[A-Za-z0-9._-]{1,120}$/.test(fileName) || !extensionAllowed) {
     return false;
   }
   // Gizli sohbet medyasında sahip, dosyayı yükleyen değil konuşmadır: her iki

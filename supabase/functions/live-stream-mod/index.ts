@@ -130,7 +130,7 @@ async function isAdmin(uid: string): Promise<boolean> {
   const now = new Date().toISOString();
   const query = new URLSearchParams({
     user_id: `eq.${uid}`,
-    role_key: 'in.(admin,super_admin)',
+    role_key: 'in.(admin,super_admin,moderator)',
     select: 'role_key,expires_at',
   });
   try {

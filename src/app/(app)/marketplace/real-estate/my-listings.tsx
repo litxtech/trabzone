@@ -1,10 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Badge, Button, Screen, ScreenHeader, Skeleton } from '@/components/ui';
 import { StorageImage } from '@/features/explore/components/StorageImage';
-import { useMyListings } from '@/features/explore/hooks/use-explore';
+import { useDeleteRealEstateListing, useMyListings } from '@/features/explore/hooks/use-explore';
 import type { MyListing } from '@/features/explore/types';
 import { formatMoney, formatRelative } from '@/features/explore/utils/format';
 import { listingStatusLabel } from '@/features/real-estate/labels';
@@ -137,8 +137,27 @@ export default function MyRealEstateListingsScreen() {
 function ListingRow({ item }: { item: MyListing }) {
   const router = useRouter();
   const { theme } = useTheme();
+  const remove = useDeleteRealEstateListing();
   const status = listingStatusLabel(item.status);
   const editable = ['draft', 'rejected', 'published', 'expired', 'archived'].includes(item.status);
+
+  const confirmDelete = () => {
+    Alert.alert(
+      'İlanı sil',
+      `“${item.title}” kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Sil',
+          style: 'destructive',
+          onPress: () =>
+            remove.mutate(item.id, {
+              onError: (error) => Alert.alert('İlan silinemedi', error.message),
+            }),
+        },
+      ],
+    );
+  };
 
   return (
     <Pressable
@@ -198,22 +217,45 @@ function ListingRow({ item }: { item: MyListing }) {
             {item.rejection_reason}
           </AppText>
         ) : null}
-        {editable ? (
+        <View style={styles.actionRow}>
+          {editable ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="İlanı düzenle"
+              onPress={(event) => {
+                event.stopPropagation();
+                router.push(`/marketplace/real-estate/create?id=${item.id}` as never);
+              }}
+              style={[styles.actionButton, { backgroundColor: theme.colors.primarySoft }]}
+            >
+              <Ionicons name="create-outline" size={14} color={theme.colors.primaryDeep} />
+              <AppText variant="caption" color="primaryDeep">
+                Düzenle
+              </AppText>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="İlanı düzenle"
+            accessibilityLabel="İlanı sil"
+            disabled={remove.isPending}
             onPress={(event) => {
               event.stopPropagation();
-              router.push(`/marketplace/real-estate/create?id=${item.id}` as never);
+              confirmDelete();
             }}
-            style={[styles.editButton, { backgroundColor: theme.colors.primarySoft }]}
+            style={[
+              styles.actionButton,
+              {
+                backgroundColor: theme.colors.dangerSoft,
+                opacity: remove.isPending ? 0.5 : 1,
+              },
+            ]}
           >
-            <Ionicons name="create-outline" size={14} color={theme.colors.primaryDeep} />
-            <AppText variant="caption" color="primaryDeep">
-              Düzenle
+            <Ionicons name="trash-outline" size={14} color={theme.colors.danger} />
+            <AppText variant="caption" color="danger">
+              Sil
             </AppText>
           </Pressable>
-        ) : null}
+        </View>
       </View>
     </Pressable>
   );
@@ -271,7 +313,8 @@ const styles = StyleSheet.create({
   rowTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   rowMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   metaRight: { alignItems: 'flex-end', gap: 1 },
-  editButton: {
+  actionRow: { flexDirection: 'row', gap: 7 },
+  actionButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

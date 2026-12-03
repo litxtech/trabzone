@@ -15,7 +15,8 @@ export type CommentMenuAction =
   | 'block'
   | 'copy'
   | 'share'
-  | 'share_thread';
+  | 'share_thread'
+  | 'moderate';
 
 type Item = {
   key: CommentMenuAction;
@@ -28,11 +29,13 @@ type Item = {
 export function CommentActionMenu({
   visible,
   comment,
+  canModerate,
   onClose,
   onAction,
 }: {
   visible: boolean;
   comment: CommentNode | null;
+  canModerate?: boolean;
   onClose: () => void;
   onAction: (action: CommentMenuAction, comment: CommentNode) => void;
 }) {
@@ -52,6 +55,12 @@ export function CommentActionMenu({
       hidden: !comment.can_delete,
     },
     { key: 'report', label: 'Yorumu bildir', icon: 'flag-outline', hidden: comment.is_mine },
+    {
+      key: 'moderate',
+      label: 'Moderasyon',
+      icon: 'shield-half-outline',
+      hidden: !canModerate || comment.is_mine,
+    },
     {
       key: 'block',
       label: 'Kullanıcıyı engelle',

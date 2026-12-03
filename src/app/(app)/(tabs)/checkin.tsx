@@ -43,6 +43,7 @@ import type { DiscoverVenue } from '@/features/places/types';
 import { PlaceSuggestModal } from '@/features/explore/components/PlaceSuggestModal';
 import { importExternalPlace } from '@/features/explore/services/explore-service';
 import { MapCanvas } from '@/features/map/components/MapCanvas';
+import { useBlockTabSwipe } from '@/features/navigation/tab-swipe';
 import type { MapFocus } from '@/features/map/components/map-canvas-types';
 import { mapStaticPreview } from '@/features/map/static-map';
 import type { MapPoint } from '@/features/map/types';
@@ -58,6 +59,7 @@ import { generateVideoPoster, prepareVideoForUpload } from '@/features/media/vid
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { layout } from '@/theme';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
@@ -246,6 +248,9 @@ export default function CheckinScreen() {
   // Keşif sekmesinde harita görünümü sekme durumundan türetilir; composer
   // akışında (adım 1) kendi `mapMode` geçişi kullanılır.
   const mapActive = view === 'discover' ? discoverTab === 'map' : mapMode;
+  // İnteraktif harita açıkken sekme swipe'ı kapanır: haritayı kaydırmak
+  // isteyen kullanıcı yanlışlıkla başka sekmeye gönderilmez.
+  useBlockTabSwipe(mapActive);
 
   const nearby = useNearbyVenues({
     lat: effectiveCenter?.lat ?? null,
@@ -1523,7 +1528,7 @@ export default function CheckinScreen() {
                 {
                   backgroundColor: theme.colors.surface,
                   borderTopColor: theme.colors.border,
-                  paddingBottom: Math.max(insets.bottom, 10) + 6,
+                  paddingBottom: Math.max(insets.bottom, 10) + 6 + theme.layout.tabBarOverlay,
                 },
               ]}
             >
@@ -1629,7 +1634,7 @@ export default function CheckinScreen() {
                 {
                   backgroundColor: theme.colors.surface,
                   borderTopColor: theme.colors.border,
-                  paddingBottom: insets.bottom + 12,
+                  paddingBottom: insets.bottom + 12 + theme.layout.tabBarOverlay,
                 },
               ]}
             >
@@ -2370,7 +2375,8 @@ const styles = StyleSheet.create({
   },
   discoverPanelWrap: { flex: 1, paddingBottom: 12 },
   venueHost: { flex: 1, paddingBottom: 12 },
-  discoverBody: { paddingTop: 4, paddingBottom: 30, gap: 12 },
+  // Yüzen tab kapsülü içerik üstünde durur; son satırlar altında kalmasın.
+  discoverBody: { paddingTop: 4, paddingBottom: layout.tabBarOverlay + 24, gap: 12 },
   locRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2555,7 +2561,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 999,
   },
-  list: { paddingHorizontal: 20, gap: 8, paddingBottom: 40, flexGrow: 1 },
+  list: { paddingHorizontal: 20, gap: 8, paddingBottom: layout.tabBarOverlay + 24, flexGrow: 1 },
   venueRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2777,7 +2783,7 @@ const styles = StyleSheet.create({
   stateBox: { alignItems: 'center', gap: 12, paddingHorizontal: 32, paddingVertical: 28 },
   stateText: { textAlign: 'center' },
   skipRow: { paddingTop: 12, gap: 10, alignItems: 'center' },
-  composeBody: { padding: 20, gap: 16, paddingBottom: 40 },
+  composeBody: { padding: 20, gap: 16, paddingBottom: layout.tabBarOverlay + 20 },
   venueChip: {
     flexDirection: 'row',
     alignItems: 'center',

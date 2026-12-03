@@ -46,6 +46,31 @@ export function clearFeedVideoStates() {
   emit();
 }
 
+/* ------------------------------------------------------------------ */
+/* Dış ses oturumu: arama/canlı yayın gibi LiveKit oturumu aktifken    */
+/* feed videoları arka planda çalmaya devam etmesin diye oynatma        */
+/* askıya alınır. `shouldPlay` bu bayrağı da kontrol eder; elle         */
+/* başlatılmış (nativeControls) oynatıcılar da etkiyle duraklatılır.    */
+/* ------------------------------------------------------------------ */
+
+let suspended = false;
+
+export function setFeedVideoSuspended(next: boolean) {
+  if (suspended === next) {
+    return;
+  }
+  suspended = next;
+  emit();
+}
+
+export function getFeedVideoSuspended(): boolean {
+  return suspended;
+}
+
+export function useFeedVideoSuspended(): boolean {
+  return useSyncExternalStore(subscribe, () => suspended, () => false);
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
