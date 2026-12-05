@@ -68,19 +68,27 @@ export type ShareAssetRef = {
   fileSize: number | null;
 };
 
-export type ShareMatchTag = {
-  fixtureId: number;
-  category: string;
-};
-
 export type SharePostPayload = {
   kind: 'post';
+  /**
+   * 'community' → Topluluk Masası (community_post_create; görünürlük daima
+   * herkese açık, konu/konum etiketi yok). Belirtilmezse ana akış.
+   */
+  surface?: 'feed' | 'community';
   body: string;
   visibility: PostVisibility;
   city: string | null;
   assets: ShareAssetRef[];
   placeTag: ExploreSearchItem | null;
-  matchTag: ShareMatchTag | null;
+  /** Konu kategorisi id'leri (en fazla 3). */
+  topics?: string[] | null;
+  /** İlçe/mahalle/şehir konum etiketi; mekân için placeTag kullanılır. */
+  locationTag?: { kind: string; id: string } | null;
+  /**
+   * "Mevcut konumum" seçimi: yayın sonrası `map_pin_set` ile gönderiye
+   * yazılır; haritada tam nokta olarak görünür.
+   */
+  mapPin?: { lat: number; lng: number; label: string | null } | null;
 };
 
 export type ShareReelPayload = {
@@ -90,6 +98,10 @@ export type ShareReelPayload = {
   video: ShareAssetRef;
   cover: { uri: string; mime: string | null } | null;
   placeTag: ExploreSearchItem | null;
+  /** İlçe/mahalle/şehir konum etiketi; mekân için placeTag kullanılır. */
+  locationTag?: { kind: string; id: string } | null;
+  /** "Mevcut konumum" seçimi: yayın sonrası `map_pin_set` ile yazılır. */
+  mapPin?: { lat: number; lng: number; label: string | null } | null;
 };
 
 export type ShareVideoPayload = {
@@ -172,6 +184,14 @@ export const SHARE_KIND_LABEL: Record<ShareKind, string> = {
   reel: 'Reels videosu',
   video: 'Uzun video',
 };
+
+/** Kart/bildirim etiketi: Topluluk Masası işleri ayrı adlandırılır. */
+export function shareJobLabel(job: ShareJob, communityName = 'Topluluk'): string {
+  if (job.payload.kind === 'post' && job.payload.surface === 'community') {
+    return `${communityName} paylaşımı`;
+  }
+  return SHARE_KIND_LABEL[job.payload.kind];
+}
 
 export const SHARE_STATUS_LABEL: Record<ShareStatus, string> = {
   queued: 'Kuyrukta bekliyor',

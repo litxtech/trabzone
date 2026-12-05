@@ -1,3 +1,5 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import { appError } from '@/services/errors';
 import { rpcError } from '@/services/rpc';
 import { supabase } from '@/services/supabase/client';
@@ -10,6 +12,7 @@ import type {
   MapDensity,
   MapExploreResult,
   MapFriend,
+  MapHeatCell,
   MapLayerKey,
   MapMode,
   MapPoint,
@@ -17,6 +20,8 @@ import type {
   MapRegion,
   MapSavedPlace,
   MapShare,
+  MapSocialAreaItem,
+  MapSocialFilter,
   MapVisibility,
 } from '../types';
 
@@ -62,7 +67,14 @@ function parseLayers(value: unknown, fallback?: Record<MapLayerKey, boolean>): R
   const out = {} as Record<MapLayerKey, boolean>;
   for (const key of LAYER_KEYS) {
     const current = asBoolean(raw[key]);
-    out[key] = current ?? fallback?.[key] ?? (key === 'friends' || key === 'rides');
+    out[key] =
+      current ??
+      fallback?.[key] ??
+      (key === 'friends' ||
+        key === 'rides' ||
+        key === 'posts' ||
+        key === 'stories' ||
+        key === 'reels');
   }
   return out;
 }
@@ -74,7 +86,8 @@ function parseShare(value: unknown): MapShare | null {
   if (!id || !expires) {
     return null;
   }
-  const audience = raw.audience === 'selected' ? 'selected' : 'friends';
+  const audience =
+    raw.audience === 'selected' || raw.audience === 'everyone' ? raw.audience : 'friends';
   const viewersRaw = Array.isArray(raw.viewers) ? raw.viewers : [];
   return {
     id,
@@ -89,7 +102,9 @@ function parseShare(value: unknown): MapShare | null {
 }
 
 function parseVisibility(value: unknown): MapVisibility {
-  return value === 'friends' || value === 'selected' || value === 'ghost' ? value : 'ghost';
+  return value === 'friends' || value === 'selected' || value === 'everyone' || value === 'ghost'
+    ? value
+    : 'ghost';
 }
 
 function parseMode(value: unknown): MapMode {
@@ -144,6 +159,7 @@ function parsePoint(raw: unknown): MapPoint | null {
     'live',
     'reel',
     'story',
+    'post',
     'help',
     'cluster',
   ];
@@ -220,12 +236,37 @@ export async function saveMapPreferences(patch: MapPreferencePatch): Promise<Res
   return result.ok ? ok(parsePreferences(result.data)) : result;
 }
 
+// ---------------------------------------------------------------------------
+// Tercih önbelleği — harita açılışını RPC beklemeden hızlandırır
+// ---------------------------------------------------------------------------
+const MAP_PREFS_CACHE_KEY = 'trabzone.map.prefs.v1';
+
+export async function readCachedMapPreferences(): Promise<MapPreferences | null> {
+  try {
+    const raw = await AsyncStorage.getItem(MAP_PREFS_CACHE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    const data = asRecord(parsed);
+    return typeof data.userId === 'string' && data.userId.length > 0
+      ? (parsed as MapPreferences)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedMapPreferences(prefs: MapPreferences): void {
+  void AsyncStorage.setItem(MAP_PREFS_CACHE_KEY, JSON.stringify(prefs)).catch(() => undefined);
+}
+
 export async function startLocationShare(input: {
   lat: number;
   lng: number;
   precise: boolean;
   minutes: number;
-  audience: 'friends' | 'selected';
+  audience: 'friends' | 'selected' | 'everyone';
   viewers?: string[];
 }): Promise<Result<MapShare>> {
   const result = await call<unknown>('map_share_start', {
@@ -444,6 +485,7 @@ export function parseAdminOverview(raw: unknown): MapAdminOverview {
       ghost: asNumber(preferences.ghost) ?? 0,
       friends: asNumber(preferences.friends) ?? 0,
       selected: asNumber(preferences.selected) ?? 0,
+      everyone: asNumber(preferences.everyone) ?? 0,
       exact_precision: asNumber(preferences.exact_precision) ?? 0,
       onboarded: asNumber(preferences.onboarded) ?? 0,
     },
@@ -452,6 +494,7 @@ export function parseAdminOverview(raw: unknown): MapAdminOverview {
       expired_24h: asNumber(sharing.expired_24h) ?? 0,
       stopped_24h: asNumber(sharing.stopped_24h) ?? 0,
       selected_audience: asNumber(sharing.selected_audience) ?? 0,
+      everyone_audience: asNumber(sharing.everyone_audience) ?? 0,
       precise_active: asNumber(sharing.precise_active) ?? 0,
       viewer_grants: asNumber(sharing.viewer_grants) ?? 0,
       owners_24h: asNumber(sharing.owners_24h) ?? 0,
@@ -476,6 +519,7 @@ export function parseAdminOverview(raw: unknown): MapAdminOverview {
       admin_coordinate_access: asBoolean(privacy.admin_coordinate_access) ?? false,
       admin_identity_access: asBoolean(privacy.admin_identity_access) ?? false,
       raw_gps_in_public_results: asBoolean(privacy.raw_gps_in_public_results) ?? false,
+      everyone_always_approximate: asBoolean(privacy.everyone_always_approximate) ?? true,
       retention_note: asString(privacy.retention_note) ?? '',
     },
     modules: modulesRaw
@@ -520,7 +564,10 @@ export async function listMapAdminActiveShares(): Promise<Result<MapAdminShare[]
         }
         return {
           session_id: id,
-          audience: data.audience === 'selected' ? 'selected' : 'friends',
+          audience:
+            data.audience === 'selected' || data.audience === 'everyone'
+              ? data.audience
+              : 'friends',
           precise: asBoolean(data.precise) ?? false,
           started_at: asString(data.started_at) ?? new Date().toISOString(),
           expires_at: expires,
@@ -538,4 +585,128 @@ export async function stopMapAdminShare(sessionId: string, reason: string): Prom
     p_reason: reason,
   });
   return result.ok ? ok(result.data?.stopped === true) : result;
+}
+
+// ---------------------------------------------------------------------------
+// Sosyal harita — konumlu gönderiler, hikâyeler, ısı haritası
+// ---------------------------------------------------------------------------
+export async function exploreMapSocial(input: {
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  layers: string[];
+  filter: MapSocialFilter;
+}): Promise<Result<MapPoint[]>> {
+  const result = await call<unknown>('map_social_explore', {
+    p_lat: input.lat,
+    p_lng: input.lng,
+    p_radius_km: input.radiusKm,
+    p_layers: input.layers,
+    p_filter: input.filter,
+    p_limit: 200,
+  });
+  if (!result.ok) {
+    return result;
+  }
+  const data = asRecord(result.data);
+  const raw = Array.isArray(data.points) ? data.points : [];
+  return ok(raw.map(parsePoint).filter((point): point is MapPoint => point !== null));
+}
+
+export async function fetchMapSocialArea(input: {
+  lat: number;
+  lng: number;
+  radiusKm: number;
+  limit?: number;
+  offset?: number;
+}): Promise<Result<{ items: MapSocialAreaItem[]; hasMore: boolean }>> {
+  const result = await call<unknown>('map_social_area', {
+    p_lat: input.lat,
+    p_lng: input.lng,
+    p_radius_km: input.radiusKm,
+    p_limit: input.limit ?? 40,
+    p_offset: input.offset ?? 0,
+  });
+  if (!result.ok) {
+    return result;
+  }
+  const data = asRecord(result.data);
+  const raw = Array.isArray(data.items) ? data.items : [];
+  const items = raw
+    .map((row): MapSocialAreaItem | null => {
+      const r = asRecord(row);
+      const id = asString(r.id);
+      const type = asString(r.type);
+      if (!id || (type !== 'post' && type !== 'story' && type !== 'reel')) {
+        return null;
+      }
+      return {
+        type,
+        id,
+        authorId: asString(r.author_id) ?? '',
+        authorUsername: asString(r.author_username),
+        authorName: asString(r.author_name),
+        authorAvatar: asString(r.author_avatar),
+        verified: asBoolean(r.verified) ?? false,
+        lat: asNumber(r.lat) ?? 0,
+        lng: asNumber(r.lng) ?? 0,
+        distanceKm: asNumber(r.distance_km) ?? 0,
+        createdAt: asString(r.created_at) ?? '',
+        body: asString(r.body),
+        thumb: asString(r.thumb),
+        bucket: asString(r.bucket) as MapSocialAreaItem['bucket'],
+        mediaType: (asString(r.media_type) as 'image' | 'video' | null) ?? null,
+        mediaCount: asNumber(r.media_count) ?? 0,
+        likeCount: asNumber(r.like_count) ?? 0,
+        commentCount: asNumber(r.comment_count) ?? 0,
+      };
+    })
+    .filter((item): item is MapSocialAreaItem => item !== null);
+  return ok({ items, hasMore: asBoolean(data.has_more) ?? false });
+}
+
+export async function fetchMapSocialHeat(input: {
+  lat: number;
+  lng: number;
+  radiusKm: number;
+}): Promise<Result<MapHeatCell[]>> {
+  const result = await call<unknown>('map_social_heat', {
+    p_lat: input.lat,
+    p_lng: input.lng,
+    p_radius_km: input.radiusKm,
+  });
+  if (!result.ok) {
+    return result;
+  }
+  const data = asRecord(result.data);
+  const raw = Array.isArray(data.cells) ? data.cells : [];
+  return ok(
+    raw
+      .map((row) => {
+        const r = asRecord(row);
+        const lat = asNumber(r.lat);
+        const lng = asNumber(r.lng);
+        return lat != null && lng != null
+          ? { lat, lng, count: asNumber(r.count) ?? 1 }
+          : null;
+      })
+      .filter((cell): cell is MapHeatCell => cell !== null),
+  );
+}
+
+export async function mapPinSet(input: {
+  kind: 'post' | 'story' | 'reel';
+  contentId: string;
+  lat: number | null;
+  lng: number | null;
+  label?: string | null;
+}): Promise<Result<boolean>> {
+  const result = await call<unknown>('map_pin_set', {
+    p_kind: input.kind,
+    p_content_id: input.contentId,
+    p_lat: input.lat,
+    p_lng: input.lng,
+    p_label: input.label ?? null,
+  });
+  return result.ok ? ok(true) : result;
 }

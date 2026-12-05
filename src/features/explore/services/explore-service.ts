@@ -22,7 +22,10 @@ import type {
   ExploreLibrary,
   ExploreMarker,
   ExploreSearchItem,
+  GeoCity,
+  District,
   MarkerResponse,
+  Neighborhood,
   PlaceDetail,
   PlaceReviewReply,
   PlaceSuggestionInput,
@@ -44,6 +47,8 @@ async function call<T>(name: string, params?: Record<string, unknown>): Promise<
 
 export const exploreKeys = {
   bootstrap: ['explore', 'bootstrap'] as const,
+  geoCities: ['explore', 'geo-cities'] as const,
+  geoDistricts: (cityId: string) => ['explore', 'geo-districts', cityId] as const,
   places: (bbox: string, categories: string, query: string) =>
     ['explore', 'places', bbox, categories, query] as const,
   listings: (bbox: string, filters: string) => ['explore', 'listings', bbox, filters] as const,
@@ -75,6 +80,32 @@ export const exploreKeys = {
 
 export function fetchExploreBootstrap() {
   return call<ExploreBootstrap>('explore_bootstrap');
+}
+
+export function fetchGeoCities() {
+  return call<GeoCity[]>('geo_cities');
+}
+
+export function fetchGeoCityDistricts(cityId: string) {
+  return call<District[]>('geo_city_districts', { p_city_id: cityId });
+}
+
+/**
+ * Reverse geocode ile çözülen mahalle DB'de yoksa tembel-seed eder.
+ * Seed yalnız Trabzon'da olduğu için diğer iller bu yolla dolar.
+ */
+export function geoEnsureNeighborhood(input: {
+  districtId: number;
+  name: string;
+  lat?: number | null;
+  lng?: number | null;
+}) {
+  return call<Neighborhood>('geo_ensure_neighborhood', {
+    p_district_id: input.districtId,
+    p_name: input.name,
+    p_lat: input.lat ?? null,
+    p_lng: input.lng ?? null,
+  });
 }
 
 export function fetchPlacesMap(input: {
@@ -415,12 +446,19 @@ export function reportContent(input: {
 // ---------------------------------------------------------------------------
 
 export function fetchRealEstateList(input: Record<string, unknown>) {
+  // re_list parametreleri p_ öneklidir; istemci filtre adları sade gelir.
+  const params = Object.fromEntries(
+    Object.entries(input).map(([key, value]) => [
+      key.startsWith('p_') ? key : `p_${key}`,
+      value,
+    ]),
+  );
   return call<{
     items: import('../types').RealEstateListing[];
     total: number;
     limit: number;
     offset: number;
-  }>('re_list', input);
+  }>('re_list', params);
 }
 
 export function fetchRealEstate(id: string) {

@@ -767,9 +767,10 @@ export async function fetchMyListings(
     ? (raw.items as Record<string, unknown>[]).map(normalizeListing)
     : [];
   const countsRaw = (raw.counts ?? {}) as Record<string, unknown>;
+  const total = Number(raw.total ?? items.length);
   return ok({
     items,
-    total: Number(raw.total ?? items.length),
+    total,
     counts: {
       published: Number(countsRaw.published ?? 0),
       pending: Number(countsRaw.pending ?? 0),
@@ -778,7 +779,9 @@ export async function fetchMyListings(
       sold: Number(countsRaw.sold ?? 0),
       archived: Number(countsRaw.archived ?? 0),
     },
-    has_more: Boolean(raw.has_more),
+    // RPC yanitinda has_more yok; offset+sayfa boyutu total'a gore hesaplanir,
+    // aksi halde ilk sayfadan sonra sonsuz kaydirma dururdu.
+    has_more: raw.has_more != null ? Boolean(raw.has_more) : offset + items.length < total,
     scope,
   });
 }

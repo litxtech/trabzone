@@ -6,6 +6,7 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Card, Skeleton } from '@/components/ui';
 import { AuthGate } from '@/features/auth/components/AuthGate';
+import { useAuthStore } from '@/stores/auth-store';
 import { AuthScreen } from '@/features/auth/components/AuthScreen';
 import { legalPath } from '@/features/legal/catalog';
 import {
@@ -37,6 +38,7 @@ function LegalConsentScreen() {
   const { data: pending, isLoading } = usePendingAcceptances(true);
   const queryClient = useQueryClient();
   const record = useRecordAcceptance();
+  const signOut = useAuthStore((state) => state.signOut);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
 
@@ -169,6 +171,21 @@ function LegalConsentScreen() {
           Zorunlu olmayan pazarlama ve analitik tercihleri bu ekranda istenmez; hesap
           ayarlarından ayrıca yönetebilirsin.
         </AppText>
+
+        {/* Onay veremeyen veya vazgeçen kullanıcı ekranda kalmasın. */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Onaylamadan çıkış yap"
+          onPress={() => {
+            void signOut().finally(() => router.replace('/lobby'));
+          }}
+          style={({ pressed }) => [styles.exitLink, pressed && styles.exitLinkPressed]}
+        >
+          <Ionicons name="log-out-outline" size={15} color="#9AA7C2" />
+          <AppText variant="bodyStrong" color="#C7D4EE">
+            Onaylamadan çıkış yap
+          </AppText>
+        </Pressable>
       </View>
     </AuthScreen>
   );
@@ -250,5 +267,22 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: 'rgba(255,90,95,0.12)',
     padding: 12,
+  },
+  exitLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    alignSelf: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 20,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(154,167,194,0.35)',
+    backgroundColor: 'rgba(154,167,194,0.08)',
+  },
+  exitLinkPressed: {
+    backgroundColor: 'rgba(154,167,194,0.16)',
+    borderColor: 'rgba(154,167,194,0.55)',
   },
 });

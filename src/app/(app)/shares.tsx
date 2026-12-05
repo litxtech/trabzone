@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Screen, ScreenHeader } from '@/components/ui';
+import { useCommunityName } from '@/features/community/hooks/use-community-name';
 import {
   confirmCancelShare,
   confirmDiscardShare,
@@ -18,7 +19,7 @@ import { discardShare } from '@/features/share-center/share-runner';
 import { useShareCenter } from '@/features/share-center/share-store';
 import {
   isActiveStatus,
-  SHARE_KIND_LABEL,
+  shareJobLabel,
   SHARE_STATUS_LABEL,
   type ShareJob,
 } from '@/features/share-center/share-types';
@@ -34,6 +35,9 @@ function kindIcon(job: ShareJob): IconName {
   }
   if (job.payload.kind === 'video') {
     return 'videocam-outline';
+  }
+  if (job.payload.surface === 'community') {
+    return 'chatbubbles-outline';
   }
   return 'newspaper-outline';
 }
@@ -113,6 +117,7 @@ function JobCard({ job, onEdit, onView }: {
   onView: () => void;
 }) {
   const { theme } = useTheme();
+  const communityName = useCommunityName();
   const active = isActiveStatus(job.status);
   const progress = job.progress;
   const bytesLabel =
@@ -132,7 +137,7 @@ function JobCard({ job, onEdit, onView }: {
         <Thumb job={job} />
         <View style={styles.cardBody}>
           <AppText variant="caption" color={theme.colors.primary}>
-            {SHARE_KIND_LABEL[job.payload.kind].toLocaleUpperCase('tr')}
+            {shareJobLabel(job, communityName).toLocaleUpperCase('tr')}
           </AppText>
           <AppText variant="label" numberOfLines={1}>
             {job.title || SHARE_STATUS_LABEL[job.status]}
@@ -220,7 +225,7 @@ function JobCard({ job, onEdit, onView }: {
               label="Sil"
               icon="trash-outline"
               tone="muted"
-              onPress={() => confirmDiscardShare(job)}
+              onPress={() => confirmDiscardShare(job, communityName)}
             />
           </>
         ) : null}
@@ -247,7 +252,7 @@ function JobCard({ job, onEdit, onView }: {
               label="Sil"
               icon="trash-outline"
               tone="danger"
-              onPress={() => confirmDiscardShare(job)}
+              onPress={() => confirmDiscardShare(job, communityName)}
             />
           </>
         ) : null}

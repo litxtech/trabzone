@@ -27,6 +27,17 @@ export type ExploreServiceRegion = {
   boundary_available: boolean;
 };
 
+/** İlan konum seçimi için şehir; `geo_cities()` RPC'si tüm illeri döner. */
+export type GeoCity = {
+  id: string;
+  name: string;
+  slug: string;
+  plate_code: number;
+  lat: number | null;
+  lng: number | null;
+  is_active: boolean;
+};
+
 export type Neighborhood = {
   id: number;
   name: string;
@@ -135,6 +146,8 @@ export type PlaceMedia = {
   storage_path: string;
   thumb_path: string | null;
   reel_id: string | null;
+  /** Post'a bağlı medya 'posts' kovasında; doğrudan yüklemeler 'place-media'da. */
+  post_id: string | null;
   caption: string | null;
   width: number | null;
   height: number | null;

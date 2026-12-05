@@ -140,6 +140,31 @@ export function formatSlaRemaining(
   };
 }
 
+/**
+ * Yazarken otomatik noktalama: rakamlar GG.AA.YYYY biçimine maskelenir.
+ * "18041995" -> "18.04.1995"; kullanıcı nokta yazarsa da kabul edilir.
+ */
+export function formatBirthDateInput(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  const out: string[] = [];
+  if (digits.length > 0) {
+    out.push(digits.slice(0, 2));
+  }
+  if (digits.length > 2) {
+    out.push(digits.slice(2, 4));
+  }
+  if (digits.length > 4) {
+    out.push(digits.slice(4, 8));
+  }
+  let result = out.join('.');
+  // Sınırda elle yazılan nokta korunur; böylece gün/ay ayracı silinip yeniden
+  // yazılırken imleç beklenen yerde kalır.
+  if (/\D$/.test(value) && digits.length < 8 && (digits.length === 2 || digits.length === 4)) {
+    result += '.';
+  }
+  return result;
+}
+
 /** "2012-04-18" -> "18.04.2012" */
 export function birthDateToInput(value: string | null | undefined): string {
   if (!value) {

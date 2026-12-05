@@ -1,31 +1,52 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
+import * as Crypto from 'expo-crypto';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Animated,
   Easing,
+  Keyboard,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
+import Reanimated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppText, Avatar, IconButton } from '@/components/ui';
+import { AppText, Avatar, IconButton, VerifiedBadge } from '@/components/ui';
+import { useTheme } from '@/theme/ThemeProvider';
+import { useScreenActive } from '@/hooks/use-screen-active';
+import { useRouter } from '@/utils/router';
 import { publicMediaUrl, removeMedia } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import {
+  chatQueryKeys,
+  replyToStory,
+  startDirectConversation,
+} from '@/features/messaging/services/messaging-service';
+import { useKeyboard } from '@/providers/keyboard';
 import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
+import { errorMessage } from '@/services/errors';
+import { unwrap } from '@/utils/result';
 import { formatRelativeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
 
-import { useDeleteStory, useMarkStoryViewed } from '../hooks/use-stories';
+import { useDeleteStory, useMarkStoryViewed, useToggleStoryLike } from '../hooks/use-stories';
 import type { StoryGroup } from '../services/stories-service';
-import { StoryViewersSheet } from './StoryViewersSheet';
+import {
+  StoryViewersSheet,
+  type StoryViewersSheetHandle,
+} from './StoryViewersSheet';
 import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
 import { ModerationSheet } from '@/features/moderation/components/ModerationSheet';
 import type { ModerationTarget } from '@/features/moderation/types';
@@ -44,6 +65,8 @@ export function StoryViewer({
   startIndex,
   measureAvatar,
   onOpenProfile,
+  initialShowViewers,
+  onViewersProfile,
   onClose,
 }: {
   group: StoryGroup | null;
@@ -59,9 +82,18 @@ export function StoryViewer({
   /** Üst çubuktaki avatar+isim alanına dokununca çağrılır; profil
       ekranına geçişi parent yönetir (kapanış + geri dönüşte devam). */
   onOpenProfile?: (group: StoryGroup, index: number) => void;
+  /** Açılışta görüntüleyenler listesi açık başlar (profilden geri dönüşte
+      listenin yeniden görünmesi için). */
+  initialShowViewers?: boolean;
+  /** Görüntüleyenler listesinden bir profile dokununca çağrılır. Verilirse
+      viewer kendi kendini kapatmaz; parent resume durumunu saklayıp
+      navigasyonu (action) yönetir. Verilmezse navigateAway ile kapanır. */
+  onViewersProfile?: (group: StoryGroup, index: number, action: () => void) => void;
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { theme } = useTheme();
+  const router = useRouter();
   const { width: winW, height: winH } = useWindowDimensions();
   // Sağa kaydır-kapat: parmakla taşınan katman + solarak kaybolan zemin.
   // Feed videosundaki overlay ile aynı davranış.
@@ -98,8 +130,18 @@ export function StoryViewer({
   );
   const [index, setIndex] = useState(startIndex);
   const [progress, setProgress] = useState(0);
-  const [showViewers, setShowViewers] = useState(false);
+  const [showViewers, setShowViewers] = useState(Boolean(initialShowViewers));
+  // Katmanlı geri tuşu: liste/önizleme/medya görüntüleyici açıkken
+  // Modal onRequestClose doğrudan hikâyeyi değil en üst katmanı kapatır.
+  const viewersRef = useRef<StoryViewersSheetHandle>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [reply, setReply] = useState('');
+  const replyInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const [replySending, setReplySending] = useState(false);
+  const [replySuccess, setReplySuccess] = useState(false);
+  const queryClient = useQueryClient();
+  const likeStory = useToggleStoryLike();
+  const { height: kbHeight, isVisible: kbVisible } = useKeyboard();
   const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
   const canModerate = useCanModerate();
   // Sheet/menü açıkken hikâye ilerlemesi duraklar; kapanınca kaldığı
@@ -142,6 +184,13 @@ export function StoryViewer({
   useEffect(() => {
     overlayRef.current = overlayOpen;
   }, [overlayOpen]);
+  // Sekme blur'da (izleyici açıkken başka sekmeye geçiş) video ve ilerleme
+  // sayacı durur; dinleyiciler güncel bayrağı ref'ten okur.
+  const screenActive = useScreenActive();
+  const screenActiveRef = useRef(screenActive);
+  useEffect(() => {
+    screenActiveRef.current = screenActive;
+  }, [screenActive]);
   // Instagram davranışı: hikâyeler kullanıcıdan kullanıcıya kesintisiz
   // akar; bir grubun son hikâyesinden sonra komşu gruba geçilir, yalnızca
   // tüm akışın sonunda kapanılır. `groups` ray sırasıyla gelir.
@@ -189,7 +238,14 @@ export function StoryViewer({
       : (group?.items ?? []).filter((item) => !removedIds.has(item.id));
   const active = items[index];
   const isVideo = active?.media_type === 'video';
-  const mediaUri = active ? publicMediaUrl('stories', active.media_path) : null;
+  // Paylaşılan gönderi/Reels hikâyeleri orijinal dosyayı referanslar;
+  // bucket bilgisi RPC yanıtında gelir, yoksa kendi yüklemeleri ('stories').
+  const mediaUri = active
+    ? publicMediaUrl(
+        (active.media_bucket as 'stories' | 'posts' | 'reels' | null) ?? 'stories',
+        active.media_path,
+      )
+    : null;
   const avatarUrl = mediaPublicUrl('avatar', activeGroup?.avatar_path ?? null);
   const name = activeGroup
     ? `${activeGroup.first_name ?? ''} ${activeGroup.last_name ?? ''}`.trim() ||
@@ -201,6 +257,54 @@ export function StoryViewer({
   // hareket eşiğini geçince kök görünümü responder yapar; kısa dokunuşlar
   // alttaki önceki/sonraki Pressable'lara olduğu gibi ulaşır.
   const isMe = activeGroup?.is_me ?? false;
+
+  // Yanıt alanı klavye açılınca sohbet kompozeri gibi klavyenin hemen
+  // üstüne kenetlenir; kapalıyken eski güvenli alan payı korunur.
+  const bottomPadStyle = useAnimatedStyle(() => {
+    const kb = kbHeight.value;
+    const base = insets.bottom + 16;
+    return {
+      paddingBottom:
+        kb > 0
+          ? kb + (Platform.OS === 'android' ? insets.bottom : 0) + 10
+          : base,
+    };
+  }, [insets.bottom, kbHeight]);
+
+  // Yanıt, hikâye sahibine düz DM olarak gider (Instagram'daki gibi).
+  const sendReply = async () => {
+    const text = reply.trim();
+    if (!text || !active || !activeGroup || activeGroup.is_me || replySending) {
+      return;
+    }
+    haptics.tap();
+    setReplySending(true);
+    try {
+      const conversation = await unwrap(startDirectConversation(activeGroup.author_id));
+      await unwrap(
+        replyToStory({
+          conversationId: conversation.id,
+          storyId: active.id,
+          body: text,
+          clientId: Crypto.randomUUID(),
+        }),
+      );
+      haptics.success();
+      setReply('');
+      setReplySuccess(true);
+      setTimeout(() => {
+        setReplySuccess(false);
+      }, 2500);
+      void queryClient.invalidateQueries({ queryKey: chatQueryKeys.list });
+    } catch (error) {
+      Alert.alert(
+        'Gönderilemedi',
+        errorMessage(error, 'Mesaj gönderilemedi. Daha sonra tekrar dene.'),
+      );
+    } finally {
+      setReplySending(false);
+    }
+  };
 
   const onShare = useCallback(async () => {
     if (!activeGroup) {
@@ -275,6 +379,22 @@ export function StoryViewer({
       finish(null);
     }
   }, [dismissFade, dragScale, dragX, dragY, measureAvatar, onClose, player, winH, winW]);
+
+  // Hikâyeden başka bir ekrana yönlenirken (gönderi/reel linki veya profil):
+  // modal'ın ekranda asılı kalmaması ve arka planda video çalmaması için
+  // oynatıcıyı durdurur, modal'ı anında kapatır ve hedef rotaya gider.
+  const navigateAway = useCallback(
+    (action?: () => void) => {
+      try {
+        player.pause();
+      } catch {
+        // Oynatıcı zaten bırakılmış olabilir.
+      }
+      onClose();
+      action?.();
+    },
+    [onClose, player],
+  );
 
   // Bileşen `close` çağrılmadan sökülürse (ör. parent doğrudan kaldırırsa)
   // oynatıcı arka planda ses vermeye devam etmesin.
@@ -380,7 +500,7 @@ export function StoryViewer({
     imageElapsed.current = 0;
   }, [active?.id]);
   useEffect(() => {
-    if (!active || active.media_type !== 'image' || overlayOpen || paused) {
+    if (!active || active.media_type !== 'image' || overlayOpen || paused || !screenActive) {
       return;
     }
     const timer = setInterval(() => {
@@ -393,7 +513,7 @@ export function StoryViewer({
       }
     }, 80);
     return () => clearInterval(timer);
-  }, [active, advance, overlayOpen, paused]);
+  }, [active, advance, overlayOpen, paused, screenActive]);
 
   // Video playback. Kaynak değişimi replaceAsync ile geldiği için hazır olma
   // durumunu olay üzerinden bekleriz; aksi halde ilk kare oynamayabilir.
@@ -404,7 +524,7 @@ export function StoryViewer({
 
     const play = () => {
       try {
-        if (!player.playing && !overlayRef.current && !pausedRef.current) {
+        if (!player.playing && !overlayRef.current && !pausedRef.current && screenActiveRef.current) {
           player.play();
         }
       } catch {
@@ -426,13 +546,14 @@ export function StoryViewer({
     };
   }, [active, player]);
 
-  // Overlay (görüntüleyenler/menü) veya basılı tut açıkken video da duraklar.
+  // Overlay (görüntüleyenler/menü), basılı tut ya da sekme blur'da video
+  // da duraklar.
   useEffect(() => {
     if (!isVideo || !active) {
       return;
     }
     try {
-      if (overlayOpen || paused) {
+      if (overlayOpen || paused || !screenActive) {
         player.pause();
       } else if (!player.playing && !overlayRef.current && !pausedRef.current) {
         player.play();
@@ -440,7 +561,7 @@ export function StoryViewer({
     } catch {
       // Oynatıcı henüz hazır değilse statusChange olayı telafi eder.
     }
-  }, [active, isVideo, overlayOpen, paused, player]);
+  }, [active, isVideo, overlayOpen, paused, player, screenActive]);
 
   useEffect(() => {
     if (!isVideo) {
@@ -462,7 +583,10 @@ export function StoryViewer({
       return;
     }
     const deleted = active;
-    Alert.alert('Hikâyeyi sil', 'Bu hikâye kalıcı olarak silinecek.', [
+    Alert.alert(
+      'Hikâyeyi sil',
+      'Bu hikâye kalıcı olarak silinecek.',
+      [
       { text: 'Vazgeç', style: 'cancel' },
       {
         text: 'Sil',
@@ -476,11 +600,14 @@ export function StoryViewer({
                 next.add(deleted.id);
                 return next;
               });
-              // Kayıt silinse bile dosya depolamada kalırsa hikâye
-              // "platformdan kalkmamış" gibi görünür; en iyi çabayla temizle.
-              void removeMedia('stories', [deleted.media_path]).catch(() => {
-                // Depolama temizliği başarısız olsa da hikâye kaydı silindi.
-              });
+              // Yalnızca kendi yüklemelerimiz stories bucket'ındadır;
+              // paylaşılan içerik dosyaları orijinal sahibin alanındadır,
+              // onlara dokunulmaz.
+              if (!deleted.media_bucket || deleted.media_bucket === 'stories') {
+                void removeMedia('stories', [deleted.media_path]).catch(() => {
+                  // Depolama temizliği başarısız olsa da hikâye kaydı silindi.
+                });
+              }
               if (remaining.length === 0) {
                 // Grubun son hikâyesi silindi: akış bitmediyse sıradaki
                 // kişiye geç, yoksa kapat.
@@ -540,8 +667,11 @@ export function StoryViewer({
             return false;
           }
           panMode.current = 'vertical';
+          // Yukarı kaydırma her hikâyede yakala: kendi hikâyende izleyenler
+          // listesi, başkasının hikâyesinde yanıt inputu + klavye açılır.
+          // Yakalanmazsa jest TextInput'a düşüp istemsiz klavye açardı.
           if (gesture.dy < -25) {
-            return isMe;
+            return true;
           }
           if (gesture.dy <= 25) {
             return false;
@@ -560,12 +690,21 @@ export function StoryViewer({
           if (panMode.current === 'horizontal') {
             dragX.setValue(Math.max(0, gesture.dx));
           } else if (panMode.current === 'vertical') {
-            const dy = Math.max(0, gesture.dy);
-            dragY.setValue(dy);
-            // Parmak iki eksende de takip edilir: çapraz sürüklemede
-            // hikâye yana da kayar, kapanış avatar'a daha doğal uçar.
-            dragX.setValue(Math.max(-winW * 0.6, Math.min(winW * 0.6, gesture.dx)));
-            dragScale.setValue(Math.max(0.88, 1 - dy / (winH * 1.5)));
+            const dy = gesture.dy;
+            if (dy > 0) {
+              const pos = Math.max(0, dy);
+              dragY.setValue(pos);
+              // Parmak iki eksende de takip edilir: çapraz sürüklemede
+              // hikâye yana da kayar, kapanış avatar'a daha doğal uçar.
+              dragX.setValue(Math.max(-winW * 0.6, Math.min(winW * 0.6, gesture.dx)));
+              dragScale.setValue(Math.max(0.88, 1 - pos / (winH * 1.5)));
+            } else {
+              // Yukarı kaydırma jesti (görüntüleyenler kartı): kart yerinde
+              // kalır; parmağın yana savrulması hikâyeyi sallamasın.
+              dragY.setValue(0);
+              dragX.setValue(0);
+              dragScale.setValue(1);
+            }
           }
         },
         onPanResponderRelease: (_event, gesture) => {
@@ -593,9 +732,14 @@ export function StoryViewer({
               applyPaused(dragHold.current);
               dragHold.current = null;
             }
-            if (dy <= -50 && Math.abs(gesture.dx) <= 110 && isMe) {
+            if (dy <= -50 && Math.abs(gesture.dx) <= 110) {
               haptics.tap();
-              setShowViewers(true);
+              if (isMe) {
+                setShowViewers(true);
+              } else {
+                // Instagram'daki gibi yukarı kaydırma hızlı yanıt açar.
+                replyInputRef.current?.focus();
+              }
               return;
             }
             // Hızlı aşağı fiske de kapatır (mesafe eşiği kısa gelse bile).
@@ -683,7 +827,18 @@ export function StoryViewer({
 
   return (
     <>
-      <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={close}>
+      <Modal
+        visible
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {
+          if (showViewers && viewersRef.current?.handleBack()) {
+            return;
+          }
+          close();
+        }}
+      >
         <View style={styles.root} {...pan.panHandlers}>
           {/* Zemin ayrı katman: sağa kaydırırken solar, arkadaki akış
             boşluklardan görünür (beyaz flaş olmaz). */}
@@ -717,6 +872,30 @@ export function StoryViewer({
             )}
             <View style={styles.scrim} pointerEvents="none" />
 
+            {/* Metin katmanı: medya kutusuna göre normalize konum. */}
+            {active.overlay ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.storyOverlay,
+                  {
+                    left: `${active.overlay.x * 100}%`,
+                    top: `${active.overlay.y * 100}%`,
+                  },
+                ]}
+              >
+                <AppText
+                  variant="h3"
+                  color="#FFFFFF"
+                  align="center"
+                  numberOfLines={4}
+                  style={styles.storyOverlayText}
+                >
+                  {active.overlay.text}
+                </AppText>
+              </View>
+            ) : null}
+
             {/* Dokunma alanları header'dan ÖNCE çizilir ve header'ın altından
             başlar. Önceden sonra çiziliyorlardı: absolute konumlu bu iki alan
             üst çubuğun üzerine binince trash (sil) ve close (kapat)
@@ -730,6 +909,12 @@ export function StoryViewer({
               onLongPress={startPause}
               onPressOut={endPause}
               onPress={() => {
+                // Klavye açıkken boş alana dokunmak önce klavyeyi kapatır;
+                // hikâye bu dokunuşla atlamaz.
+                if (kbVisible) {
+                  Keyboard.dismiss();
+                  return;
+                }
                 if (!consumeLongPress()) {
                   advance(-1);
                 }
@@ -743,6 +928,10 @@ export function StoryViewer({
               onLongPress={startPause}
               onPressOut={endPause}
               onPress={() => {
+                if (kbVisible) {
+                  Keyboard.dismiss();
+                  return;
+                }
                 if (!consumeLongPress()) {
                   advance(1);
                 }
@@ -787,7 +976,9 @@ export function StoryViewer({
                   <View style={styles.headerText}>
                     <AppText variant="label" color="#FFFFFF" numberOfLines={1}>
                       {name}
-                      {activeGroup.is_verified ? ' ✓' : ''}
+                      {activeGroup.is_verified ? (
+                        <VerifiedBadge size={13} color="#FFFFFF" />
+                      ) : null}
                     </AppText>
                     <AppText variant="caption" color="rgba(255,255,255,0.7)">
                       {formatRelativeTr(active.created_at)}
@@ -813,7 +1004,57 @@ export function StoryViewer({
               </View>
             </View>
 
-            <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
+            {/* Yanıt gönderildiğinde görünen ve kaybolan şık bildirim */}
+            {replySuccess ? (
+              <View style={styles.replySuccessBanner}>
+                <Ionicons name="checkmark-circle" size={17} color="#22C55E" />
+                <AppText variant="caption" color="#FFFFFF" style={styles.replySuccessText}>
+                  Yanıt gönderildi
+                </AppText>
+              </View>
+            ) : null}
+
+            <Reanimated.View style={[styles.bottom, bottomPadStyle]}>
+              {active.link_id && active.link_kind ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    active.link_kind === 'reel' ? 'Reels videosunu aç' : 'Gönderiyi aç'
+                  }
+                  onPress={() => {
+                    haptics.tap();
+                    navigateAway(() => {
+                      router.push(
+                        (active.link_kind === 'reel'
+                          ? `/reel/${active.link_id}`
+                          : `/post/${active.link_id}`) as never,
+                      );
+                    });
+                  }}
+                  style={({ pressed }) => [
+                    styles.linkCard,
+                    { opacity: pressed ? 0.8 : 1 },
+                  ]}
+                >
+                  <View style={styles.linkCardIcon}>
+                    <Ionicons
+                      name={active.link_kind === 'reel' ? 'play' : 'document-text'}
+                      size={18}
+                      color="#FFFFFF"
+                    />
+                  </View>
+                  <View style={styles.linkCardText}>
+                    <AppText variant="label" color="#FFFFFF" numberOfLines={1}>
+                      {active.link_kind === 'reel' ? 'Reels videosu' : 'Gönderi'}
+                    </AppText>
+                    <AppText variant="caption" color="rgba(255,255,255,0.7)" numberOfLines={1}>
+                      Trabzone&apos;da görüntüle
+                    </AppText>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.7)" />
+                </Pressable>
+              ) : null}
+
               {active.caption ? (
                 <View style={styles.captionWrap}>
                   <AppText variant="body" color="#FFFFFF" align="center">
@@ -838,27 +1079,90 @@ export function StoryViewer({
                       {active.view_count ?? 0} görüntüleme
                     </AppText>
                   </Pressable>
+                  {(active.like_count ?? 0) > 0 ? (
+                    <View style={styles.ownerLikes}>
+                      <Ionicons name="heart" size={13} color="#FF4D6D" />
+                      <AppText variant="caption" color="rgba(255,255,255,0.85)">
+                        {active.like_count} beğeni
+                      </AppText>
+                    </View>
+                  ) : null}
                 </View>
               ) : (
-                <View style={styles.hintRow}>
-                  <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.7)" />
-                  <AppText variant="caption" color="rgba(255,255,255,0.7)">
-                    İlerlemek için dokun
-                  </AppText>
+                <View style={styles.replyRow}>
+                  <View style={styles.replyShell}>
+                    <TextInput
+                      ref={replyInputRef}
+                      value={reply}
+                      onChangeText={setReply}
+                      placeholder="Yanıtla..."
+                      placeholderTextColor="rgba(255,255,255,0.55)"
+                      style={styles.replyInput}
+                      returnKeyType="send"
+                      blurOnSubmit={false}
+                      editable={!replySending}
+                      onSubmitEditing={() => void sendReply()}
+                      onFocus={() => applyPaused(true)}
+                      onBlur={() => applyPaused(false)}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={active.liked ? 'Beğeniyi kaldır' : 'Hikâyeyi beğen'}
+                      onPress={() => {
+                        if (!likeStory.isPending) {
+                          haptics.tap();
+                          likeStory.mutate(active.id);
+                        }
+                      }}
+                      style={styles.replyHeart}
+                    >
+                      <Ionicons
+                        name={active.liked ? 'heart' : 'heart-outline'}
+                        size={20}
+                        color={active.liked ? '#FF4D6D' : 'rgba(255,255,255,0.75)'}
+                      />
+                    </Pressable>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Yanıtı gönder"
+                    onPress={() => void sendReply()}
+                    disabled={!reply.trim() || replySending}
+                    style={({ pressed }) => [
+                      styles.replySend,
+                      {
+                        backgroundColor: theme.colors.primary,
+                        opacity: !reply.trim() || replySending ? 0.4 : pressed ? 0.7 : 1,
+                      },
+                    ]}
+                  >
+                    {replySending ? (
+                      <ActivityIndicator size="small" color={theme.colors.onPrimary} />
+                    ) : (
+                      <Ionicons name="arrow-up" size={19} color={theme.colors.onPrimary} />
+                    )}
+                  </Pressable>
                 </View>
               )}
-            </View>
+            </Reanimated.View>
 
             {/* RN'de aynı anda tek Modal açılabildiği için görüntüleyenler
             listesi ve ⋯ menüsü ikinci Modal yerine bu pencerenin içine
             gömülü katmanlar olarak çizilir. */}
             {activeGroup.is_me && showViewers ? (
               <StoryViewersSheet
+                ref={viewersRef}
                 embedded
                 storyId={active.id}
                 visible={showViewers}
                 onClose={() => setShowViewers(false)}
-                onNavigate={close}
+                onNavigate={(action) => {
+                  if (onViewersProfile) {
+                    onViewersProfile(activeGroup, index, () => action?.());
+                  } else {
+                    navigateAway(action);
+                  }
+                }}
               />
             ) : null}
 
@@ -969,6 +1273,19 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: 'rgba(5,8,15,0.15)',
   },
+  storyOverlay: {
+    position: 'absolute',
+    transform: [{ translateX: '-50%' }, { translateY: '-50%' }],
+    maxWidth: '80%',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(9,14,28,0.35)',
+  },
+  storyOverlayText: {
+    textShadowColor: 'rgba(0,0,0,0.55)',
+    textShadowRadius: 8,
+  },
   // `zIndex`: absolute konumlu dokunma alanları web'de varsayılan olarak
   // normal akıştaki bu çubuğun üzerine boyanıyor; bu yüzden üst çubuk açıkça
   // bir kat yukarı alınır (aksi halde sil/kapat butonları tıklanamıyordu).
@@ -987,7 +1304,52 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, gap: 1 },
   prevZone: { position: 'absolute', left: 0, bottom: 110, width: '32%' },
   nextZone: { position: 'absolute', right: 0, bottom: 110, width: '68%' },
+  replySuccessBanner: {
+    alignSelf: 'center',
+    position: 'absolute',
+    top: 100,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: 'rgba(11, 16, 32, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    elevation: 8,
+    zIndex: 10,
+  },
+  replySuccessText: {
+    fontWeight: '600',
+  },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 20, gap: 12 },
+  linkCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    alignSelf: 'center',
+    maxWidth: 320,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.25)',
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  linkCardIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  linkCardText: { flex: 1, gap: 1 },
   captionWrap: {
     alignSelf: 'center',
     backgroundColor: 'rgba(9,14,28,0.55)',
@@ -997,6 +1359,52 @@ const styles = StyleSheet.create({
     maxWidth: '92%',
   },
   ownerBar: { gap: 10 },
+  ownerLikes: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+  },
+  replyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  // Sohbet kompozeriyle aynı geometri: hap kabuk + sağda kalp, ayrı
+  // dairesel primary gönder butonu.
+  replyShell: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 42,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    paddingLeft: 14,
+    paddingRight: 4,
+  },
+  replyInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 15,
+    paddingVertical: 9,
+    maxHeight: 110,
+  },
+  replyHeart: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  replySend: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   viewerButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1007,7 +1415,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 999,
   },
-  hintRow: { flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: 'center' },
   storyMenu: {
     position: 'absolute',
     left: 0,

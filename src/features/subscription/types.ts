@@ -63,4 +63,3 @@ export type SupporterStatus = {
 export const SUPPORTER_PRODUCT_ID = 'trabzone_destekci_monthly';
 export const SUPPORTER_PRICE_LABEL = '109,99 TL';
 export const SUPPORTER_PRICE_PER_MONTH = '109,99 TL / ay';
-export const TRIAL_DAYS = 14;

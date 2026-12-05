@@ -14,6 +14,7 @@ import Animated, {
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -24,6 +25,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar } from '@/components/ui';
+import { TagSuggest } from '@/features/tags/components/TagSuggest';
 import { MediaViewer, type ViewerMedia } from './MediaViewer';
 import { useComposerTextActions } from './use-composer-text-actions';
 import type { PostVisibility } from '@/features/feed/services/feed-service';
@@ -40,14 +42,16 @@ import { enqueueShare } from '@/features/share-center/share-runner';
 import { useShareCenter } from '@/features/share-center/share-store';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useReduceMotion } from '@/perf/use-reduce-motion';
 import { useSafetyState } from '@/features/safety/hooks/use-safety';
 import { useRouter } from '@/utils/router';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { VoicePostSheet } from '@/features/voice-post/VoicePostSheet';
 
 const MAX_MEDIA = 10;
-const MAX_BODY = 2000;
+const MAX_BODY = 4000;
 const DRAFT_PREFIX = 'trabzone.smartcomposer.draft.v1:';
 
 // Sırayla dönen teşvik metinleri: boş inputta kullanıcıyı yazmaya
@@ -162,7 +166,6 @@ export function SmartComposer({
   const router = useRouter();
   const reduceMotion = useReduceMotion();
   const { width: windowWidth } = useWindowDimensions();
-  const compactControls = windowWidth < 400;
   const { data: profile } = useMyProfile();
   const { data: safetyState } = useSafetyState();
 
@@ -202,6 +205,8 @@ export function SmartComposer({
   );
   // Teşvik metni dönüşümü: boşken placeholder'lar sırayla değişir.
   const [placeholderIndex, setPlaceholderIndex] = useState(0);
+  // Sesli gönderi sayfaya gitmez; kayıt/önizleme/paylaşım sheet'te yerinde olur.
+  const [voiceOpen, setVoiceOpen] = useState(false);
 
   // Mount'ta yumuşak giriş: kart hafif aşağıdan gelir.
   const enter = useSharedValue(reduceMotion ? 1 : 0);
@@ -214,9 +219,11 @@ export function SmartComposer({
   }));
 
   // Kartta dönen ışık süpürmesi: premium his, çok hafif.
+  const active = useScreenActive();
   const shine = useSharedValue(0);
   useEffect(() => {
-    if (reduceMotion) {
+    if (reduceMotion || !active) {
+      shine.value = 0;
       return;
     }
     shine.value = withRepeat(
@@ -224,7 +231,7 @@ export function SmartComposer({
       -1,
       false,
     );
-  }, [reduceMotion, shine]);
+  }, [reduceMotion, shine, active]);
   const shineStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: -160 + shine.value * (windowWidth + 200) }],
   }));
@@ -234,7 +241,7 @@ export function SmartComposer({
   const canShareEarly =
     !busy && Boolean(profile?.id) && (body.trim().length > 0 || assets.length > 0);
   useEffect(() => {
-    if (reduceMotion || !canShareEarly || busy) {
+    if (reduceMotion || !canShareEarly || busy || !active) {
       pulse.value = withTiming(1, { duration: 200 });
       return;
     }
@@ -243,12 +250,12 @@ export function SmartComposer({
       -1,
       true,
     );
-  }, [busy, canShareEarly, pulse, reduceMotion]);
+  }, [busy, canShareEarly, pulse, reduceMotion, active]);
   const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value }] }));
 
   // Placeholder döngüsü: yalnızca boşken anlamlı.
   useEffect(() => {
-    if (body.trim().length > 0 || inputFocused) {
+    if (body.trim().length > 0 || inputFocused || !active) {
       return;
     }
     const id = setInterval(
@@ -256,7 +263,7 @@ export function SmartComposer({
       PLACEHOLDER_MS,
     );
     return () => clearInterval(id);
-  }, [body, inputFocused]);
+  }, [body, inputFocused, active]);
 
   // state güncellemesi render sonrasına düşer; aynı karedeki çift
   // dokunuşu senkron ref ile de keseriz.
@@ -453,11 +460,16 @@ export function SmartComposer({
       multiple: false,
     });
     // Video önce kırpma ekranına düşer; kırpma ffmpeg ile gerçekten
-    // uygulanır (iOS allowsEditing Android'de çalışmaz).
+    // uygulanır (iOS allowsEditing Android'de çalışmaz). Web'de ffmpeg
+    // yoktur; video doğrudan eklenir.
     if (picked?.[0]?.mediaType === 'video') {
-      setTrimAsset(picked[0]);
+      if (Platform.OS === 'web') {
+        addPicked(picked);
+      } else {
+        setTrimAsset(picked[0]);
+      }
     }
-  }, [busy]);
+  }, [addPicked, busy]);
 
   const removeAsset = useCallback(
     (key: string) => {
@@ -503,7 +515,6 @@ export function SmartComposer({
             fileSize: asset.fileSize ?? null,
           })),
           placeTag: null,
-          matchTag: null,
         },
         title: trimmed.split('\n')[0]?.slice(0, 80) ?? '',
         thumbnailUri: assets[0]?.thumbnailUri ?? assets[0]?.uri ?? null,
@@ -637,30 +648,56 @@ export function SmartComposer({
             },
           ]}
         >
-          {/* Basılı tut menüsü (yapıştır/kopyala) TextInput'un native
-              jestleriyle çakışmasın diye ayrı Pressable katmanında. */}
-          <Pressable onLongPress={textActions.onLongPress} delayLongPress={350}>
-            <TextInput
-              value={body}
-              onChangeText={setBody}
-              placeholder={PLACEHOLDERS[placeholderIndex]}
-              placeholderTextColor={theme.colors.textTertiary}
-              multiline
-              maxLength={MAX_BODY}
-              editable={!busy}
-              blurOnSubmit={false}
-              selection={textActions.selection}
-              onSelectionChange={textActions.onSelectionChange}
-              style={[styles.input, { color: theme.colors.text }]}
-              onFocus={() => {
-                setInputFocused(true);
-                // Klavye açılınca başlık/medya listesiyle composer görünür
-                // kalsın diye liste başa kayar.
-                onFocusRequest?.();
-              }}
-              onBlur={() => setInputFocused(false)}
-            />
-          </Pressable>
+          {(() => {
+            const input = (
+              <TextInput
+                value={body}
+                onChangeText={setBody}
+                placeholder={PLACEHOLDERS[placeholderIndex]}
+                placeholderTextColor={theme.colors.textTertiary}
+                multiline
+                maxLength={MAX_BODY}
+                editable={!busy}
+                // Native'de basılı tut sisteme ait düzenleme menüsünü (Kopyala/
+                // Yapıştır/Tümünü Seç) açar; web'de tarayıcı menüsü olmadığı
+                // için özel Pressable menüsü devrede kalır.
+                contextMenuHidden={Platform.OS === 'web'}
+                blurOnSubmit={false}
+                selection={textActions.selection}
+                onSelectionChange={textActions.onSelectionChange}
+                style={[styles.input, { color: theme.colors.text }]}
+                onFocus={() => {
+                  setInputFocused(true);
+                  // Klavye açılınca başlık/medya listesiyle composer görünür
+                  // kalsın diye liste başa kayar.
+                  onFocusRequest?.();
+                }}
+                onBlur={() => setInputFocused(false)}
+              />
+            );
+            return Platform.OS === 'web' ? (
+              <Pressable onLongPress={textActions.onLongPress} delayLongPress={350}>
+                {input}
+              </Pressable>
+            ) : (
+              input
+            );
+          })()}
+
+          {/* Odak koşuluna bağlama: satıra dokununca input blur olur ve panel
+              jest tamamlanmadan unmount olur; onPress iptal edilir, seçim
+              metne hiç eklenmez. Token yoksa bileşen zaten null döner. */}
+          <TagSuggest
+            body={body}
+            cursor={textActions.selection.start}
+            onPick={({ start, text }) => {
+              const caret = textActions.selection.start;
+              const next = (body.slice(0, start) + text + body.slice(caret)).slice(0, MAX_BODY);
+              const nextCaret = Math.min(start + text.length, next.length);
+              setBody(next);
+              textActions.setSelection({ start: nextCaret, end: nextCaret });
+            }}
+          />
 
           {body.length > 0 && !busy ? (
             <View style={styles.charCountRow}>
@@ -687,12 +724,7 @@ export function SmartComposer({
                 { opacity: pressed || busy ? 0.55 : 1 },
               ]}
             >
-              <Ionicons name="images-outline" size={17} color={theme.colors.primaryDeep} />
-              {compactControls ? null : (
-                <AppText variant="caption" color="primaryDeep" style={styles.controlLabel}>
-                  Galeri
-                </AppText>
-              )}
+              <Ionicons name="images-outline" size={19} color={theme.colors.primaryDeep} />
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -706,12 +738,7 @@ export function SmartComposer({
                 { opacity: pressed || busy ? 0.55 : 1 },
               ]}
             >
-              <Ionicons name="videocam-outline" size={18} color={theme.colors.accent} />
-              {compactControls ? null : (
-                <AppText variant="caption" color="accent" style={styles.controlLabel}>
-                  Video
-                </AppText>
-              )}
+              <Ionicons name="videocam-outline" size={20} color={theme.colors.accent} />
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -725,12 +752,24 @@ export function SmartComposer({
                 { opacity: pressed || busy ? 0.55 : 1 },
               ]}
             >
-              <Ionicons name="camera-outline" size={18} color={theme.colors.text} />
-              {compactControls ? null : (
-                <AppText variant="caption" color="text" style={styles.controlLabel}>
-                  Kamera
-                </AppText>
-              )}
+              <Ionicons name="camera-outline" size={20} color={theme.colors.text} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Sesli gönderi kaydet"
+              onPress={() => {
+                haptics.tap();
+                setVoiceOpen(true);
+              }}
+              disabled={busy}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.controlButton,
+                { backgroundColor: theme.colors.primarySoft },
+                { opacity: pressed || busy ? 0.55 : 1 },
+              ]}
+            >
+              <Ionicons name="mic-outline" size={20} color={theme.colors.primaryDeep} />
             </Pressable>
 
             <View style={styles.flex} />
@@ -875,6 +914,7 @@ export function SmartComposer({
           />
         ) : null}
       </Modal>
+      {voiceOpen ? <VoicePostSheet onClose={() => setVoiceOpen(false)} /> : null}
     </Animated.View>
   );
 }
@@ -1011,6 +1051,7 @@ const styles = StyleSheet.create({
     maxHeight: 120,
     padding: 0,
     textAlignVertical: 'top',
+    includeFontPadding: false,
   },
   controlsDivider: { height: StyleSheet.hairlineWidth, marginTop: 2 },
   controlsRow: {
@@ -1024,14 +1065,12 @@ const styles = StyleSheet.create({
   charCountRow: { flexDirection: 'row', justifyContent: 'flex-end' },
   charCount: { fontVariant: ['tabular-nums'] },
   controlButton: {
-    flexDirection: 'row',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
-    gap: 5,
-    height: 34,
-    borderRadius: 17,
-    paddingHorizontal: 12,
+    justifyContent: 'center',
   },
-  controlLabel: { fontSize: 11, fontWeight: '600' },
   shareButton: {
     minWidth: 78,
     height: 38,

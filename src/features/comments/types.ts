@@ -1,5 +1,4 @@
-/** `match`: Maç Arenası yorumları; content_id = sports_fixtures.uid. */
-export type CommentContentType = 'post' | 'reel' | 'match';
+export type CommentContentType = 'post' | 'reel';
 
 export type CommentMediaItem = {
   id: string;
@@ -36,6 +35,8 @@ export type CommentNode = {
   author_is_verified: boolean;
   author_is_supporter?: boolean;
   author_is_founder?: boolean;
+  /** Platform yetkilisi (moderatör/yönetici) — rozet backend doğrular. */
+  author_is_staff?: boolean;
   media: CommentMediaItem[];
   replies: CommentNode[];
 };
@@ -56,6 +57,29 @@ export type CommentPage = {
 };
 
 export type CommentSort = 'supporters' | 'newest';
+
+export type ThreadShareAuthor = {
+  id: string;
+  username: string;
+  display_name: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  is_verified: boolean;
+};
+
+export type ThreadShare = {
+  context: { kind: 'post' | 'reel'; title: string; subtitle?: string; route: string };
+  root_id: string;
+  items: {
+    id: string;
+    body: string;
+    created_at: string;
+    like_count: number;
+    is_root: boolean;
+    author: ThreadShareAuthor | null;
+  }[];
+};
 
 export const commentQueryKeys = {
   list: (contentType: CommentContentType, contentId: string, sort: CommentSort = 'supporters') =>

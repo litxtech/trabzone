@@ -1,17 +1,26 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useCallback, useRef } from 'react';
 import { useRouter } from '@/utils/router';
-import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Card, IconButton, Screen } from '@/components/ui';
-import { useAdminMe } from '@/features/admin/hooks/use-admin';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
+import { useNewsCanReview } from '@/features/live-news/hooks/use-live-news';
 import { usePollsCanManage } from '@/features/polls/hooks/use-polls';
 import { accountEmailDisplay } from '@/features/auth/account-email';
 import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import {
+  APP_STORE_URL,
+  PLAY_STORE_URL,
+} from '@/features/navigation/drawer-menu';
 import { useRideProfile } from '@/features/ride/hooks/use-ride';
 import { isIdentityVerified } from '@/features/ride/utils/identity';
 import { SUPPORT_EMAIL } from '@/features/safety/constants';
+import { siteBase } from '@/features/share/links';
+import { shareContent } from '@/features/share/share-action';
+import { haptics } from '@/utils/haptics';
 import { useAuthStore, useSession } from '@/stores/auth-store';
 import { useSettingsStore, type ThemeMode } from '@/stores/settings-store';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -22,6 +31,18 @@ const THEME_LABEL: Record<ThemeMode, string> = {
   dark: 'Koyu',
 };
 
+const SHARE_MESSAGE =
+  'Trabzon ve Karadeniz artık cebinde!\n\n' +
+  'Trabzone ile şehrindeki gelişmeleri takip et, paylaşım yap, yeni insanlarla ' +
+  "tanış ve Karadeniz'in gündeminden haberdar ol.\n\n" +
+  'Sen de Trabzone’a katıl!';
+
+const SHARE_URL = Platform.select({
+  ios: APP_STORE_URL,
+  android: PLAY_STORE_URL,
+  default: `${siteBase()}/`,
+});
+
 export default function SettingsScreen() {
   const { theme } = useTheme();
   const router = useRouter();
@@ -31,13 +52,29 @@ export default function SettingsScreen() {
   const { data: profile } = useMyProfile();
   const rideProfile = useRideProfile();
   const pendingRequests = useIncomingFriendRequestCount();
-  const adminMe = useAdminMe();
-  const canReviewNews =
-    adminMe.data?.is_admin === true &&
-    (adminMe.data.permissions ?? []).includes('news.view');
+  const newsReview = useNewsCanReview();
+  const canReviewNews = newsReview.data === true;
   const pollsManage = usePollsCanManage();
   const canManagePolls = pollsManage.data === true;
   const identityApproved = isIdentityVerified(rideProfile.data);
+  // Native paylaşım sayfası açıkken ikinci bir tanesinin açılmasını engeller.
+  const shareOpen = useRef(false);
+  const shareApp = useCallback(() => {
+    if (shareOpen.current) {
+      return;
+    }
+    shareOpen.current = true;
+    haptics.tap();
+    void shareContent({
+      title: "Trabzone'u paylaş",
+      message: SHARE_MESSAGE,
+      url: SHARE_URL,
+    }).finally(() => {
+      shareOpen.current = false;
+    });
+  }, []);
+  // `social.mentions` kapalıysa etiket satırı gösterilmez (gizlilik sayfasıyla aynı kural).
+  const mentionsOn = useFeature('social.mentions');
 
   const fullName = profile ? `${profile.first_name} ${profile.last_name}`.trim() : 'Trabzone üyesi';
   const emailDisplay = accountEmailDisplay(session?.user.email);
@@ -107,10 +144,31 @@ export default function SettingsScreen() {
           />
           <Divider />
           <SettingRow
+            icon="time-outline"
+            label="İşlem geçmişim"
+            value="Kullanım süresi + PDF veri"
+            onPress={() => router.push('/settings/activity-history' as never)}
+          />
+          <Divider />
+          <SettingRow
+            icon="cloud-download-outline"
+            label="Veri talepleri"
+            value="KVKK · hesap verisi"
+            onPress={() => router.push('/settings/data-requests' as never)}
+          />
+          <Divider />
+          <SettingRow
             icon="shield-checkmark-outline"
             label="Doğrulamalar"
             value={identityApproved ? 'Kimlik onaylı' : 'Kimlik doğrula'}
             onPress={() => router.push('/settings/verifications' as never)}
+          />
+          <Divider />
+          <SettingRow
+            icon="ribbon-outline"
+            label="Doğrulama rozetleri"
+            value="Rozetlerini yönet"
+            onPress={() => router.push('/settings/badges')}
           />
           <Divider />
           <SettingRow
@@ -152,12 +210,23 @@ export default function SettingsScreen() {
             value={pendingRequests > 0 ? `${pendingRequests} istek` : undefined}
             onPress={() => router.push('/settings/friends')}
           />
+          {mentionsOn ? (
+            <>
+              <Divider />
+              <SettingRow
+                icon="at-outline"
+                label="Etiketler"
+                value="Seni etiketleyenler"
+                onPress={() => router.push('/settings/mentions' as never)}
+              />
+            </>
+          ) : null}
           <Divider />
           <SettingRow
             icon="heart-outline"
-            label="Üyeliğim"
-            value="Trabzone Destekçisi"
-            onPress={() => router.push('/settings/membership' as never)}
+            label="Aboneliğim"
+            value="Abonelik"
+            onPress={() => router.push('/subscription' as never)}
           />
         </Card>
       </View>
@@ -262,6 +331,34 @@ export default function SettingsScreen() {
           </Card>
         </View>
       ) : null}
+
+      <View style={styles.section}>
+        <AppText variant="overline" color="textTertiary" style={styles.sectionTitle}>
+          UYGULAMA
+        </AppText>
+        <Card padding={0}>
+          <SettingRow
+            icon="share-social-outline"
+            label="Arkadaşlarınla paylaş"
+            value="Davet et"
+            onPress={shareApp}
+          />
+          <Divider />
+          <SettingRow
+            icon="logo-apple-appstore"
+            label="App Store"
+            value="Değerlendir"
+            onPress={() => void Linking.openURL(APP_STORE_URL).catch(() => undefined)}
+          />
+          <Divider />
+          <SettingRow
+            icon="logo-google-playstore"
+            label="Google Play"
+            value="Değerlendir"
+            onPress={() => void Linking.openURL(PLAY_STORE_URL).catch(() => undefined)}
+          />
+        </Card>
+      </View>
 
       <View style={styles.section}>
         <AppText variant="overline" color="textTertiary" style={styles.sectionTitle}>

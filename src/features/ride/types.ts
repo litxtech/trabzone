@@ -508,30 +508,6 @@ export type RideFavorite = {
   created_at: string;
 };
 
-export type RideRecurring = {
-  id: string;
-  role: 'driver' | 'passenger';
-  scope: RideScope;
-  origin_label: string;
-  origin_city: string;
-  dest_label: string;
-  dest_city: string;
-  weekdays: number[];
-  depart_time: string;
-  return_time: string | null;
-  seats: number;
-  price_per_seat_cents: number | null;
-  preferences: RidePreferences;
-  is_active: boolean;
-  paused_dates: string[];
-  paused_until: string | null;
-  vehicle_id: string | null;
-  luggage: string;
-  booking_mode: RideBookingMode;
-  visibility: RideVisibility;
-  created_at: string;
-};
-
 export type EmergencyContact = {
   id: string;
   name: string;
@@ -662,7 +638,6 @@ export type RideAdminOverview = {
     verified_members: number;
     approved_drivers: number;
     vehicles_approved: number;
-    recurring_active: number;
   };
   config: {
     card_payments_enabled: boolean;
@@ -691,7 +666,6 @@ export type RideAdminOffer = {
   booking_mode: RideBookingMode;
   visibility: RideVisibility;
   route_mode: RideRouteMode;
-  recurring_id: string | null;
   created_at: string;
   driver: RideDriverPublic & { identity_status?: string; driver_status?: string };
   vehicle: { id: string; make: string; model: string; year: number; plate: string; status: string };
@@ -1014,30 +988,3 @@ export type RideAdminReview = {
   };
 };
 
-export type RideAdminRecurring = {
-  id: string;
-  role: 'driver' | 'passenger';
-  scope: RideScope;
-  origin_label: string;
-  origin_city: string;
-  dest_label: string;
-  dest_city: string;
-  weekdays: number[];
-  depart_time: string;
-  return_time: string | null;
-  seats: number;
-  price_per_seat_cents: number | null;
-  is_active: boolean;
-  paused_dates: string[];
-  paused_until: string | null;
-  created_at: string;
-  user: {
-    id: string;
-    username: string;
-    first_name: string | null;
-    last_name: string | null;
-    identity_status?: string;
-    driver_status?: string;
-  };
-  generated_offers: number;
-};

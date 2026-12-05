@@ -7,16 +7,22 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useTheme } from '@/theme/ThemeProvider';
 
 /** Yükleme sırasında içerik yüksekliğini taklit eden hafif iskelet. */
 export function CommentSkeleton({ rows = 5 }: { rows?: number }) {
   const { theme } = useTheme();
+  const active = useScreenActive();
   const pulse = useSharedValue(0.45);
 
   useEffect(() => {
+    if (!active) {
+      pulse.value = 0.45;
+      return;
+    }
     pulse.value = withRepeat(withTiming(1, { duration: 720 }), -1, true);
-  }, [pulse]);
+  }, [pulse, active]);
 
   const style = useAnimatedStyle(() => ({ opacity: pulse.value }));
   const block = (width: number | `${number}%`, height: number) => (

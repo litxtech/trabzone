@@ -34,6 +34,8 @@ export default function AppearanceScreen() {
   const router = useRouter();
   const hapticsEnabled = useSettingsStore((state) => state.hapticsEnabled);
   const setHapticsEnabled = useSettingsStore((state) => state.setHapticsEnabled);
+  const showVerifiedBadges = useSettingsStore((state) => state.showVerifiedBadges);
+  const setShowVerifiedBadges = useSettingsStore((state) => state.setShowVerifiedBadges);
 
   const { icon, supported, setIcon, isSaving } = useAppIcon();
   const [iconError, setIconError] = useState<string | null>(null);
@@ -249,6 +251,55 @@ export default function AppearanceScreen() {
                   {
                     backgroundColor: theme.colors.onPrimary,
                     transform: [{ translateX: hapticsEnabled ? 16 : 0 }],
+                  },
+                ]}
+              />
+            </View>
+          </Pressable>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityState={{ checked: showVerifiedBadges }}
+            accessibilityLabel="Doğrulama rozetleri"
+            onPress={() => {
+              haptics.selection();
+              setShowVerifiedBadges(!showVerifiedBadges);
+            }}
+            style={({ pressed }) => [
+              styles.option,
+              {
+                borderTopWidth: StyleSheet.hairlineWidth,
+                borderTopColor: theme.colors.divider,
+              },
+              { backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent' },
+            ]}
+          >
+            <View style={[styles.optionIcon, { backgroundColor: theme.colors.primarySoft }]}>
+              <Ionicons
+                name="checkmark-circle"
+                size={18}
+                color={theme.colors.primaryDeep}
+              />
+            </View>
+            <View style={styles.optionText}>
+              <AppText variant="bodyStrong">Doğrulama rozetleri</AppText>
+              <AppText variant="caption" color="textSecondary">
+                Doğrulanmış hesap ve mekan rozetlerini her yerde göster
+              </AppText>
+            </View>
+            <View
+              style={[
+                styles.switchTrack,
+                {
+                  backgroundColor: showVerifiedBadges ? theme.colors.primary : theme.colors.borderStrong,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.switchThumb,
+                  {
+                    backgroundColor: theme.colors.onPrimary,
+                    transform: [{ translateX: showVerifiedBadges ? 16 : 0 }],
                   },
                 ]}
               />

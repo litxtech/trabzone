@@ -10,7 +10,8 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
+import { router } from '@/utils/router';
 import * as Haptics from 'expo-haptics';
 
 import { AppText } from '@/components/ui/AppText';
@@ -204,7 +205,9 @@ export default function ChatThemeScreen() {
       }
       const uploaded = await uploadMedia({
         bucket: 'posts',
-        folder: `chat-themes/${user.id}`,
+        // r2-sign sahiplik kontrolü ilk yol parçasının uid olmasını şart
+        // koşar; alt klasör yazılamaz.
+        folder: user.id,
         uri: asset.uri,
         mime: asset.mimeType,
         fileName: asset.fileName ?? 'chat-theme.jpg',

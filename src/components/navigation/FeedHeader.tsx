@@ -1,7 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar, BrandWordmark } from '@/components/ui';
@@ -12,7 +17,6 @@ import { useDrawer } from '@/features/navigation/drawer-context';
 import { useUnreadNotifications } from '@/features/notifications/hooks/use-notifications';
 import { ShareStatusButton } from '@/features/share-center/components/ShareStatusButton';
 import { useTheme } from '@/theme/ThemeProvider';
-import { TrabzoneMessageIcon } from './tab-icons';
 import { WeatherPeek } from '@/features/weather/components/WeatherPeek';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
@@ -79,7 +83,12 @@ const HeaderAction = memo(function HeaderAction({
             },
           ]}
         >
-          <AppText variant="caption" color="#FFFFFF" allowFontScaling={false} style={styles.badgeText}>
+          <AppText
+            variant="caption"
+            color="#FFFFFF"
+            allowFontScaling={false}
+            style={styles.badgeText}
+          >
             {badge > 99 ? '99+' : badge}
           </AppText>
         </View>
@@ -89,9 +98,10 @@ const HeaderAction = memo(function HeaderAction({
 });
 
 /**
- * Mesajlar butonu: Trabzone'un özel çift balon ikonu. Okunmamış sayı
- * arttığında (yeni mesaj) ikona tek seferlik, kısa bir "nabız" ölçeği
- * uygulanır — sürekli titreşim yok.
+ * Mesajlar butonu: Instagram DM çizgisinde ince çizgili paper-plane
+ * outline — zemin/chip yok, diğer başlık ikonlarıyla aynı dilde.
+ * Okunmamış sayı arttığında (yeni mesaj) ikona tek seferlik, kısa bir
+ * "nabız" ölçeği uygulanır — sürekli titreşim yok.
  */
 const MessagesHeaderAction = memo(function MessagesHeaderAction({
   badge,
@@ -123,11 +133,7 @@ const MessagesHeaderAction = memo(function MessagesHeaderAction({
       onPress={onPress}
       iconElement={
         <Animated.View style={pulseStyle}>
-          <TrabzoneMessageIcon
-            size={ICON_SIZE + 1}
-            color={theme.colors.text}
-            bg={theme.colors.background}
-          />
+          <Ionicons name="paper-plane-outline" size={ICON_SIZE + 1} color={theme.colors.text} />
         </Animated.View>
       }
     />
@@ -137,9 +143,10 @@ const MessagesHeaderAction = memo(function MessagesHeaderAction({
 /**
  * Ana sosyal akisin kompakt premium basligi.
  *
- * Sol: hamburger + "trabzone." markasi. Sag: arama, mesajlar, bildirimler.
+ * Sol: hamburger + "trabzone." markasi. Sag: mesajlar, bildirimler.
  * Yolculuk ve harita buradan kaldirildi; ikisi de sol menude (DrawerMenu) ve
- * arama ekranindaki kesif kisayollarinda yer aliyor.
+ * arama ekranindaki kesif kisayollarinda yer aliyor. Arama da kaldi:
+ * Keşfet sekmesi ayni isi goruyor.
  *
  * Okunmamis sayilari yalnizca bu bilesen abone olur. Akis ekrani her 30 sn'de
  * bir yeniden cizilmez; FlashList kaydirma konumu korunur.
@@ -158,10 +165,6 @@ export const FeedHeader = memo(function FeedHeader() {
     ? `${profile.first_name} ${profile.last_name}`.trim() || profile.username
     : 'Profil';
 
-  const openSearch = useCallback(() => {
-    router.push('/search' as never);
-  }, [router]);
-
   const openMessages = useCallback(() => {
     router.push('/messages' as never);
   }, [router]);
@@ -177,7 +180,6 @@ export const FeedHeader = memo(function FeedHeader() {
       return;
     }
     const timer = setTimeout(() => {
-      router.prefetch('/search' as never);
       router.prefetch('/messages' as never);
       router.prefetch('/notifications' as never);
     }, 600);
@@ -212,17 +214,13 @@ export const FeedHeader = memo(function FeedHeader() {
               haptics.tap();
               setWeatherOpen(true);
             }}
-            style={({ pressed }) => [
-              styles.brandPress,
-              pressed ? styles.actionPressed : null,
-            ]}
+            style={({ pressed }) => [styles.brandPress, pressed ? styles.actionPressed : null]}
           >
             <BrandWordmark size={BRAND_SIZE} live />
           </Pressable>
         </View>
 
         <View style={styles.actions}>
-          <HeaderAction icon="search-outline" label="Ara" onPress={openSearch} />
           <ShareStatusButton />
           <MessagesHeaderAction badge={unreadMessages} onPress={openMessages} />
           <HeaderAction

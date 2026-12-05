@@ -1,5 +1,7 @@
 import { registerGlobals, setLogLevel } from '@livekit/react-native';
 
+import { installLiveKitLogFilter } from '@/utils/livekit-log-filter';
+
 type WebRTCLoggerStatic = { ROOT_PREFIX: string; enable(namespaces: string): void };
 
 let registered = false;
@@ -12,6 +14,7 @@ export function setupLiveKitGlobals() {
   if (registered) return;
   registered = true;
   registerGlobals();
+  installLiveKitLogFilter();
   setLogLevel('warn');
   // Paket Logger'ı dışa aktarmıyor ve tipleri `debug` bildirimi istiyor; bu yüzden require.
   // eslint-disable-next-line @typescript-eslint/no-require-imports

@@ -15,13 +15,16 @@ export type NotificationKind =
   | 'system'
   | 'mention'
   | 'earthquake'
-  | 'sports'
   | 'ride'
   | 'pharmacy'
   | 'admin_new_user'
   | 'admin_daily_signups'
   | 'new_member'
-  | 'new_member_digest';
+  | 'new_member_digest'
+  | 'community'
+  | 'community_post'
+  | 'konsey_join'
+  | 'konsey_hot';
 
 export type AppNotification = {
   id: string;

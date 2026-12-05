@@ -20,7 +20,6 @@ import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 import { useSubscriptionStore } from '@/features/subscription/subscription-store';
 import {
   SUPPORTER_PRICE_LABEL,
-  TRIAL_DAYS,
   type SubscriptionHistoryItem,
   type SubscriptionInfo,
   type SupporterStatus,
@@ -121,7 +120,7 @@ export default function MembershipScreen() {
           size={20}
           onPress={() => router.back()}
         />
-        <AppText variant="h3">Üyelik Merkezi</AppText>
+        <AppText variant="h3">Abonelik</AppText>
         <View style={styles.headerSpacer} />
       </View>
 
@@ -171,7 +170,6 @@ export default function MembershipScreen() {
               </Animated.View>
               <Animated.View entering={FadeInDown.duration(420).delay(220)}>
                 <PriceCard
-                  status={status}
                   displayPrice={displayPrice}
                   onJoin={() => router.push('/subscription' as never)}
                 />
@@ -255,7 +253,7 @@ export default function MembershipScreen() {
   );
 }
 
-/** Üst üyelik kimliği: gradient zemin, nabız atan amblem, durum ve rozet önizlemesi. */
+/** Üst abonelik kimliği: gradient zemin, nabız atan amblem, durum ve rozet önizlemesi. */
 function HeroCard({ status }: { status: SupporterStatus | null }) {
   const { theme } = useTheme();
   const { data: profile } = useMyProfile();
@@ -267,8 +265,8 @@ function HeroCard({ status }: { status: SupporterStatus | null }) {
     : isSupporter
       ? status?.status === 'canceled'
         ? 'Dönem sonuna kadar aktif'
-        : 'Aktif destekçi'
-      : 'Henüz destekçi değil';
+        : 'Aktif abone'
+      : 'Henüz abone değil';
 
   const avatarUrl = mediaPublicUrl('avatar', profile?.avatar_path);
   const displayName = profile
@@ -298,7 +296,7 @@ function HeroCard({ status }: { status: SupporterStatus | null }) {
         </View>
 
         <AppText variant="h1" color="#FFFFFF" style={styles.heroTitle}>
-          Trabzone Destekçisi
+          Abonelik
         </AppText>
         <AppText variant="body" color="rgba(255,255,255,0.82)" style={styles.heroSub}>
           Bu şehrin dijital geleceğine sen de katkıda bulun.
@@ -338,7 +336,7 @@ function HeroCard({ status }: { status: SupporterStatus | null }) {
   );
 }
 
-/** Nabız atan kalp amblemi — üyelik kimliğinin canlı işareti. */
+/** Nabız atan kalp amblemi — abonelik kimliğinin canlı işareti. */
 function HeroEmblem() {
   const pulse = useSharedValue(0);
 
@@ -409,7 +407,7 @@ function PrivilegesGrid() {
   return (
     <View style={styles.privWrap}>
       <AppText variant="overline" color="textTertiary" style={styles.sectionTitle}>
-        DESTEKÇİ AYRICALIKLARI
+        ABONELİK AYRICALIKLARI
       </AppText>
       <View style={styles.privGrid}>
         {PRIVILEGES.map((item) => (
@@ -456,7 +454,7 @@ function CompareCard() {
             Ücretsiz
           </AppText>
           <AppText variant="caption" color="primaryDeep" style={styles.compareCell}>
-            Destekçi
+            Abone
           </AppText>
         </View>
         {rows.map((row, index) => (
@@ -501,19 +499,15 @@ function CompareCell({ value, active }: { value: boolean; active: boolean }) {
   );
 }
 
-/** Fiyat + deneme koşulları + ana CTA. */
+/** Fiyat + yenileme koşulları + ana CTA. */
 function PriceCard({
-  status,
   displayPrice,
   onJoin,
 }: {
-  status: SupporterStatus | null;
   displayPrice: string;
   onJoin: () => void;
 }) {
-  const { theme } = useTheme();
   const isWeb = Platform.OS === 'web';
-  const trialUsed = Boolean(status?.trial_started_at);
 
   return (
     <View style={styles.sectionFlush}>
@@ -528,19 +522,9 @@ function PriceCard({
               </AppText>
             </View>
           </View>
-          {!trialUsed ? (
-            <View style={[styles.trialPill, { backgroundColor: theme.colors.primarySoft }]}>
-              <Ionicons name="gift-outline" size={13} color={theme.colors.primaryDeep} />
-              <AppText variant="caption" color="primaryDeep" style={{ fontWeight: '700' }}>
-                {TRIAL_DAYS} gün ücretsiz
-              </AppText>
-            </View>
-          ) : null}
         </View>
         <AppText variant="caption" color="textSecondary" style={styles.priceNote}>
-          {trialUsed
-            ? `Abonelik aylık ${displayPrice} olarak yenilenir; iptal edersen mevcut dönem sonuna kadar hakların korunur.`
-            : `İlk ${TRIAL_DAYS} gün ücretsiz dene — deneme bitiminde otomatik ücret alınmaz. Devam etmek için aboneliğini ayrıca başlatırsın; aylık ${displayPrice}, istediğin zaman mağazadan iptal edebilirsin.`}
+          Abonelik aylık {displayPrice} olarak yenilenir; iptal edersen mevcut dönem sonuna kadar hakların korunur.
         </AppText>
         {isWeb ? (
           <AppText variant="caption" color="textSecondary" align="center">
@@ -548,7 +532,7 @@ function PriceCard({
           </AppText>
         ) : null}
         <Button
-          label="Trabzone’u Destekle"
+          label="Abone Ol"
           variant="primary"
           size="lg"
           disabled={isWeb}
@@ -559,7 +543,7 @@ function PriceCard({
   );
 }
 
-/** Üye yolculuğu: dairesel sayaç + zaman çizgisi + üyelik detayları. */
+/** Üye yolculuğu: dairesel sayaç + zaman çizgisi + abonelik detayları. */
 function JourneyCard({
   status,
   subscription,
@@ -573,7 +557,7 @@ function JourneyCard({
 }) {
   const { theme } = useTheme();
   const isTrial = Boolean(status?.is_trial);
-  // Deneme mağaza aboneliği değildir; ücretli üyelik satırları yalnızca
+  // Deneme mağaza aboneliği değildir; ücretli abonelik satırları yalnızca
   // gerçek abonelik varken gösterilir.
   const autoRenew =
     !isTrial && subscription?.auto_renew !== false && status?.status !== 'canceled';
@@ -596,12 +580,12 @@ function JourneyCard({
     ? 'gün deneme hakkın kaldı'
     : autoRenew
       ? 'gün sonra yenilenir'
-      : 'gün üyeliğin sürer';
+      : 'gün aboneliğin sürer';
   const journeyEndLabel = isTrial
     ? 'deneme bitişi'
     : autoRenew
       ? 'sonraki yenileme'
-      : 'üyelik bitişi';
+      : 'abonelik bitişi';
 
   const rows: { label: string; value: string }[] = [];
   if (isTrial && status?.trial_ends_at) {
@@ -609,11 +593,11 @@ function JourneyCard({
     rows.push({ label: 'Deneme bitişi', value: formatDateTr(status.trial_ends_at) });
   }
   if (!isTrial && subscription?.started_at) {
-    rows.push({ label: 'Üyelik başlangıcı', value: formatDateTr(subscription.started_at) });
+    rows.push({ label: 'Abonelik başlangıcı', value: formatDateTr(subscription.started_at) });
   }
   if (!isTrial && periodEnd) {
     rows.push({
-      label: autoRenew ? 'Sonraki yenileme' : 'Üyelik bitişi',
+      label: autoRenew ? 'Sonraki yenileme' : 'Abonelik bitişi',
       value: `${formatDateTr(periodEnd)} · ${displayPrice}`,
     });
   }
@@ -668,7 +652,7 @@ function JourneyCard({
             ? `Deneme ${formatDateTr(endIso)} tarihinde sona erer. Bu süre boyunca ücret alınmaz ve ödeme otomatik başlamaz; devam etmek istersen dilediğin zaman abone olabilirsin.`
             : autoRenew
               ? `Aboneliğin ${formatDateTr(periodEnd)} tarihinde ${displayPrice} tutarında yenilenir.`
-              : 'Otomatik yenileme kapalı; üyeliğin bitiş tarihinde yenilenmez.'}
+              : 'Otomatik yenileme kapalı; aboneliğin bitiş tarihinde yenilenmez.'}
         </AppText>
       </Card>
     </View>
@@ -1035,14 +1019,6 @@ const styles = StyleSheet.create({
   priceCardOuter: { gap: 12 },
   priceTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between' },
   priceLine: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
-  trialPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
   priceNote: { lineHeight: 18 },
 
   // Yolculuk

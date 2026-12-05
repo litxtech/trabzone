@@ -11,6 +11,7 @@ import { useRouter } from '@/utils/router';
 
 import { useVideoViewers } from '../hooks/use-videos';
 import type { VideoViewer } from '../services/video-service';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type Props = {
   videoId: string | null;
@@ -69,7 +70,7 @@ export function VideoViewersSheet({ videoId, visible, onClose }: Props) {
               {name}
             </AppText>
             {item.is_verified ? (
-              <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+              <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
             ) : null}
           </View>
           <AppText variant="caption" color="textSecondary" numberOfLines={1}>

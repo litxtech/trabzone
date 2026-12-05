@@ -134,7 +134,15 @@ export function RowCard({
   const content = (
     <>
       <View style={styles.rowHead}>
-        <View style={styles.rowTitle}>{title}</View>
+        <View style={styles.rowTitle}>
+          {typeof title === 'string' || typeof title === 'number' ? (
+            <AppText variant="bodyStrong" numberOfLines={2}>
+              {title}
+            </AppText>
+          ) : (
+            title
+          )}
+        </View>
         {badges ? <View style={styles.badgeWrap}>{badges}</View> : null}
       </View>
       {subtitle ? (

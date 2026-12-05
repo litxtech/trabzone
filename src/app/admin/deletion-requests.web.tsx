@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   Alert,
   Modal,
@@ -14,11 +14,18 @@ import {
 
 import { AppText, Badge, Button } from '@/components/ui';
 import {
+  useAdminAccountRestore,
+  useAdminDeletedAccountDetail,
+  useAdminDeletedAccounts,
   useAdminDeletionRequests,
   useAdminUpdateDeletionRequest,
   useExecuteDeletionRequest,
 } from '@/features/account/hooks/use-deletion-request';
-import type { AdminDeletionRequest } from '@/features/account/services/deletion-request-service';
+import type {
+  AdminDeletionRequest,
+  DeletedAccountArchive,
+  DeletedAccountDetail,
+} from '@/features/account/services/deletion-request-service';
 import { AdminPage, AdminSection, FilterChips } from '@/features/admin/components/AdminPage';
 import { useAdminToast } from '@/features/admin/components/AdminToast';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -69,6 +76,10 @@ export default function AdminDeletionRequestsScreen() {
   });
   const update = useAdminUpdateDeletionRequest();
   const execute = useExecuteDeletionRequest();
+  const archive = useAdminDeletedAccounts();
+  const restore = useAdminAccountRestore();
+  const [detailUser, setDetailUser] = useState<DeletedAccountArchive | null>(null);
+  const detail = useAdminDeletedAccountDetail(detailUser?.user_id ?? null);
 
   const items = useMemo(() => query.data ?? [], [query.data]);
   const stats = useMemo(() => {
@@ -175,6 +186,41 @@ export default function AdminDeletionRequestsScreen() {
     ]);
   };
 
+  const restoreAccount = (item: DeletedAccountArchive) => {
+    const message = `${item.email ?? item.username ?? item.user_id} hesabı arşivden geri yüklenecek. Profil bilgileri eski haline döner.`;
+    const proceed = () => {
+      restore.mutate(item.user_id, {
+        onSuccess: (result) => {
+          if (result.restored) {
+            haptics.success();
+            toast.success('Hesap geri yüklendi — kullanıcı eski giriş bilgileriyle devam edebilir.');
+          } else {
+            toast.error(
+              result.reason === 'auth_user_missing'
+                ? 'Giriş kaydı tamamen silinmiş — şifre kurtarılamaz. Kullanıcının aynı e-postayla yeniden kaydolması gerekir.'
+                : 'Hesap zaten geri yüklenmiş.',
+            );
+          }
+        },
+        onError: (error) => {
+          haptics.error();
+          toast.error(error.message);
+        },
+      });
+    };
+    if (Platform.OS === 'web') {
+      const accepted = typeof window === 'undefined' ? false : window.confirm(message);
+      if (accepted) {
+        proceed();
+      }
+      return;
+    }
+    Alert.alert('Hesabı geri yükle', message, [
+      { text: 'Vazgeç', style: 'cancel' },
+      { text: 'Geri yükle', onPress: proceed },
+    ]);
+  };
+
   return (
     <AdminPage
       title="Hesap Silme Talepleri"
@@ -189,6 +235,96 @@ export default function AdminDeletionRequestsScreen() {
         <Summary icon="checkmark-done-outline" label="Tamamlandı" value={stats.completed} />
         <Summary icon="alert-circle-outline" label="Hatalı" value={stats.failed} danger={stats.failed > 0} />
       </View>
+
+      <AdminSection
+        title="Hesabını silenler"
+        subtitle="Silme anında alınan profil + istatistik kopyası. Satıra dokun: içerik sayıları, son mesaj, son işlemler, kazanç ve talep geçmişi. Giriş kaydı duran hesaplar geri yüklenebilir."
+      >
+        {archive.isLoading ? (
+          <AppText variant="body" color="textSecondary">
+            Arşiv yükleniyor…
+          </AppText>
+        ) : (archive.data ?? []).length === 0 ? (
+          <View style={styles.empty}>
+            <Ionicons name="archive-outline" size={28} color={theme.colors.textTertiary} />
+            <AppText variant="body" color="textSecondary">
+              Arşivde silinmiş hesap yok — arşivleme bu sürümden sonraki silmelerde devreye girer.
+            </AppText>
+          </View>
+        ) : (
+          <View style={styles.list}>
+            {(archive.data ?? []).map((item) => (
+              <Pressable
+                key={item.user_id}
+                accessibilityRole="button"
+                onPress={() => setDetailUser(item)}
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.surfaceElevated,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radius.md,
+                  },
+                  compact && styles.cardCompact,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.archAvatar,
+                    { backgroundColor: theme.colors.primarySoft, borderColor: theme.colors.border },
+                  ]}
+                >
+                  <AppText variant="bodyStrong" color="primary">
+                    {(item.username ?? item.display_name ?? '?').slice(0, 1).toUpperCase()}
+                  </AppText>
+                </View>
+                <View style={styles.flex}>
+                  <View style={styles.rowTitle}>
+                    <AppText variant="bodyStrong">{item.username ?? 'kullanıcı'}</AppText>
+                    {item.restored_at ? (
+                      <Badge label="Geri yüklendi" tone="success" />
+                    ) : item.auth_exists ? (
+                      <Badge label="Geri yüklenebilir" tone="primary" />
+                    ) : (
+                      <Badge label="Tamamen silindi" tone="warning" />
+                    )}
+                  </View>
+                  <AppText variant="body" numberOfLines={1}>
+                    {item.email ?? 'E-posta yok'}
+                  </AppText>
+                  <AppText variant="caption" color="textTertiary" numberOfLines={2}>
+                    Kayıt: {item.registered_at ? formatDateTimeTr(item.registered_at) : '—'} · Silindi:{' '}
+                    {formatRelativeTr(item.archived_at)}
+                    {item.age_seconds != null ? ` · Hesap yaşı: ${formatAgeTr(item.age_seconds)}` : ''}
+                  </AppText>
+                  {item.stats ? (
+                    <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                      {[
+                        item.stats.posts ? `${item.stats.posts} gönderi` : null,
+                        item.stats.reels ? `${item.stats.reels} reels` : null,
+                        item.stats.stories ? `${item.stats.stories} hikâye` : null,
+                        item.stats.messages ? `${item.stats.messages} mesaj` : null,
+                        (item.stats.marketplace_listings ?? 0) + (item.stats.real_estate_listings ?? 0)
+                          ? `${(item.stats.marketplace_listings ?? 0) + (item.stats.real_estate_listings ?? 0)} ilan`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ') || 'İçerik yok'}
+                    </AppText>
+                  ) : null}
+                </View>
+                {!item.restored_at && item.auth_exists ? (
+                  <Button
+                    label={restore.isPending ? 'Yükleniyor…' : 'Geri yükle'}
+                    variant="secondary"
+                    onPress={() => restoreAccount(item)}
+                  />
+                ) : null}
+              </Pressable>
+            ))}
+          </View>
+        )}
+      </AdminSection>
 
       <AdminSection
         title="Talep kuyruğu"
@@ -463,6 +599,57 @@ export default function AdminDeletionRequestsScreen() {
           ) : null}
         </View>
       </Modal>
+
+      <Modal
+        visible={Boolean(detailUser)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDetailUser(null)}
+      >
+        <View style={styles.modalRoot}>
+          <Pressable style={styles.backdrop} onPress={() => setDetailUser(null)} />
+          {detailUser ? (
+            <View
+              style={[
+                styles.modalCard,
+                { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+              ]}
+            >
+              <View style={styles.modalHead}>
+                <View style={styles.flex}>
+                  <AppText variant="h3">@{detailUser.username ?? 'kullanıcı'}</AppText>
+                  <AppText variant="caption" color="textTertiary">
+                    {detailUser.email ?? 'E-posta yok'}
+                  </AppText>
+                </View>
+                <Pressable onPress={() => setDetailUser(null)} accessibilityLabel="Kapat">
+                  <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
+                </Pressable>
+              </View>
+
+              <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalBody}>
+                {detail.isLoading || !detail.data ? (
+                  <AppText variant="body" color="textSecondary">
+                    Hesap dosyası yükleniyor…
+                  </AppText>
+                ) : (
+                  <DeletedAccountDossier data={detail.data} />
+                )}
+              </ScrollView>
+
+              {detail.data && !detail.data.restored_at && detail.data.auth_exists ? (
+                <View style={styles.modalActions}>
+                  <Button
+                    label={restore.isPending ? 'Yükleniyor…' : 'Hesabı geri yükle'}
+                    variant="primary"
+                    onPress={() => restoreAccount(detailUser)}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </AdminPage>
   );
 }
@@ -511,6 +698,164 @@ function Step({ index, text }: { index: number; text: string }) {
       <AppText variant="caption" color="textSecondary" style={styles.flex}>
         {text}
       </AppText>
+    </View>
+  );
+}
+
+function formatAgeTr(seconds: number): string {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (days > 0) {
+    return `${days} gün${hours > 0 ? ` ${hours} saat` : ''}`;
+  }
+  if (hours > 0) {
+    return `${hours} saat${mins > 0 ? ` ${mins} dk` : ''}`;
+  }
+  return `${Math.max(mins, 1)} dk`;
+}
+
+function formatTry(cents?: number | null): string {
+  if (!cents) {
+    return '₺0';
+  }
+  return `₺${(cents / 100).toLocaleString('tr-TR', { maximumFractionDigits: 2 })}`;
+}
+
+function DossierRow({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.dossierRow}>
+      <AppText variant="caption" color="textTertiary" style={styles.dossierLabel}>
+        {label}
+      </AppText>
+      <AppText variant="caption" style={styles.flex}>
+        {value}
+      </AppText>
+    </View>
+  );
+}
+
+function DossierBlock({
+  icon,
+  title,
+  children,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  children: ReactNode;
+}) {
+  const { theme } = useTheme();
+  return (
+    <View
+      style={[
+        styles.block,
+        { backgroundColor: theme.colors.surfaceElevated, borderColor: theme.colors.border },
+      ]}
+    >
+      <View style={styles.rowTitle}>
+        <Ionicons name={icon} size={15} color={theme.colors.primaryDeep} />
+        <AppText variant="bodyStrong">{title}</AppText>
+      </View>
+      {children}
+    </View>
+  );
+}
+
+function DeletedAccountDossier({ data }: { data: DeletedAccountDetail }) {
+  const stats = data.stats ?? {};
+  const earnings = stats.earnings ?? {};
+  const listingCount =
+    (stats.marketplace_listings ?? 0) + (stats.real_estate_listings ?? 0);
+
+  return (
+    <View style={styles.modalBody}>
+      <DossierBlock icon="person-outline" title="Hesap">
+        <DossierRow label="Kayıt" value={data.registered_at ? formatDateTimeTr(data.registered_at) : '—'} />
+        <DossierRow label="Silindi" value={formatDateTimeTr(data.archived_at)} />
+        <DossierRow label="Hesap yaşı" value={data.age_seconds != null ? formatAgeTr(data.age_seconds) : '—'} />
+        <DossierRow label="Son giriş" value={data.last_sign_in_at ? formatDateTimeTr(data.last_sign_in_at) : '—'} />
+        {data.city ? <DossierRow label="Şehir" value={data.city} /> : null}
+        {data.phone ? <DossierRow label="Telefon" value={data.phone} /> : null}
+        <DossierRow
+          label="Takip"
+          value={`${data.followers_count ?? 0} takipçi · ${data.following_count ?? 0} takip`}
+        />
+        {data.is_verified ? <DossierRow label="Rozet" value="Doğrulanmış hesap" /> : null}
+      </DossierBlock>
+
+      <DossierBlock icon="albums-outline" title="İçerikler (silinmeden önce)">
+        <View style={styles.chips}>
+          <Badge label={`${stats.posts ?? 0} gönderi`} tone={stats.posts ? 'primary' : 'neutral'} />
+          <Badge label={`${stats.reels ?? 0} reels`} tone={stats.reels ? 'primary' : 'neutral'} />
+          <Badge label={`${stats.stories ?? 0} hikâye`} tone={stats.stories ? 'primary' : 'neutral'} />
+          <Badge label={`${listingCount} ilan`} tone={listingCount ? 'primary' : 'neutral'} />
+        </View>
+        <AppText variant="caption" color="textTertiary">
+          Uygulamada bu içerikler kalıcı olarak kaldırıldı; medya dosyaları da temizlendi.
+        </AppText>
+      </DossierBlock>
+
+      <DossierBlock icon="chatbubbles-outline" title="Mesajlaşma">
+        <DossierRow
+          label="Hacim"
+          value={`${stats.conversations ?? 0} sohbet · ${stats.messages ?? 0} mesaj`}
+        />
+        {stats.last_message ? (
+          <DossierRow
+            label="Son mesaj"
+            value={`${stats.last_message.peer ? `${stats.last_message.peer}: ` : ''}${
+              stats.last_message.body ?? '(medya)'
+            } · ${formatRelativeTr(stats.last_message.at)}`}
+          />
+        ) : null}
+      </DossierBlock>
+
+      <DossierBlock icon="cash-outline" title="Kazanç / ödemeler">
+        <DossierRow
+          label="Satış"
+          value={`${earnings.orders_as_seller ?? 0} sipariş · ${formatTry(earnings.orders_total_cents)}${
+            (earnings.refunded_cents ?? 0) > 0 ? ` (iade ${formatTry(earnings.refunded_cents)})` : ''
+          }`}
+        />
+        <DossierRow
+          label="Premium"
+          value={`${earnings.premium_payments ?? 0} ödeme · ${formatTry(earnings.premium_total_cents)}`}
+        />
+      </DossierBlock>
+
+      {(stats.recent_activity ?? []).length > 0 ? (
+        <DossierBlock icon="time-outline" title="Son işlemler">
+          {(stats.recent_activity ?? []).slice(0, 8).map((evt, idx) => (
+            <DossierRow
+              key={`${evt.at}-${idx}`}
+              label={formatRelativeTr(evt.at)}
+              value={`${evt.type}${evt.category ? ` · ${evt.category}` : ''}`}
+            />
+          ))}
+        </DossierBlock>
+      ) : null}
+
+      {(data.requests ?? []).length > 0 ? (
+        <DossierBlock icon="document-text-outline" title="Silme talepleri">
+          {data.requests.map((req, idx) => (
+            <DossierRow
+              key={`${req.reference_code ?? idx}`}
+              label={req.reference_code ?? `#${req.request_no ?? idx}`}
+              value={`${STATUS_LABEL[req.status] ?? req.status} · ${
+                req.requested_via ?? 'app'
+              } · ${formatRelativeTr(req.requested_at)}${req.reason ? ` · "${req.reason}"` : ''}`}
+            />
+          ))}
+        </DossierBlock>
+      ) : null}
+
+      {(data.audit ?? []).length > 0 ? (
+        <DossierBlock icon="receipt-outline" title="Denetim izi">
+          {data.audit.slice(0, 6).map((evt, idx) => (
+            <DossierRow key={idx} label={formatRelativeTr(evt.at)} value={evt.action} />
+          ))}
+        </DossierBlock>
+      ) : null}
     </View>
   );
 }
@@ -598,4 +943,15 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'web' ? { outlineStyle: 'none' as never } : {}),
   },
   modalFooter: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' },
+  archAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
+  dossierRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
+  dossierLabel: { width: 96 },
 });

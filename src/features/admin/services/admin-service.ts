@@ -32,6 +32,8 @@ import type {
   FinanceOverview,
   FinanceTransaction,
   FounderOverview,
+  AdminTagCategory,
+  AdminTagRow,
   MarketplaceOverview,
   MessageReport,
   MessageReportDetail,
@@ -95,6 +97,8 @@ export const adminKeys = {
   founders: ['admin', 'founders'] as const,
   mfa: ['admin', 'mfa'] as const,
   alerts: ['admin', 'alerts'] as const,
+  tags: (params: unknown) => ['admin', 'tags', params] as const,
+  tagCategories: ['admin', 'tag-categories'] as const,
 };
 
 const TOKENS: Record<string, { code: Parameters<typeof appError>[0]; message: string }> = {
@@ -718,4 +722,47 @@ export const founderAssign = (userId: string, reason: string) =>
   rpc<{ ok: boolean; founder_number: number | null }>('admin_founder_assign', {
     p_user_id: userId,
     p_reason: reason,
+  });
+
+// -----------------------------------------------------------------------------
+// Etiket yönetimi
+// -----------------------------------------------------------------------------
+
+export const fetchAdminTags = (params: { query?: string; limit?: number }) =>
+  rpc<{ items: AdminTagRow[] }>('admin_tag_list', {
+    p_query: params.query ?? '',
+    p_limit: params.limit ?? 50,
+  });
+
+export const fetchAdminTagCategories = () =>
+  rpc<{ items: AdminTagCategory[] }>('admin_tag_categories_list');
+
+export const saveTagCategory = (input: {
+  id?: string | null;
+  slug?: string | null;
+  name?: string | null;
+  icon?: string | null;
+  tone?: string | null;
+  sort_order?: number | null;
+  is_active?: boolean | null;
+}) =>
+  rpc<{ ok: boolean; id: string }>('admin_tag_category_save', {
+    p_id: input.id ?? null,
+    p_slug: input.slug ?? null,
+    p_name: input.name ?? null,
+    p_icon: input.icon ?? null,
+    p_tone: input.tone ?? null,
+    p_sort_order: input.sort_order ?? null,
+    p_is_active: input.is_active ?? null,
+  });
+
+export const setTagState = (
+  tagId: string,
+  patch: { is_banned?: boolean | null; is_hidden?: boolean | null; reason?: string | null },
+) =>
+  rpc<{ ok: boolean }>('admin_tag_set_state', {
+    p_tag_id: tagId,
+    p_is_banned: patch.is_banned ?? null,
+    p_is_hidden: patch.is_hidden ?? null,
+    p_reason: patch.reason ?? null,
   });

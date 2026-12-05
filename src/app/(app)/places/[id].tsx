@@ -46,10 +46,12 @@ import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { startDirectConversation } from '@/features/messaging/services/messaging-service';
 import { useKeyboardBottomInset } from '@/providers/keyboard';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
+import { useSession } from '@/stores/auth-store';
 import { useTheme, useThemeTokens } from '@/theme/ThemeProvider';
 import type { Theme } from '@/theme/themes';
 import { formatRelativeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 const TABS = [
   { key: 'overview', label: 'Genel Bakış' },
@@ -77,6 +79,8 @@ export default function VenueSocialScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const theme = useThemeTokens();
+  const session = useSession();
+  const myId = session?.user?.id ?? null;
   const insets = useSafeAreaInsets();
   const keyboardInset = useKeyboardBottomInset();
   const { width } = useWindowDimensions();
@@ -116,13 +120,14 @@ export default function VenueSocialScreen() {
     }
     for (const m of mediaItems) {
       const uri = publicMediaUrl(
-        'place-media',
+        // Post'a bağlı medya 'posts' kovasında durur (post_media ile aynı dosya).
+        m.post_id ? 'posts' : 'place-media',
         m.thumb_path ?? m.storage_path,
       );
       if (uri) items.push({ id: m.id, uri });
     }
     return items.filter((i) => i.uri);
-  }, [venue?.cover_path, mediaItems]);
+  }, [venue, mediaItems]);
 
   const openCheckin = useCallback(() => {
     if (!venue) return;
@@ -147,14 +152,15 @@ export default function VenueSocialScreen() {
   }, []);
 
   const submitPhotos = useCallback(async () => {
-    if (!placeId || uploading || pendingAssets.length === 0) return;
+    if (!placeId || !myId || uploading || pendingAssets.length === 0) return;
     setUploading(true);
     try {
       const uploaded = [];
       for (const uri of pendingAssets) {
         const res = await uploadMedia({
           bucket: 'posts',
-          folder: 'feed',
+          // Sahiplik kuralı: ilk yol parçası uid olmalı (r2-sign + tz_validate_media_path).
+          folder: myId,
           uri,
           compressImages: true,
         });
@@ -177,7 +183,7 @@ export default function VenueSocialScreen() {
     } finally {
       setUploading(false);
     }
-  }, [addMedia, caption, pendingAssets, placeId, uploading]);
+  }, [addMedia, caption, myId, pendingAssets, placeId, uploading]);
 
   const venuePoint = useMemo<MapPoint[]>(() => {
     if (!venue) return [];
@@ -242,7 +248,7 @@ export default function VenueSocialScreen() {
                 {venue.name}
               </AppText>
               {venue.is_verified ? (
-                <Ionicons name="checkmark-circle" size={18} color={theme.colors.primary} />
+                <VerifiedBadge name="checkmark-circle" size={18} color={theme.colors.primary} />
               ) : null}
             </View>
             <AppText variant="caption" color="textSecondary">
@@ -693,7 +699,10 @@ function PhotosTab({
           </Pressable>
         }
         renderItem={({ item, index }) => {
-          const uri = publicMediaUrl('place-media', item.thumb_path ?? item.storage_path);
+          const uri = publicMediaUrl(
+            item.post_id ? 'posts' : 'place-media',
+            item.thumb_path ?? item.storage_path,
+          );
           return (
             <Pressable onPress={() => onOpen(index)} style={styles.photoCardWrap}>
               <AppImage
@@ -826,7 +835,10 @@ function VenuePhotoViewer({
           onMomentumScrollEnd={(e) => setIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
           renderItem={({ item: m }) => (
             <AppImage
-              source={{ uri: publicMediaUrl('place-media', m.storage_path) ?? undefined }}
+              source={{
+                uri:
+                  publicMediaUrl(m.post_id ? 'posts' : 'place-media', m.storage_path) ?? undefined,
+              }}
               style={{ width, height: '100%' }}
               contentFit="contain"
             />
@@ -861,7 +873,10 @@ function VenuePhotoViewer({
                 </Pressable>
                 <Pressable
                   onPress={() => {
-                    const uri = publicMediaUrl('place-media', item.storage_path);
+                    const uri = publicMediaUrl(
+                      item.post_id ? 'posts' : 'place-media',
+                      item.storage_path,
+                    );
                     if (uri) void Share.share({ message: uri });
                   }}
                   style={styles.viewerIcon}

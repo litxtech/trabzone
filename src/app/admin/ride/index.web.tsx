@@ -22,7 +22,6 @@ import {
   useRideAdminOfferAction,
   useRideAdminOffers,
   useRideAdminOverview,
-  useRideAdminRecurring,
   useRideAdminRefundDecide,
   useRideAdminRequestAction,
   useRideAdminRequests,
@@ -56,7 +55,6 @@ import {
   STATUS_TONE,
   VERIFICATION_LABEL,
   VERIFICATION_STATUS_LABEL,
-  WEEKDAY_NAMES,
   formatDateTime,
   formatMoney,
   formatShortDate,
@@ -110,7 +108,6 @@ type TabKey =
   | 'incidents'
   | 'finance'
   | 'reviews'
-  | 'recurring'
   | 'settings'
   | 'analytics'
   | 'audit';
@@ -163,12 +160,6 @@ const TABS: {
   },
   { key: 'finance', label: 'Finans', icon: 'wallet-outline', permission: 'ride.finance' },
   { key: 'reviews', label: 'Değerlendirmeler', icon: 'star-outline', permission: 'ride.moderate' },
-  {
-    key: 'recurring',
-    label: 'Düzenli planlar',
-    icon: 'repeat-outline',
-    permission: 'ride.analytics',
-  },
   { key: 'settings', label: 'Kurallar', icon: 'options-outline', permission: 'ride.manage' },
   { key: 'analytics', label: 'Analitik', icon: 'analytics-outline', permission: 'ride.analytics' },
   { key: 'audit', label: 'Denetim', icon: 'receipt-outline', permission: 'ride.view' },
@@ -275,7 +266,6 @@ export default function AdminRideScreen() {
           {active?.key === 'incidents' && can('ride.safety') ? <IncidentsPanel /> : null}
           {active?.key === 'finance' && can('ride.finance') ? <FinancePanel /> : null}
           {active?.key === 'reviews' && can('ride.moderate') ? <ReviewsPanel /> : null}
-          {active?.key === 'recurring' && can('ride.analytics') ? <RecurringPanel /> : null}
           {active?.key === 'settings' && can('ride.manage') ? <SettingsPanel /> : null}
           {active?.key === 'analytics' && can('ride.analytics') ? <AnalyticsPanel /> : null}
           {active?.key === 'audit' && can('ride.view') ? <AuditPanel /> : null}
@@ -371,12 +361,6 @@ function OverviewPanel() {
           icon="star-outline"
           tone="accent"
           hint={`${data.community.reviews} yayınlanmış değerlendirme`}
-        />
-        <StatCard
-          label="Aktif düzenli plan"
-          value={String(data.community.recurring_active)}
-          icon="repeat-outline"
-          hint={`${data.community.verified_members} doğrulanmış üye`}
         />
       </StatGrid>
 
@@ -2101,85 +2085,6 @@ function ReviewsPanel() {
             </AdminRow>
           ))}
           <Pager total={reviews.data?.total ?? 0} limit={30} offset={offset} onChange={setOffset} />
-        </View>
-      )}
-    </AdminSection>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Düzenli planlar
-// ---------------------------------------------------------------------------
-function RecurringPanel() {
-  const [active, setActive] = useState<'active' | 'inactive' | 'all'>('active');
-  const [offset, setOffset] = useState(0);
-  const recurring = useRideAdminRecurring({
-    active: active === 'all' ? null : active === 'active',
-    offset,
-  });
-
-  return (
-    <AdminSection
-      title="Düzenli yolculuklar"
-      subtitle="Haftalık planlar, duraklatmalar ve üretilen ilanlar"
-      action={<Badge label={`${recurring.data?.total ?? 0} kayıt`} tone="neutral" />}
-    >
-      <FilterChips
-        value={active}
-        onChange={(next) => {
-          setActive(next);
-          setOffset(0);
-        }}
-        options={[
-          { key: 'active', label: 'Aktif' },
-          { key: 'inactive', label: 'Pasif' },
-          { key: 'all', label: 'Tümü' },
-        ]}
-      />
-      {recurring.isLoading ? (
-        <LoadingBlock compact />
-      ) : recurring.isError ? (
-        <ErrorBlock message={recurring.error.message} onRetry={() => void recurring.refetch()} />
-      ) : (recurring.data?.items.length ?? 0) === 0 ? (
-        <EmptyBlock text="Düzenli plan yok." />
-      ) : (
-        <View style={styles.stack}>
-          {recurring.data?.items.map((plan) => (
-            <AdminRow key={plan.id}>
-              <View style={styles.rowHead}>
-                <View style={styles.flex}>
-                  <AppText variant="bodyStrong" numberOfLines={1}>
-                    {plan.origin_label} → {plan.dest_label}
-                  </AppText>
-                  <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-                    {plan.user.username} · {plan.role} · {plan.depart_time.slice(0, 5)}
-                    {plan.return_time ? ` / ${plan.return_time.slice(0, 5)}` : ''}
-                  </AppText>
-                </View>
-                <Badge
-                  label={plan.is_active ? 'Aktif' : 'Pasif'}
-                  tone={plan.is_active ? 'success' : 'neutral'}
-                />
-              </View>
-              <View style={styles.wrap}>
-                <Badge
-                  label={plan.weekdays.map((day) => WEEKDAY_NAMES[day - 1] ?? day).join(', ')}
-                  tone="neutral"
-                />
-                <Badge label={SCOPE_LABEL[plan.scope]} tone="neutral" />
-                <Badge label={`${plan.generated_offers} yaklaşan ilan`} tone="accent" />
-                {plan.paused_dates.length ? (
-                  <Badge label={`${plan.paused_dates.length} duraklatılmış gün`} tone="warning" />
-                ) : null}
-              </View>
-            </AdminRow>
-          ))}
-          <Pager
-            total={recurring.data?.total ?? 0}
-            limit={30}
-            offset={offset}
-            onChange={setOffset}
-          />
         </View>
       )}
     </AdminSection>

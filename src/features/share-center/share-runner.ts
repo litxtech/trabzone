@@ -1,4 +1,7 @@
 import { linkPlaceContent } from '@/features/explore/services/explore-service';
+import { mapPinSet } from '@/features/map/services/map-data';
+import { setContentLocation } from '@/features/tags/services/tag-service';
+import { createCommunityPost } from '@/features/community/services/community-service';
 import { createPost, fetchProfilePosts } from '@/features/feed/services/feed-service';
 import {
   removeMedia,
@@ -8,8 +11,6 @@ import {
 } from '@/features/media/media-service';
 import { uploadPostAssets } from '@/features/media/post-upload';
 import { createReel, fetchUserReels } from '@/features/reels/services/reels-service';
-import { attachFanMedia } from '@/features/sports/services/sports-service';
-import type { FanCategory } from '@/features/sports/types';
 import { VIDEO_BUCKET } from '@/features/videos/constants';
 import { createVideo, listMyVideos, updateVideo } from '@/features/videos/services/video-service';
 import {
@@ -263,19 +264,36 @@ async function publishPost(
     }
   }
 
-  const result = await createPost({
-    body: payload.body || null,
-    visibility: payload.visibility,
-    city: payload.city,
-    media: media.map((item) => ({
-      storage_path: item.path,
-      thumbnail_path: item.thumbnailPath ?? null,
-      media_type: item.mediaType,
-      width: item.width,
-      height: item.height,
-      duration_ms: item.durationMs,
-    })),
-  });
+  // Mekân (place) bağlantısı place_content_links üzerinden kurulur; ilçe/mahalle
+  // seçimi ise yeni content_locations altyapısına konum etiketi olarak yazılır.
+  const isCommunity = payload.surface === 'community';
+  const locationTag = isCommunity
+    ? null
+    : (payload.locationTag ??
+      (payload.placeTag && payload.placeTag.kind !== 'place' && payload.placeTag.kind !== 'real_estate'
+        ? { kind: payload.placeTag.kind, id: String(payload.placeTag.id) }
+        : null));
+
+  const mediaInput = media.map((item) => ({
+    storage_path: item.path,
+    thumbnail_path: item.thumbnailPath ?? null,
+    media_type: item.mediaType,
+    width: item.width,
+    height: item.height,
+    duration_ms: item.durationMs,
+  }));
+  // Topluluk Masası kendi RPC'sini kullanır: destekçi kapısı yoktur ve
+  // görünürlük her zaman herkese açıktır (konu/konum etiketi alınmaz).
+  const result = isCommunity
+    ? await createCommunityPost({ body: payload.body || null, media: mediaInput })
+    : await createPost({
+        body: payload.body || null,
+        visibility: payload.visibility,
+        city: payload.city,
+        topics: payload.topics ?? null,
+        location: locationTag,
+        media: mediaInput,
+      });
 
   if (controller.signal.aborted || afterAbort(id) !== 'continue') {
     await finishStopped(id, afterAbort(id) === 'editing' ? 'editing' : 'cancelled', 'posts');
@@ -297,13 +315,20 @@ async function publishPost(
   }
 
   const postId = result.data;
-  // Etiketler yayını engellemez; en iyi çaba ile bağlanır.
-  if (payload.placeTag) {
+  // Etiketler yayını engellemez; en iyi çaba ile bağlanır. Topluluk
+  // paylaşımında mekân/pin/maç etiketi olmaz (payload zaten boş gelir).
+  if (!isCommunity && payload.placeTag) {
     await linkPlaceContent(String(payload.placeTag.id), { postId }).catch(() => undefined);
   }
-  if (payload.matchTag) {
-    await attachFanMedia(payload.matchTag.fixtureId, postId, payload.matchTag.category as FanCategory)
-      .catch(() => undefined);
+  // "Mevcut konumum" pin'i haritada tam nokta olarak görünür.
+  if (!isCommunity && payload.mapPin) {
+    await mapPinSet({
+      kind: 'post',
+      contentId: postId,
+      lat: payload.mapPin.lat,
+      lng: payload.mapPin.lng,
+      label: payload.mapPin.label,
+    }).catch(() => undefined);
   }
   finishPublished(id, { postId });
 }
@@ -486,6 +511,22 @@ async function publishReel(
     await linkPlaceContent(String(payload.placeTag.id), { reelId: result.data.id }).catch(
       () => undefined,
     );
+  }
+  // Konum etiketi + pin haritada görünürlüğü besler; en iyi çaba.
+  if (payload.locationTag) {
+    await setContentLocation('reel', result.data.id, {
+      kind: payload.locationTag.kind as 'district' | 'neighborhood' | 'city',
+      id: payload.locationTag.id,
+    }).catch(() => undefined);
+  }
+  if (payload.mapPin) {
+    await mapPinSet({
+      kind: 'reel',
+      contentId: result.data.id,
+      lat: payload.mapPin.lat,
+      lng: payload.mapPin.lng,
+      label: payload.mapPin.label,
+    }).catch(() => undefined);
   }
   finishPublished(id, { reelId: result.data.id });
 }

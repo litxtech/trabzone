@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ActionSheet, AppText, Avatar, Button, IconButton, Skeleton } from '@/components/ui';
+import { ActionSheet, AppText, Avatar, Button, IconButton, Skeleton, VerifiedBadge } from '@/components/ui';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
@@ -726,7 +726,7 @@ export default function MarketListingDetailScreen() {
                       {seller.display_name || seller.username}
                     </AppText>
                     {seller.is_verified ? (
-                      <Ionicons
+                      <VerifiedBadge
                         name="shield-checkmark"
                         size={15}
                         color={theme.colors.primaryDeep}

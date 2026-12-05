@@ -79,7 +79,12 @@ export const LiveRoomMedia = forwardRef<LiveMediaHandle, LiveMediaProps>(functio
   const isPublisher = role !== 'viewer';
 
   // LiveKitRoom, onError kimliği değişince yeniden connect çağırır; sabit tutulur.
-  const handleConnected = useCallback(() => setConnected(true), []);
+  // Yeniden bağlanma başarılı olunca geçici kopma hatasını temizle ki
+  // ekranda bayat kırmızı uyarı kalmasın.
+  const handleConnected = useCallback(() => {
+    setConnected(true);
+    setError(null);
+  }, []);
   const handleDisconnected = useCallback(() => setConnected(false), []);
   const handleError = useCallback((mediaError: Error) => setError(mediaError.message), []);
 

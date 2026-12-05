@@ -29,6 +29,8 @@ const GROUP_LABELS: Record<string, string> = {
   premium: 'Premium',
   feature: 'Özellikler',
   legal: 'Hukuki',
+  konsey: 'Konsey',
+  community: 'Topluluk Masası',
 };
 
 export default function AdminSettingsScreen() {

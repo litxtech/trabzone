@@ -10,6 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useTheme } from '@/theme/ThemeProvider';
 import { fontFamilies } from '@/theme/typography';
 
@@ -317,13 +318,18 @@ export function BrandWordmark({
  */
 function LiveBrandDot({ size, accent }: { size: number; accent: string }) {
   const { theme } = useTheme();
+  const active = useScreenActive();
   const pulse = useSharedValue(0);
 
   useEffect(() => {
+    if (!active) {
+      pulse.set(0);
+      return;
+    }
     pulse.set(
       withRepeat(withTiming(1, { duration: 1700, easing: Easing.out(Easing.quad) }), -1, false),
     );
-  }, [pulse]);
+  }, [pulse, active]);
 
   const ringStyle = useAnimatedStyle(() => ({
     opacity: 0.55 * (1 - pulse.get()),

@@ -4,7 +4,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, runOnJS } from 'react-native-reanimated';
 
@@ -21,6 +28,7 @@ import { FounderBadge } from '@/features/founder/FounderBadge';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { reelShareLink, liveNewsShareLink, shareSnippet } from '@/features/share/links';
 import { didShare, shareContent } from '@/features/share/share-action';
+import { openInAppShare } from '@/features/share/in-app/share-store';
 import { perf } from '@/perf';
 import { haptics } from '@/utils/haptics';
 import { afterSheetDismiss } from '@/utils/sheet';
@@ -37,6 +45,7 @@ import { formatCount } from '../utils/format';
 import { ViewCount } from '@/features/views/components/ViewCount';
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
 import { useContentViewRegistration, useViewSettings } from '@/features/views/use-content-views';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 /** `m:ss` biçiminde süre etiketi (sürükleme önizlemesi için). */
 function formatTime(seconds: number) {
@@ -256,6 +265,10 @@ export const ReelItem = memo(function ReelItem({
   // play/pause'a dönüşmesini engelleyen bayrak.
   const [speeding, setSpeeding] = useState(false);
   const suppressTapRef = useRef(false);
+  // Keşfet görüntüleyicisiyle aynı kural: açıklama 2 satır + "… devamı";
+  // yazar bloğu uzun açıklamayla yukarı kaymaz, dokununca yerinde açılır.
+  const [captionExpanded, setCaptionExpanded] = useState(false);
+  const [captionTruncated, setCaptionTruncated] = useState(false);
   const [following, setFollowing] = useState(reel.following_author);
   const isAdmin = useIsAdmin();
   const canModerate = useCanModerate();
@@ -586,7 +599,7 @@ export const ReelItem = memo(function ReelItem({
                   {reel.author_username}
                 </AppText>
                 {reel.author_is_verified ? (
-                  <Ionicons name="checkmark-circle" size={14} color="#7AA2FF" />
+                  <VerifiedBadge name="checkmark-circle" size={14} color="#7AA2FF" />
                 ) : null}
                 {reel.author_is_founder ? (
                   <FounderBadge
@@ -599,6 +612,35 @@ export const ReelItem = memo(function ReelItem({
               <AppText variant="caption" color="rgba(255,255,255,0.72)" numberOfLines={1}>
                 {fullName}
               </AppText>
+              {reel.location_label ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${reel.location_label} konumundaki paylaşımları aç`}
+                  onPress={
+                    reel.location
+                      ? () => {
+                          haptics.tap();
+                          router.push(
+                            `/location/${reel.location!.kind}/${reel.location!.id}` as never,
+                          );
+                        }
+                      : undefined
+                  }
+                  style={({ pressed }) => [
+                    styles.locationRow,
+                    { opacity: pressed ? 0.7 : 1 },
+                  ]}
+                >
+                  <Ionicons name="location" size={11} color="rgba(255,255,255,0.8)" />
+                  <AppText variant="caption" color="rgba(255,255,255,0.8)" numberOfLines={1}>
+                    {reel.location_label}
+                    {reel.location_precise === false ? ' · zone approx.' : ''}
+                  </AppText>
+                  {reel.location ? (
+                    <Ionicons name="chevron-forward" size={10} color="rgba(255,255,255,0.5)" />
+                  ) : null}
+                </Pressable>
+              ) : null}
             </View>
           </Pressable>
 
@@ -628,10 +670,53 @@ export const ReelItem = memo(function ReelItem({
         </View>
 
         {reel.caption ? (
-          <View pointerEvents="none">
-            <AppText variant="body" color="#FFFFFF" numberOfLines={3} style={styles.caption}>
-              {reel.caption}
-            </AppText>
+          <View pointerEvents="box-none">
+            {/* Kırpılma ölçümü: aynı stil/genişlikle gizli çizilir. */}
+            {!captionExpanded ? (
+              <AppText
+                variant="body"
+                style={[styles.caption, styles.captionMeasure]}
+                pointerEvents="none"
+                onTextLayout={(event) =>
+                  setCaptionTruncated(event.nativeEvent.lines.length > 2)
+                }
+              >
+                {reel.caption}
+              </AppText>
+            ) : null}
+            {captionExpanded ? (
+              <ScrollView
+                style={{ maxHeight: Math.min(height * 0.45, 340) }}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}
+              >
+                <AppText variant="body" color="#FFFFFF" style={styles.caption}>
+                  {reel.caption}
+                </AppText>
+              </ScrollView>
+            ) : (
+              <View pointerEvents="none">
+                <AppText variant="body" color="#FFFFFF" numberOfLines={2} style={styles.caption}>
+                  {reel.caption}
+                </AppText>
+              </View>
+            )}
+            {!captionExpanded && captionTruncated ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Açıklamanın devamını göster"
+                onPress={() => setCaptionExpanded(true)}
+                style={({ pressed }) => [{ opacity: pressed ? 0.7 : 1 }]}
+              >
+                <AppText
+                  variant="caption"
+                  color="rgba(255,255,255,0.75)"
+                  style={styles.captionMore}
+                >
+                  … devamı
+                </AppText>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -689,7 +774,21 @@ export const ReelItem = memo(function ReelItem({
           active={reel.saved}
           onPress={onSave}
         />
-        <RailAction icon="paper-plane-outline" label="Paylaş" onPress={() => void onShare()} />
+        {/* Dışarıya paylaşım: telefonun yerel paylaşım penceresi (değişmedi). */}
+        <RailAction
+          icon="share-social-outline"
+          label="Paylaş"
+          onPress={() => void onShare()}
+        />
+        {/* Uygulama içi paylaşım: hikâye/mesaj paneli. */}
+        <RailAction
+          icon="paper-plane-outline"
+          label="Gönder"
+          onPress={() => {
+            haptics.tap();
+            openInAppShare({ kind: 'reel', reel });
+          }}
+        />
         <RailAction
           icon="ellipsis-horizontal"
           label="Daha fazla"
@@ -902,6 +1001,10 @@ const styles = StyleSheet.create({
   },
   followLabel: { fontSize: 12, fontWeight: '700' },
   caption: { lineHeight: 21, textShadowColor: 'rgba(0,0,0,0.35)', textShadowRadius: 6 },
+  // Kırpılma ölçümü: aynı tipografi/genişlikle gizli çizilir, resimlenmez.
+  captionMeasure: { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 },
+  captionMore: { marginTop: 2 },
+  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 2 },
   audioRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   viewMeta: { marginTop: -2 },
   audioIcon: {

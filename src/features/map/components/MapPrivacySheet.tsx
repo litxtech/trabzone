@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Button } from '@/components/ui';
@@ -17,6 +17,7 @@ const VISIBILITY: { key: MapVisibility; label: string; icon: React.ComponentProp
   { key: 'ghost', label: 'Görünmez', icon: 'eye-off-outline', hint: 'Hayalet modu' },
   { key: 'friends', label: 'Arkadaşlar', icon: 'people-outline', hint: 'Onaylı arkadaşlar' },
   { key: 'selected', label: 'Seçili kişiler', icon: 'person-add-outline', hint: 'Yalnızca seçtiklerin' },
+  { key: 'everyone', label: 'Herkes', icon: 'earth-outline', hint: 'Tüm kullanıcılar' },
 ];
 
 const DURATION_LABEL: Record<number, string> = {
@@ -29,7 +30,7 @@ const DURATION_LABEL: Record<number, string> = {
 
 export type StartShareInput = {
   minutes: number;
-  audience: 'friends' | 'selected';
+  audience: 'friends' | 'selected' | 'everyone';
   precise: boolean;
   viewers: string[];
 };
@@ -79,10 +80,31 @@ export function MapPrivacySheet({
   const router = useRouter();
   const [minutes, setMinutes] = useState(prefs.defaultShareMinutes);
   const [viewers, setViewers] = useState<string[]>(prefs.activeShare?.viewers ?? []);
+  const [everyoneNotice, setEveryoneNotice] = useState(false);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeShare = prefs.activeShare;
   const isGhost = prefs.ghostMode || prefs.visibility === 'ghost';
   const canShare = prefs.visibility !== 'ghost';
+  const isEveryone = prefs.visibility === 'everyone';
+
+  useEffect(
+    () => () => {
+      if (noticeTimer.current) {
+        clearTimeout(noticeTimer.current);
+      }
+    },
+    [],
+  );
+
+  // "Herkes" seçilince yaklaşık-konum uyarısı kısa süre görünür ve kaybolur.
+  const showEveryoneNotice = () => {
+    setEveryoneNotice(true);
+    if (noticeTimer.current) {
+      clearTimeout(noticeTimer.current);
+    }
+    noticeTimer.current = setTimeout(() => setEveryoneNotice(false), 4500);
+  };
 
   const toggleViewer = (id: string) => {
     haptics.tap();
@@ -139,7 +161,10 @@ export function MapPrivacySheet({
               }
               onStartShare({
                 minutes,
-                audience: prefs.visibility === 'selected' ? 'selected' : 'friends',
+                audience:
+                  prefs.visibility === 'selected' || prefs.visibility === 'everyone'
+                    ? prefs.visibility
+                    : 'friends',
                 precise: prefs.precision === 'exact',
                 viewers,
               });
@@ -166,7 +191,11 @@ export function MapPrivacySheet({
           <AppText variant="caption" color="textSecondary">
             {activeShare
               ? `Aktif paylaşım · ${formatMinutesLeft(activeShare.expires_at) ?? '—'} kaldı · ${
-                  activeShare.audience === 'selected' ? `${activeShare.viewers?.length ?? 0} kişi` : 'arkadaşlar'
+                  activeShare.audience === 'selected'
+                    ? `${activeShare.viewers?.length ?? 0} kişi`
+                    : activeShare.audience === 'everyone'
+                      ? 'herkes (yaklaşık)'
+                      : 'arkadaşlar'
                 }`
               : isGhost
                 ? 'Yeni hesaplar için varsayılan: Hayalet Modu'
@@ -196,6 +225,9 @@ export function MapPrivacySheet({
                 accessibilityLabel={item.label}
                 onPress={() => {
                   haptics.selection();
+                  if (item.key === 'everyone') {
+                    showEveryoneNotice();
+                  }
                   onPatch({ visibility: item.key, ghost_mode: item.key === 'ghost' });
                 }}
                 style={({ pressed }) => [
@@ -227,6 +259,21 @@ export function MapPrivacySheet({
           })}
         </View>
       </View>
+
+      {everyoneNotice ? (
+        <View
+          style={[
+            styles.noticeCard,
+            { backgroundColor: theme.colors.primarySoft, borderColor: theme.colors.primary },
+          ]}
+        >
+          <Ionicons name="location-outline" size={15} color={theme.colors.primaryDeep} />
+          <AppText variant="caption" color="primaryDeep" style={styles.flex}>
+            Herkes modunda tam adresin hiçbir zaman görünmez — konumun yaklaşık ~1 km bölge olarak
+            gösterilir.
+          </AppText>
+        </View>
+      ) : null}
 
       {prefs.visibility === 'selected' ? (
         <View style={styles.section}>
@@ -294,16 +341,25 @@ export function MapPrivacySheet({
           {(
             [
               { key: 'approximate' as const, label: 'Yaklaşık bölge', hint: '~1 km yuvarlanır · önerilen' },
-              { key: 'exact' as const, label: 'Hassas konum', hint: 'Açık izinle tam nokta' },
+              {
+                key: 'exact' as const,
+                label: 'Hassas konum',
+                hint: isEveryone ? 'Herkes modunda kullanılamaz' : 'Açık izinle tam nokta',
+              },
             ]
           ).map((option) => {
-            const active = prefs.precision === option.key;
+            const disabled = isEveryone && option.key === 'exact';
+            const active = disabled ? false : prefs.precision === option.key;
             return (
               <Pressable
                 key={option.key}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: active }}
+                accessibilityState={{ selected: active, disabled }}
                 onPress={() => {
+                  if (disabled) {
+                    showEveryoneNotice();
+                    return;
+                  }
                   haptics.selection();
                   onPatch({ precision: option.key });
                 }}
@@ -312,6 +368,7 @@ export function MapPrivacySheet({
                   {
                     backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent',
                     borderColor: active ? theme.colors.primary : theme.colors.border,
+                    opacity: disabled ? 0.45 : 1,
                   },
                 ]}
               >
@@ -444,6 +501,14 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   visibilityHint: { fontSize: 8, textAlign: 'center' },
+  noticeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   friendRow: {
     flexDirection: 'row',
     alignItems: 'center',

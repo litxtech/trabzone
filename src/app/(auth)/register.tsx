@@ -28,7 +28,7 @@ import { UsernameStatusIcon } from '@/features/auth/components/UsernameStatusIco
 import { signUpWithPassword } from '@/services/supabase/auth';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
-import { inputToBirthDate } from '@/utils/date';
+import { formatBirthDateInput, inputToBirthDate } from '@/utils/date';
 
 export default function RegisterRoute() {
   return Platform.OS === 'web' ? <WebRegisterPage /> : <RegisterScreen />;
@@ -185,11 +185,11 @@ function RegisterScreen() {
               placeholder="GG.AA.YYYY"
               leftIcon="calendar-outline"
               value={field.value}
-              onChangeText={field.onChange}
+              onChangeText={(text) => field.onChange(formatBirthDateInput(text))}
               onBlur={field.onBlur}
               error={fieldState.error?.message}
               hint="İsteğe bağlı · 13 yaşından küçük hesaplar oluşturulamaz."
-              keyboardType="numbers-and-punctuation"
+              keyboardType="number-pad"
               maxLength={10}
               textContentType="birthdate"
               returnKeyType="next"

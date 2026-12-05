@@ -24,7 +24,6 @@ const {
   rpc,
   truncate,
 } = require('./seo');
-const { matchShareCard } = require('./match');
 
 const APP_STORE_URL = 'https://apps.apple.com/app/id6825082780';
 const PLAY_STORE_URL =
@@ -41,7 +40,6 @@ const TYPE_LABELS = {
   estate: 'Emlak',
   live: 'Anlık Gelişme',
   earthquake: 'Deprem Kaydı',
-  match: 'Maç',
 };
 
 /** `/p/...` adresindeki tür adlarını kanonik türlere çevirir. */
@@ -69,8 +67,6 @@ const TYPE_ALIASES = {
   breaking: 'live',
   deprem: 'earthquake',
   earthquake: 'earthquake',
-  mac: 'match',
-  match: 'match',
 };
 
 const SHARE_TYPE_SEGMENTS = {
@@ -82,7 +78,6 @@ const SHARE_TYPE_SEGMENTS = {
   estate: 'emlak',
   live: 'gelisme',
   earthquake: 'deprem',
-  match: 'mac',
 };
 
 function normalizeType(value) {
@@ -131,9 +126,6 @@ function normalizeCard(raw) {
 async function fetchCard(type, key) {
   if (type === 'earthquake') {
     return fetchEarthquakeCard(key);
-  }
-  if (type === 'match') {
-    return matchShareCard(key);
   }
   const raw = await rpc('share_card', { p_type: type, p_key: key });
   return normalizeCard(raw);

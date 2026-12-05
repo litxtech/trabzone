@@ -1,18 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useScreenActive } from '@/hooks/use-screen-active';
+
 import type {
   LatLng,
   MapExploreResult,
   MapFriend,
+  MapHeatCell,
   MapLayerKey,
+  MapPoint,
   MapRegion,
   MapSavedPlace,
+  MapSocialAreaItem,
+  MapSocialFilter,
 } from '../types';
 import {
   addSavedPlace,
   deleteSavedPlace,
   exploreMap,
+  exploreMapSocial,
+  fetchMapSocialArea,
+  fetchMapSocialHeat,
   followRegion,
   getMapAdminOverview,
   getMapPreferences,
@@ -57,6 +66,11 @@ export function useSaveMapPreferences() {
     },
     onSuccess: (data) => {
       queryClient.setQueryData(mapQueryKeys.preferences, data);
+      // Hayalet/görünürlük değişince işaretler arka planda anında tazelenir;
+      // kullanıcı haritada hemen belirir ya da kaybolur.
+      void queryClient.invalidateQueries({ queryKey: ['map', 'explore'] as const });
+      void queryClient.invalidateQueries({ queryKey: ['map', 'social'] as const });
+      void queryClient.invalidateQueries({ queryKey: ['map', 'heat'] as const });
     },
   });
 }
@@ -68,6 +82,9 @@ export function useMapExplore(input: {
   enabled: boolean;
 }) {
   const layers = input.layers.filter((layer) => layer === 'friends' || layer === 'rides').sort();
+  // Ekran arkasındayken 30 sn'lik canlı bölge yoklaması durur; dönüşte
+  // ilk tetikte sorgu zaten bayat sayılıp tazelenir.
+  const active = useScreenActive();
   return useQuery({
     queryKey: mapQueryKeys.explore(input.camera ?? { lat: 0, lng: 0, zoom: 0 }, layers),
     queryFn: async (): Promise<MapExploreResult> => {
@@ -89,7 +106,124 @@ export function useMapExplore(input: {
     staleTime: 20_000,
     // Harita açıkken bölge canlı kalır: arkadaş paylaşımları ve yolculuk
     // ilanları 30 sn'de bir tazelenir.
-    refetchInterval: 30_000,
+    refetchInterval: active ? 30_000 : false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Konumlu gönderi + hikâye işaretleri. Katmanlar kapalıysa sorgu durur. */
+export function useMapSocial(input: {
+  camera: { lat: number; lng: number; zoom: number } | null;
+  layers: MapLayerKey[];
+  filter: MapSocialFilter;
+  radiusKm: number;
+  enabled: boolean;
+}) {
+  const layers = input.layers
+    .filter((layer) => layer === 'posts' || layer === 'stories' || layer === 'reels')
+    .sort();
+  const active = useScreenActive();
+  const socialEnabled =
+    input.enabled && input.camera !== null && layers.length > 0;
+  return useQuery({
+    queryKey: [
+      'map',
+      'social',
+      (input.camera?.lat ?? 0).toFixed(3),
+      (input.camera?.lng ?? 0).toFixed(3),
+      (input.camera?.zoom ?? 0).toFixed(1),
+      layers.join(','),
+      input.filter,
+    ] as const,
+    queryFn: async (): Promise<MapPoint[]> => {
+      if (!input.camera) {
+        throw new Error('Kamera hazır değil.');
+      }
+      const result = await exploreMapSocial({
+        lat: input.camera.lat,
+        lng: input.camera.lng,
+        radiusKm: input.radiusKm,
+        layers,
+        filter: input.filter,
+      });
+      if (!result.ok) {
+        throw result.error;
+      }
+      return result.data;
+    },
+    enabled: socialEnabled,
+    staleTime: 30_000,
+    refetchInterval: active && socialEnabled ? 60_000 : false,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** Boş bölgeye dokununca çevredeki içerikler listelenir. */
+export function useMapSocialArea(input: {
+  point: LatLng | null;
+  radiusKm: number;
+  enabled: boolean;
+}) {
+  return useQuery({
+    queryKey: [
+      'map',
+      'social-area',
+      (input.point?.lat ?? 0).toFixed(4),
+      (input.point?.lng ?? 0).toFixed(4),
+      input.radiusKm,
+    ] as const,
+    queryFn: async (): Promise<{ items: MapSocialAreaItem[]; hasMore: boolean }> => {
+      if (!input.point) {
+        throw new Error('Nokta seçilmedi.');
+      }
+      const result = await fetchMapSocialArea({
+        lat: input.point.lat,
+        lng: input.point.lng,
+        radiusKm: input.radiusKm,
+        limit: 40,
+      });
+      if (!result.ok) {
+        throw result.error;
+      }
+      return result.data;
+    },
+    enabled: input.enabled && input.point !== null,
+    staleTime: 30_000,
+  });
+}
+
+/** Isı haritası hücreleri — anonimleştirilmiş yoğunluk. */
+export function useMapSocialHeat(input: {
+  camera: { lat: number; lng: number; zoom: number } | null;
+  radiusKm: number;
+  enabled: boolean;
+}) {
+  const active = useScreenActive();
+  const heatEnabled = input.enabled && input.camera !== null;
+  return useQuery({
+    queryKey: [
+      'map',
+      'heat',
+      (input.camera?.lat ?? 0).toFixed(3),
+      (input.camera?.lng ?? 0).toFixed(3),
+    ] as const,
+    queryFn: async (): Promise<MapHeatCell[]> => {
+      if (!input.camera) {
+        throw new Error('Kamera hazır değil.');
+      }
+      const result = await fetchMapSocialHeat({
+        lat: input.camera.lat,
+        lng: input.camera.lng,
+        radiusKm: input.radiusKm,
+      });
+      if (!result.ok) {
+        throw result.error;
+      }
+      return result.data;
+    },
+    enabled: heatEnabled,
+    staleTime: 120_000,
+    refetchInterval: active && heatEnabled ? 120_000 : false,
     refetchOnWindowFocus: false,
   });
 }
@@ -365,6 +499,7 @@ export function useMapAdminOverview() {
 }
 
 export function useMapAdminActiveShares(enabled: boolean) {
+  const active = useScreenActive();
   return useQuery({
     queryKey: ['map', 'admin', 'shares'] as const,
     enabled,
@@ -375,7 +510,7 @@ export function useMapAdminActiveShares(enabled: boolean) {
       }
       return result.data;
     },
-    refetchInterval: 30_000,
+    refetchInterval: active ? 30_000 : false,
   });
 }
 

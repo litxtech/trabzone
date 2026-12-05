@@ -6,15 +6,19 @@ import { fail, ok, type Result } from '@/utils/result';
 
 export type FeedFilter = 'all' | 'nearby' | 'following' | 'popular';
 export type PostVisibility = 'public' | 'followers';
+/** Gönderi yüzeyi: 'feed' normal akış, 'community' Topluluk Masası. */
+export type PostSurface = 'feed' | 'community';
 
 export type PostMedia = {
   id: string;
   storage_path: string;
   thumbnail_path: string | null;
-  media_type: 'image' | 'video';
+  media_type: 'image' | 'video' | 'audio';
   width: number | null;
   height: number | null;
   duration_ms: number | null;
+  /** Sesli gönderilerde kayıt sırasındaki normalize tepe değerleri (0..1). */
+  waveform?: number[] | null;
   /** Sunucunun önerdiği çerçeveleme; 'auto' ise istemci orana göre karar verir. */
   display_fit?: 'auto' | 'cover' | 'contain' | null;
 };
@@ -118,6 +122,20 @@ export type PostLiveNewsMeta = {
   updated_at: string;
 };
 
+export type PostTopicRef = {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string | null;
+  tone: string | null;
+};
+
+export type PostLocationRef = {
+  kind: 'city' | 'district' | 'neighborhood';
+  id: string;
+  name: string | null;
+};
+
 export type FeedPost = {
   id: string;
   author_id: string;
@@ -128,6 +146,8 @@ export type FeedPost = {
   author_is_verified: boolean;
   author_is_supporter?: boolean;
   author_is_founder?: boolean;
+  /** Platform yetkilisi (moderatör/yönetici) — rozet backend doğrular. */
+  author_is_staff?: boolean;
   /**
    * Yazar 18 yaş altı (kısıtlanmış hesap) mı?
    *
@@ -137,6 +157,8 @@ export type FeedPost = {
   author_is_child_protected?: boolean;
   body: string | null;
   visibility: PostVisibility;
+  /** 'community' → Topluluk Masası gönderisi. */
+  surface?: PostSurface;
   city: string | null;
   moderation_status: string;
   like_count: number;
@@ -161,13 +183,38 @@ export type FeedPost = {
   distance_km?: number | null;
   /** Gönderi bir "Ben Buradayım"/check-in ise aktivite yükü; değilse null. */
   activity?: Activity | null;
+  /** Seçilen konu kategorileri (en fazla 3). */
+  topics?: PostTopicRef[];
+  /** İlçe/mahalle/şehir konum etiketi; mekân bağlantısı ayrı yerde tutulur. */
+  location?: PostLocationRef | null;
   media: PostMedia[];
+  /** Akışta yeniden paylaşım mı? */
+  is_repost?: boolean;
+  /** Yeniden paylaşımın kaynak gönderisi (kök gönderi); silindiyse null. */
+  repost_of_id?: string | null;
+  repost_of?: FeedPost | null;
 };
 
 export type FeedPage = {
   items: FeedPost[];
   next_cursor: string | null;
+  /** 'popular' keyset imlecinin skor bileşeni (sunucu 0403+). */
+  next_score?: number | null;
+  /** Keyset imlecinin gönderi kimliği bileşeni (tie-break). */
+  next_id?: string | null;
   has_more: boolean;
+};
+
+/**
+ * Sayfalama imleci — sunucudaki sıralama anahtarının birebir karşılığı:
+ * 'popular' için (score, created_at, id), diğer filtrelerde (created_at, id).
+ * Yalnızca created_at taşıyan eski imleç popüler akışta gönderi atlatıyor
+ * ve sınır ötesi yüksek skorluları tekrar getiriyordu.
+ */
+export type FeedCursor = {
+  cursor: string | null;
+  score?: number | null;
+  id?: string | null;
 };
 
 export type PostComment = {
@@ -191,10 +238,12 @@ export type PostComment = {
 export type PostMediaInput = {
   storage_path: string;
   thumbnail_path?: string | null;
-  media_type: 'image' | 'video';
+  media_type: 'image' | 'video' | 'audio';
   width?: number | null;
   height?: number | null;
   duration_ms?: number | null;
+  /** Sesli gönderilerde normalize tepe dizisi (0..1). */
+  waveform?: number[] | null;
 };
 
 export const feedQueryKeys = {
@@ -217,14 +266,16 @@ export const feedQueryKeys = {
 export async function fetchFeed(params: {
   filter?: FeedFilter;
   city?: string | null;
-  cursor?: string | null;
+  cursor?: FeedCursor | null;
   limit?: number;
 }): Promise<Result<FeedPage>> {
   const { data, error } = await supabase.rpc('feed_list', {
     p_filter: params.filter ?? 'all',
     p_city: params.city ?? null,
-    p_cursor: params.cursor ?? null,
+    p_cursor: params.cursor?.cursor ?? null,
     p_limit: params.limit ?? 12,
+    p_score: params.cursor?.score ?? null,
+    p_post_id: params.cursor?.id ?? null,
   });
 
   if (error) {
@@ -235,6 +286,8 @@ export async function fetchFeed(params: {
   return ok({
     items: page.items ?? [],
     next_cursor: page.next_cursor ?? null,
+    next_score: page.next_score ?? null,
+    next_id: page.next_id ?? null,
     has_more: Boolean(page.has_more),
   });
 }
@@ -253,12 +306,18 @@ export async function createPost(input: {
   media: PostMediaInput[];
   visibility: PostVisibility;
   city: string | null;
+  /** Konu kategorisi id'leri (en fazla 3). */
+  topics?: string[] | null;
+  /** Konum etiketi: {kind:'district'|'neighborhood'|'city', id} — mekân için place_link_content kullanılır. */
+  location?: { kind: string; id: string } | null;
 }): Promise<Result<string>> {
   const { data, error } = await supabase.rpc('feed_create_post', {
     p_body: input.body,
     p_media: input.media,
     p_visibility: input.visibility,
     p_city: input.city,
+    p_topics: input.topics ?? null,
+    p_location: input.location ?? null,
   });
 
   if (error) {
@@ -276,11 +335,22 @@ export async function updatePost(input: {
   postId: string;
   body: string | null;
   visibility?: PostVisibility;
+  /** Gönderilmezse (undefined) konular dokunulmaz; dizi varsa liste yenilenir. */
+  topics?: string[];
+  /** undefined: dokunma · null/'clear': konum etiketini kaldır · {kind,id}: yaz. */
+  location?: { kind: string; id: string } | 'clear';
 }): Promise<Result<FeedPost>> {
   const { data, error } = await supabase.rpc('feed_update_post', {
     p_post_id: input.postId,
     p_body: input.body,
     p_visibility: input.visibility ?? null,
+    p_topics: input.topics ?? null,
+    p_location:
+      input.location === undefined
+        ? null
+        : input.location === 'clear'
+          ? {}
+          : input.location,
   });
 
   if (error) {
@@ -338,6 +408,21 @@ export async function sharePost(postId: string): Promise<Result<null>> {
     return fail(rpcError(error));
   }
   return ok(null);
+}
+
+/** Başka bir kullanıcının gönderisini akışa yeniden paylaşır (repost). */
+export async function repostPost(
+  postId: string,
+  body?: string | null,
+): Promise<Result<FeedPost | null>> {
+  const { data, error } = await supabase.rpc('feed_repost', {
+    p_post_id: postId,
+    p_body: body?.trim() ? body.trim() : null,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok((data as FeedPost | null) ?? null);
 }
 
 export type PostLiker = {

@@ -1,12 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, usePreventRemove } from 'expo-router';
+import * as Location from 'expo-location';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useRouter } from '@/utils/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AppText, Button, Screen, ScreenHeader } from '@/components/ui';
+import { DraggableOverlayText } from '@/features/feed/components/DraggableOverlayText';
 import { localFileSize } from '@/features/media/local-file';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import { uploadMedia } from '@/features/media/media-service';
@@ -16,6 +18,7 @@ import {
   prepareVideoForUpload,
 } from '@/features/media/video-service';
 import { useCreateStory } from '@/features/feed/hooks/use-stories';
+import type { StoryOverlay } from '@/features/feed/services/stories-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
@@ -97,6 +100,12 @@ export default function ComposeStoryScreen() {
 
   const [asset, setAsset] = useState<PickedAsset | null>(() => assetFromParams(params));
   const [caption, setCaption] = useState('');
+  /** Fotoğraf üstü metin (isteğe bağlı); null = katman yok. */
+  const [overlay, setOverlay] = useState<StoryOverlay | null>(null);
+  const [overlayEditing, setOverlayEditing] = useState(false);
+  const [overlayDraft, setOverlayDraft] = useState('');
+  /** Önizleme kutusu px boyutu; normalize koordinat hesabı için. */
+  const previewBox = useRef({ w: 0, h: 0 });
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   /** Seçim anında başlayan arka plan sıkıştırmasının ilerlemesi (0..1). */
@@ -107,6 +116,8 @@ export default function ComposeStoryScreen() {
   const storyAbort = useRef<AbortController | null>(null);
   /** Çıkış niyeti: engel kalktıktan sonra gerçek navigasyon effect'te yapılır. */
   const [leaving, setLeaving] = useState(false);
+  /** Açık tercih: hikâyeye cihaz konumu pin'i eklenir (sosyal haritada görünür). */
+  const [shareLocation, setShareLocation] = useState(false);
 
   useEffect(() => {
     if (!leaving) {
@@ -120,7 +131,7 @@ export default function ComposeStoryScreen() {
     }
   }, [leaving, router]);
 
-  const hasChanges = asset !== null || caption.trim().length > 0;
+  const hasChanges = asset !== null || caption.trim().length > 0 || overlay !== null;
 
   usePreventRemove(hasChanges && !leaving, ({ data }) => {
     if (busy) {
@@ -183,6 +194,8 @@ export default function ComposeStoryScreen() {
     setAsset(first);
     setPrepRatio(0);
     setMutedAudio(false);
+    setOverlay(null);
+    setOverlayEditing(false);
     if (first.mediaType === 'video') {
       // Sıkıştırma yayınlamayı beklemez: kullanıcı açıklama yazarken biter.
       void prepareVideoForUpload(
@@ -257,18 +270,40 @@ export default function ComposeStoryScreen() {
         return;
       }
 
+      // Konum pin'i yalnızca kullanıcı açıkça açtıysa eklenir; izin
+      // alınamazsa hikâye konumsuz yayınlanır (rıza geri çekilemez varsayılır).
+      let mapPin: { lat: number; lng: number } | null = null;
+      if (shareLocation) {
+        try {
+          const granted = await Location.requestForegroundPermissionsAsync();
+          if (granted.status === 'granted') {
+            const current = await Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Balanced,
+            });
+            mapPin = { lat: current.coords.latitude, lng: current.coords.longitude };
+          } else {
+            setShareLocation(false);
+          }
+        } catch {
+          // Konum alınamazsa rızasız paylaşılmaz.
+        }
+      }
+
       setStatus('Yayınlanıyor');
       createStory.mutate(
         {
           mediaPath: uploaded.data.path,
-          mediaType: uploaded.data.mediaType,
+          mediaType: uploaded.data.mediaType as 'image' | 'video',
           caption: caption.trim() ? caption.trim() : null,
+          overlay,
+          mapPin,
         },
         {
           onSuccess: () => {
             haptics.success();
             setAsset(null);
             setCaption('');
+            setOverlay(null);
             setLeaving(true);
           },
           onError: (error) => Alert.alert('Paylaşılamadı', toMessage(error)),
@@ -285,7 +320,7 @@ export default function ComposeStoryScreen() {
         setStatus(null);
       }
     }
-  }, [asset, caption, createStory, mutedAudio, profile]);
+  }, [asset, caption, createStory, mutedAudio, overlay, profile, shareLocation]);
 
   return (
     <Screen edges={['top', 'left', 'right', 'bottom']} scroll keyboardAware>
@@ -334,27 +369,114 @@ export default function ComposeStoryScreen() {
       />
 
       {asset ? (
-        <View style={[styles.preview, { backgroundColor: theme.colors.surfaceMuted }]}>
+        <View
+          style={[styles.preview, { backgroundColor: theme.colors.surfaceMuted }]}
+          onLayout={(event) => {
+            previewBox.current = {
+              w: event.nativeEvent.layout.width,
+              h: event.nativeEvent.layout.height,
+            };
+          }}
+        >
           {asset.mediaType === 'video' ? (
             <StoryVideoPreview uri={asset.uri} muted={mutedAudio} />
           ) : (
             <Image source={{ uri: asset.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
           )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Medyayı kaldır"
-            onPress={() => {
-              if (asset.mediaType === 'video') {
-                cancelVideoPreparation(asset.uri);
-              }
-              setAsset(null);
-              setPrepRatio(0);
-              setMutedAudio(false);
-            }}
-            style={styles.remove}
-          >
-            <Ionicons name="close" size={16} color="#FFFFFF" />
-          </Pressable>
+          <View style={styles.previewActions}>
+            {asset.mediaType === 'image' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Metin ekle"
+                onPress={() => {
+                  setOverlayDraft(overlay?.text ?? '');
+                  setOverlayEditing(true);
+                }}
+                style={styles.remove}
+              >
+                <Ionicons name="text" size={15} color="#FFFFFF" />
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Medyayı kaldır"
+              onPress={() => {
+                if (asset.mediaType === 'video') {
+                  cancelVideoPreparation(asset.uri);
+                }
+                setAsset(null);
+                setPrepRatio(0);
+                setMutedAudio(false);
+                setOverlay(null);
+                setOverlayEditing(false);
+              }}
+              style={styles.remove}
+            >
+              <Ionicons name="close" size={16} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          {asset.mediaType === 'image' && overlay && !overlayEditing ? (
+            <DraggableOverlayText
+              overlay={overlay}
+              boxRef={previewBox}
+              onMove={(next) => setOverlay((current) => (current ? { ...current, ...next } : current))}
+              onTap={() => {
+                setOverlayDraft(overlay.text);
+                setOverlayEditing(true);
+              }}
+            />
+          ) : null}
+          {overlayEditing ? (
+            <View style={styles.overlayEditor}>
+              <TextInput
+                value={overlayDraft}
+                onChangeText={(value) => setOverlayDraft(value.slice(0, 120))}
+                placeholder="Metin yaz..."
+                placeholderTextColor="rgba(255,255,255,0.55)"
+                autoFocus
+                maxLength={120}
+                multiline
+                style={styles.overlayInput}
+              />
+              <View style={styles.overlayEditorActions}>
+                {overlay ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Metni sil"
+                    onPress={() => {
+                      setOverlay(null);
+                      setOverlayEditing(false);
+                    }}
+                    hitSlop={8}
+                  >
+                    <Ionicons name="trash-outline" size={18} color="#FFFFFF" />
+                  </Pressable>
+                ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Metni onayla"
+                  onPress={() => {
+                    const text = overlayDraft.trim();
+                    if (text) {
+                      setOverlay({
+                        text,
+                        x: overlay?.x ?? 0.5,
+                        y: overlay?.y ?? 0.45,
+                      });
+                    } else {
+                      setOverlay(null);
+                    }
+                    setOverlayEditing(false);
+                  }}
+                  style={[styles.overlayDone, { backgroundColor: theme.colors.primary }]}
+                >
+                  <AppText variant="label" color="onPrimary">
+                    Tamam
+                  </AppText>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
           {asset.mediaType === 'video' && !busy ? (
             <View style={styles.prepBadge}>
               <AppText variant="caption" color="onPrimary">
@@ -465,6 +587,43 @@ export default function ComposeStoryScreen() {
         </AppText>
       </View>
 
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityState={{ checked: shareLocation }}
+        accessibilityLabel="Hikâyeye konum ekle"
+        onPress={() => {
+          haptics.tap();
+          setShareLocation((value) => !value);
+        }}
+        style={({ pressed }) => [
+          styles.locationRow,
+          {
+            backgroundColor: theme.colors.surfaceMuted,
+            borderColor: shareLocation ? theme.colors.primary : theme.colors.border,
+            opacity: pressed ? 0.9 : 1,
+          },
+        ]}
+      >
+        <Ionicons
+          name={shareLocation ? 'location' : 'location-outline'}
+          size={18}
+          color={shareLocation ? theme.colors.primary : theme.colors.textSecondary}
+        />
+        <View style={styles.locationText}>
+          <AppText variant="label">Konumumu ekle</AppText>
+          <AppText variant="caption" color="textSecondary">
+            {shareLocation
+              ? 'Hikâyen haritada, seçtiğin noktada görünür'
+              : 'Kapalı — hikâye haritada gösterilmez'}
+          </AppText>
+        </View>
+        <Ionicons
+          name={shareLocation ? 'checkmark-circle' : 'ellipse-outline'}
+          size={20}
+          color={shareLocation ? theme.colors.primary : theme.colors.textTertiary}
+        />
+      </Pressable>
+
       {status ? (
         <View style={[styles.status, { backgroundColor: theme.colors.primarySoft }]}>
           <ActivityIndicator size="small" color={theme.colors.primaryDeep} />
@@ -535,10 +694,41 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     marginTop: 8,
   },
-  remove: {
+  previewActions: {
     position: 'absolute',
     top: 12,
     right: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  overlayEditor: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(9,14,28,0.72)',
+    padding: 10,
+    gap: 8,
+  },
+  overlayInput: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    maxHeight: 90,
+    textAlignVertical: 'top',
+  },
+  overlayEditorActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 14,
+  },
+  overlayDone: {
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  remove: {
     width: 30,
     height: 30,
     borderRadius: 15,
@@ -596,6 +786,17 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   captionGroup: { gap: 8, marginTop: 18 },
+  locationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginTop: 14,
+  },
+  locationText: { flex: 1, gap: 1 },
   captionInput: {
     minHeight: 84,
     borderRadius: 16,

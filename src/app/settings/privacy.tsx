@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import { AppText, Card, Screen, ScreenHeader, Skeleton } from '@/components/ui';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import {
   useMyPrivacySettings,
   useUpdatePrivacySettings,
@@ -36,12 +37,24 @@ const MESSAGE_OPTIONS = [
   { value: 'nobody', label: 'Kimse', hint: 'Doğrudan mesajlar kapalı.' },
 ] as const;
 
+const MENTION_OPTIONS = [
+  { value: 'everyone', label: 'Herkes', hint: 'Tüm üyeler seni @ ile etiketleyebilir.' },
+  {
+    value: 'following',
+    label: 'Takip ettiklerim',
+    hint: 'Yalnızca takip ettiğin kişiler seni etiketleyebilir.',
+  },
+  { value: 'nobody', label: 'Kimse', hint: 'Kimse seni içeriklerinde etiketleyemez.' },
+] as const;
+
 export default function PrivacySettingsScreen() {
   const { theme } = useTheme();
   const router = useRouter();
 
   const { data: settings, isLoading, isError, refetch } = useMyPrivacySettings();
   const update = useUpdatePrivacySettings();
+  // `social.mentions` kapalıyken etiketlenme tercihleri ve etiket yönetimi gizlenir.
+  const mentionsOn = useFeature('social.mentions');
   const [error, setError] = useState<string | null>(null);
 
   const change = (patch: Partial<PrivacySettings>) => {
@@ -157,6 +170,41 @@ export default function PrivacySettingsScreen() {
                 />
               ))}
             </Card>
+
+            {mentionsOn ? (
+              <>
+                <AppText variant="label" color="textSecondary" style={styles.groupLabel}>
+                  Etiketlenme (@)
+                </AppText>
+                <Card style={styles.card}>
+                  {MENTION_OPTIONS.map((option) => (
+                    <Choice
+                      key={option.value}
+                      label={option.label}
+                      hint={option.hint}
+                      selected={settings.allow_mentions === option.value}
+                      disabled={update.isPending}
+                      onPress={() => change({ allow_mentions: option.value })}
+                    />
+                  ))}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Seni etiketleyen içerikleri yönet"
+                    onPress={() => router.push('/settings/mentions' as never)}
+                    style={({ pressed }) => [styles.mapRow, { opacity: pressed ? 0.7 : 1 }]}
+                  >
+                    <Ionicons name="at-outline" size={20} color={theme.colors.primaryDeep} />
+                    <View style={styles.mapRowText}>
+                      <AppText variant="bodyStrong">Seni etiketleyen içerikler</AppText>
+                      <AppText variant="caption" color="textTertiary">
+                        Etiketlerini görüntüle ve istemediklerini kaldır.
+                      </AppText>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
+                  </Pressable>
+                </Card>
+              </>
+            ) : null}
           </View>
 
           <View style={styles.section}>

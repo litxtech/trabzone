@@ -1,9 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useLocalSearchParams } from 'expo-router';
+import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import {
@@ -27,8 +27,10 @@ import {
 import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { ProfileContentTabs } from '@/features/profile/components/ProfileContentTabs';
+import { MutualConnections } from '@/features/profile/components/MutualConnections';
 import { StoryViewer } from '@/features/feed/components/StoryViewer';
 import { useStoriesForUser } from '@/features/feed/hooks/use-stories';
+import type { StoryGroup } from '@/features/feed/services/stories-service';
 import { openUrl } from '@/features/in-app-browser/open-url';
 import { useToggleFollow } from '@/features/profile/hooks/use-follow';
 import {
@@ -55,6 +57,7 @@ import {
 } from '@/features/views/use-content-views';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 // Instagram tarzı hikâye halkası: görülmemiş hikâyesi olan profillerde
 // avatarın çevresinde turuncu-pembe-mor-mavi gradyan döner.
@@ -101,7 +104,29 @@ export default function PublicProfileScreen() {
   // Profil avatarındaki hikâye çemberi: aktif hikâyesi olan hesaplarda
   // avatarın çevresinde Instagram tarzı halka görünür; tamamı izlendiğinde
   // halka solar. Avatar'a dokunmak hikâyeyi oynatır.
-  const [storyOpen, setStoryOpen] = useState(false);
+  const [storyState, setStoryState] = useState<{ index: number; viewers?: boolean } | null>(null);
+  // İzleyen listesinden bir profile gidilince geri dönüşte liste aynı
+  // karede açık kalsın; focus etkisi bu referanstan geri açar.
+  const resumeStoryRef = useRef<{ index: number; viewers?: boolean } | null>(null);
+  const isFocused = useIsFocused();
+  useEffect(() => {
+    if (!isFocused) return;
+    const pending = resumeStoryRef.current;
+    if (pending) {
+      resumeStoryRef.current = null;
+      setStoryState(pending);
+    }
+  }, [isFocused]);
+  // Görüntüleyenler listesinden bir profile gidince geri dönüşte liste
+  // aynı karede açık kalsın; `resumeStoryRef` focus etkisinde geri açar.
+  const openViewersProfile = useCallback(
+    (_group: StoryGroup, index: number, action: () => void) => {
+      resumeStoryRef.current = { index, viewers: true };
+      setStoryState(null);
+      action();
+    },
+    [],
+  );
   // Kapak ve profil fotoğrafı dokununca tam ekran görüntüleyicide açılır.
   const [viewer, setViewer] = useState<{ items: MarketMediaViewerItem[]; index: number } | null>(
     null,
@@ -369,11 +394,20 @@ export default function PublicProfileScreen() {
               ) : hasStories ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Hikâyeyi aç"
+                  accessibilityLabel="Hikâyeyi aç; basılı tutunca profil fotoğrafını büyüt"
                   onPress={() => {
                     haptics.tap();
-                    setStoryOpen(true);
+                    setStoryState({ index: 0 });
                   }}
+                  onLongPress={
+                    avatarUrl
+                      ? () => {
+                          haptics.selection();
+                          openMedia('avatar', avatarUrl);
+                        }
+                      : undefined
+                  }
+                  delayLongPress={350}
                   style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
                 >
                   <LinearGradient
@@ -422,7 +456,7 @@ export default function PublicProfileScreen() {
                 {fullName}
               </AppText>
               {profile.is_verified ? (
-                <Ionicons name="checkmark-circle" size={19} color={theme.colors.primary} />
+                <VerifiedBadge name="checkmark-circle" size={19} color={theme.colors.primary} />
               ) : null}
               {profile.is_founder ? (
                 <FounderBadge
@@ -754,6 +788,10 @@ export default function PublicProfileScreen() {
             />
           </View>
 
+          {/* Ortak arkadaşlar: iki hesapla da arkadaş olan kişilerin avatar
+              yığını + sayısı; dokununca tam liste alt sayfada açılır. */}
+          {!profile.is_me ? <MutualConnections userId={profile.id} /> : null}
+
           {actionError ? (
             <View
               style={[
@@ -838,10 +876,16 @@ export default function PublicProfileScreen() {
       ) : null}
 
       <StoryViewer
-        key={storyGroup ? storyGroup.author_id : 'profile-story'}
-        group={storyOpen && storyGroup ? storyGroup : null}
-        startIndex={0}
-        onClose={() => setStoryOpen(false)}
+        key={
+          storyState
+            ? `${storyGroup?.author_id ?? 'story'}-${storyState.index}-${storyState.viewers ? 'v' : 'n'}`
+            : 'profile-story'
+        }
+        group={storyState && storyGroup ? storyGroup : null}
+        startIndex={storyState?.index ?? 0}
+        initialShowViewers={storyState?.viewers}
+        onViewersProfile={openViewersProfile}
+        onClose={() => setStoryState(null)}
       />
     </Screen>
   );

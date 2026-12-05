@@ -5,10 +5,12 @@ import type { Result } from '@/utils/result';
 import * as api from '../services/explore-service';
 import type {
   AreaSearchResult,
+  District,
   ExploreBootstrap,
   ExploreLibrary,
   ExploreMarker,
   ExploreSearchItem,
+  GeoCity,
   MarkerResponse,
   MyListing,
   PlaceDetail,
@@ -38,8 +40,27 @@ export function useExploreBootstrap(options?: { enabled?: boolean }) {
   return useQuery<ExploreBootstrap>({
     queryKey: api.exploreKeys.bootstrap,
     queryFn: () => unwrap(api.fetchExploreBootstrap()),
-    staleTime: 5 * 60_000,
+    // İlçe/mahalle listesi neredeyse hiç değişmez; her girişte yeniden
+    // çekmek sayfa açılışını yavaşlatıyordu.
+    staleTime: 30 * 60_000,
     enabled: options?.enabled ?? true,
+  });
+}
+
+export function useGeoCities() {
+  return useQuery<GeoCity[]>({
+    queryKey: api.exploreKeys.geoCities,
+    queryFn: () => unwrap(api.fetchGeoCities()),
+    staleTime: 24 * 60 * 60_000,
+  });
+}
+
+export function useGeoCityDistricts(cityId: string | null, enabled = true) {
+  return useQuery<District[]>({
+    queryKey: api.exploreKeys.geoDistricts(cityId ?? ''),
+    queryFn: () => unwrap(api.fetchGeoCityDistricts(cityId!)),
+    enabled: enabled && Boolean(cityId),
+    staleTime: 60 * 60_000,
   });
 }
 

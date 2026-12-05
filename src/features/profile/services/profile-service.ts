@@ -25,18 +25,27 @@ export type Profile = {
   avatar_path: string | null;
   cover_path: string | null;
   is_verified: boolean;
+  /** Kullanıcının asıl onaylı hesap hakkı (rozet gizlense bile true kalır). */
+  has_verified?: boolean;
   is_founder_member?: boolean;
   founder_number?: number | null;
   founder_joined_at?: string | null;
   onboarding_completed: boolean;
+  account_status: string | null;
   followers_count: number;
   following_count: number;
   posts_count: number;
   created_at: string;
+  /** Rozet gizleme tercihlerine göre hesaplanan yetkili durumu. */
+  is_staff?: boolean;
+  /** Rozet gizleme tercihlerine göre hesaplanan destekçi durumu. */
+  is_supporter?: boolean;
+  /** Rozet gizleme tercihlerine göre hesaplanan kurucu rozet durumu. */
+  is_founder_badge_active?: boolean;
 };
 
 const PROFILE_COLUMNS =
-  'id, username, first_name, last_name, bio, city, district, website, links, avatar_path, cover_path, is_verified, is_founder_member, founder_number, founder_joined_at, onboarding_completed, followers_count, following_count, posts_count, created_at';
+  'id, username, first_name, last_name, bio, city, district, website, links, avatar_path, cover_path, is_verified, is_founder_member, founder_number, founder_joined_at, onboarding_completed, account_status, followers_count, following_count, posts_count, created_at';
 
 const mapProfileError = (error: PostgrestError): AppError => {
   switch (error.message) {
@@ -55,9 +64,7 @@ const mapProfileError = (error: PostgrestError): AppError => {
 
 async function fetchMyProfileWithId(userId: string): Promise<Result<Profile | null>> {
   const { data, error } = await supabase
-    .from('profiles')
-    .select(PROFILE_COLUMNS)
-    .eq('id', userId)
+    .rpc('tz_profile_json', { p_user_id: userId, p_me: userId })
     .maybeSingle<Profile>();
 
   if (error) {
@@ -331,10 +338,20 @@ export type PrivacySettings = {
   read_receipts: boolean;
   allow_messages_from: 'everyone' | 'friends' | 'nobody';
   allow_friend_requests: boolean;
+  /** Kimler seni içeriklerde @ ile etiketleyebilir. */
+  allow_mentions: 'everyone' | 'following' | 'nobody';
+  /** Yetkili hesaplarda "yetkili" rozetini herkesten gizle. */
+  hide_staff_badge?: boolean;
+  /** Kurucu üyelerde kurucu rozetini gizle. */
+  hide_founder_badge?: boolean;
+  /** Destekçilerde destekçi rozetini gizle. */
+  hide_supporter_badge?: boolean;
+  /** Doğrulanmış hesaplarda mavi tik rozetini gizle. */
+  hide_verified_badge?: boolean;
 };
 
 const PRIVACY_COLUMNS =
-  'profile_visibility, discoverable, show_city, show_district, show_last_seen, show_online_status, read_receipts, allow_messages_from, allow_friend_requests';
+  'profile_visibility, discoverable, show_city, show_district, show_last_seen, show_online_status, read_receipts, allow_messages_from, allow_friend_requests, allow_mentions, hide_staff_badge, hide_founder_badge, hide_supporter_badge, hide_verified_badge';
 
 export async function fetchMyPrivacySettings(): Promise<Result<PrivacySettings | null>> {
   const userId = await currentUserId();

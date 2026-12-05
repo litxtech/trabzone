@@ -288,10 +288,6 @@ const TOKENS: Record<string, Mapping> = {
     message: 'Konum paylaşım bağlantısı bulunamadı veya süresi doldu.',
   },
   contact_not_found: { code: 'not_found', message: 'Güvenilir kişi bulunamadı.' },
-  recurring_day_has_reservations: {
-    code: 'invalid_input',
-    message: 'Bu günde aktif rezervasyon var. Önce rezervasyonları iptal etmelisin.',
-  },
   invalid_party_size_count: { code: 'invalid_input', message: 'Yolcu sayısı geçersiz.' },
   note_too_short: { code: 'invalid_input', message: 'Açıklama çok kısa.' },
   description_too_short: { code: 'invalid_input', message: 'Açıklama çok kısa.' },
@@ -589,52 +585,7 @@ const TOKENS: Record<string, Mapping> = {
   comment_not_found: { code: 'not_found', message: 'Yorum bulunamadı. Silinmiş olabilir.' },
   content_not_found: { code: 'not_found', message: 'İçerik bulunamadı veya herkese açık değil.' },
   invalid_content_type: { code: 'invalid_input', message: 'Geçersiz içerik türü.' },
-  sports_chat_closed: { code: 'forbidden', message: 'Canlı sohbet şu anda mesaj gönderimine kapalı.' },
-  sports_chat_sanctioned: {
-    code: 'forbidden',
-    message: 'Moderasyon kararı nedeniyle bu sohbette şu an mesaj gönderemezsin.',
-  },
-  sports_chat_child_protected: {
-    code: 'forbidden',
-    message: 'Hesap güvenlik ayarların herkese açık canlı sohbete mesaj göndermeye izin vermiyor.',
-  },
-  sports_chat_invalid_length: { code: 'invalid_input', message: 'Mesaj boş olamaz veya çok uzun.' },
-  sports_chat_link_blocked: { code: 'invalid_input', message: 'Canlı sohbette bağlantı paylaşılamaz.' },
-  sports_chat_spam: { code: 'invalid_input', message: 'Mesaj tekrar eden karakterler içeriyor.' },
-  sports_chat_blocked_term: { code: 'invalid_input', message: 'Mesaj topluluk kurallarına aykırı ifade içeriyor.' },
-  sports_chat_slow_mode: {
-    code: 'rate_limited',
-    message: 'Yavaş mod açık. Bir sonraki mesaj için biraz bekle.',
-  },
-  sports_chat_duplicate: { code: 'duplicate', message: 'Aynı mesajı kısa süre içinde tekrar gönderemezsin.' },
-  sports_chat_invalid_reply: { code: 'invalid_input', message: 'Yanıtlanan mesaj artık görünmüyor.' },
-  sports_poll_closed: { code: 'invalid_input', message: 'Bu anket oylamaya kapalı.' },
-  sports_poll_already_voted: {
-    code: 'duplicate',
-    message: 'Bu ankette oyunu kullandın; oy değişikliğine izin verilmiyor veya hakkın doldu.',
-  },
-  sports_poll_invalid_options: { code: 'invalid_input', message: 'Anket için 2-6 benzersiz seçenek gerekli.' },
-  sports_media_not_public: {
-    code: 'invalid_input',
-    message: 'Taraftar alanına yalnızca herkese açık gönderiler eklenebilir.',
-  },
-  sports_media_required: { code: 'invalid_input', message: 'Bu kategori için fotoğraf veya video eklemelisin.' },
-  sports_media_window: {
-    code: 'invalid_input',
-    message: 'Gönderiler yalnızca maçtan 3 gün önce ile 3 gün sonra arasında eklenebilir.',
-  },
-  sports_reason_required: { code: 'invalid_input', message: 'İşlem için en az 5 karakterlik bir gerekçe yaz.' },
-  sports_setting_not_allowed: { code: 'invalid_input', message: 'Bu ayar panelden değiştirilemez.' },
-  sports_team_not_configured: {
-    code: 'invalid_input',
-    message: 'Takım henüz doğrulanmadı. API bağlantısını kurup takım aramasını çalıştır.',
-  },
-  sports_team_unknown: {
-    code: 'not_found',
-    message: 'Takım API aramasından gelen adaylar arasında yok. Önce takım aramasını çalıştır.',
-  },
-  sports_invalid_payload: { code: 'invalid_input', message: 'Veri sağlayıcı yanıtı geçersiz.' },
-
+  // --- Konaklama / otel yönetimi -------------------------------------------
   // --- Konaklama / otel yönetimi -------------------------------------------
   property_not_found: { code: 'not_found', message: 'Tesis bulunamadı. Kaldırılmış olabilir.' },
   property_not_verified: {
@@ -752,7 +703,7 @@ const TOKENS: Record<string, Mapping> = {
   subscription_required: {
     code: 'subscription_required',
     message:
-      'Bu özellik için Trabzone Destekçisi üyeliği gerekiyor. Üyelik ekranından devam edebilirsin.',
+      'Bu özellik için abonelik gerekiyor. Abonelik ekranından devam edebilirsin.',
   },
 
   // --- Şu An Trabzon'da ----------------------------------------------------

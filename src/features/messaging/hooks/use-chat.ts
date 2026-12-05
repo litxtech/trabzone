@@ -11,6 +11,7 @@ import {
   addGroupMember,
   canMessageUser,
   chatQueryKeys,
+  checkStoryActive,
   createGroupConversation,
   deleteMessage,
   editMessage,
@@ -186,6 +187,15 @@ export function useMessages(conversationId: string | null) {
       lastPage.length === 30 ? (lastPage[0]?.created_at ?? undefined) : undefined,
     enabled: Boolean(conversationId),
     staleTime: 5_000,
+  });
+}
+
+export function useStoryActiveStatus(storyId?: string | null) {
+  return useQuery({
+    queryKey: chatQueryKeys.storyStatus(storyId ?? 'none'),
+    queryFn: () => unwrap(checkStoryActive(storyId as string)),
+    enabled: Boolean(storyId),
+    staleTime: 60 * 1000,
   });
 }
 

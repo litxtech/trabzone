@@ -14,6 +14,13 @@ import { makeMutable, withTiming, Easing } from 'react-native-reanimated';
  */
 export const tabBarCompact = makeMutable(0);
 
+/**
+ * Kapsülü tümüyle ekran dışına kaydıran bayrak (0 = görünür, 1 = gizli).
+ * Keşfet tam ekran görüntüleyicisi gibi sekme içinde açılan fullscreen
+ * katmanlar yazar; `barStyle` `hidden` ile maksimumunu alır.
+ */
+export const tabBarHidden = makeMutable(0);
+
 const COMPACT_MS = 230;
 
 /**

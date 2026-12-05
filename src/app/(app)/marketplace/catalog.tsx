@@ -21,6 +21,7 @@ import {
 import { MarketListingCard } from '@/features/marketplace/components/MarketListingCard';
 import { SaveSearchSheet } from '@/features/marketplace/components/SaveSearchSheet';
 import {
+  DEFAULT_CATALOG_PARAMS,
   useMarketCatalog,
   useMarketCategories,
   useToggleFavoriteV2,
@@ -153,6 +154,8 @@ export default function MarketCatalogScreen() {
 
   const queryParams = useMemo(
     () => ({
+      // DEFAULT_CATALOG_PARAMS — giris prefetch'i ile ayni key'i uretir.
+      ...DEFAULT_CATALOG_PARAMS,
       query: initialQuery,
       kind,
       category: rootSlug,
@@ -165,7 +168,6 @@ export default function MarketCatalogScreen() {
       favorites: filters.favorites,
       lat: filters.sort === 'near' ? (bootstrap.data?.city.center_lat ?? null) : null,
       lng: filters.sort === 'near' ? (bootstrap.data?.city.center_lng ?? null) : null,
-      limit: 20,
     }),
     [
       bootstrap.data?.city.center_lat,
@@ -339,6 +341,33 @@ export default function MarketCatalogScreen() {
           </Pressable>
         </View>
       </View>
+
+      {kind === 'real_estate' ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Trabzone Emlak ana sayfasına git"
+          onPress={() => router.push('/marketplace/real-estate' as never)}
+          style={({ pressed }) => [
+            styles.reBanner,
+            {
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.primarySoft,
+              opacity: pressed ? 0.85 : 1,
+            },
+          ]}
+        >
+          <Ionicons name="home-outline" size={18} color={theme.colors.primaryDeep} />
+          <View style={styles.flex}>
+            <AppText variant="bodyStrong" color="primaryDeep">
+              Trabzone Emlak
+            </AppText>
+            <AppText variant="caption" color="textSecondary" numberOfLines={2}>
+              Kiralık/satılık ilanlar, filtreler ve harita görünümü emlak ana sayfasında.
+            </AppText>
+          </View>
+          <Ionicons name="chevron-forward" size={15} color={theme.colors.primaryDeep} />
+        </Pressable>
+      ) : null}
 
       {catalog.isLoading ? (
         <View style={styles.skeletonWrap}>
@@ -532,6 +561,18 @@ function State({
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
+  reBanner: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

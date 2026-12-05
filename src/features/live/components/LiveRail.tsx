@@ -5,6 +5,7 @@ import { AppText } from '@/components/ui';
 import { useActiveLiveStreams, useMyLiveParticipation } from '@/features/live/hooks/use-live';
 import { LivePreviewTile } from '@/features/live/components/LivePreviewTile';
 import { useWatchedLiveIds } from '@/features/live/live-watch-store';
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -19,6 +20,10 @@ const MAX_PREVIEW_TILES = 8;
 export function LiveRail() {
   const { theme } = useTheme();
   const router = useRouter();
+  // Akış başka sekmenin/ekranın arkasındayken kartların LiveKit odaları
+  // açık kalıp video çözmeye devam ediyordu — ısınma ve sekme geçişinde
+  // takılmanın ana kaynağı.
+  const screenActive = useScreenActive();
   const streams = useActiveLiveStreams();
   const uid = useAuthStore((state) => state.session?.user?.id);
   const participation = useMyLiveParticipation(uid);
@@ -72,6 +77,7 @@ export function LiveRail() {
         renderItem={({ item: stream }) => (
           <LivePreviewTile
             stream={stream}
+            enabled={screenActive}
             onPress={() => router.push(`/live/${stream.id}` as never)}
           />
         )}

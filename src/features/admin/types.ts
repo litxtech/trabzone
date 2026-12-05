@@ -330,6 +330,7 @@ export type ContentStory = {
   id: string;
   caption: string | null;
   media_path: string;
+  media_bucket?: string | null;
   media_type: string;
   moderation_status: string;
   is_featured: boolean;
@@ -928,4 +929,31 @@ export type FounderOverview = {
   badge_active: number;
   remaining: number;
   items: FounderMember[];
+};
+
+// -----------------------------------------------------------------------------
+// Etiket yönetimi (0345-0348 tag sistemi)
+// -----------------------------------------------------------------------------
+
+export type AdminTagCategory = {
+  id: string;
+  slug: string;
+  name: string;
+  icon: string;
+  tone: 'primary' | 'accent' | 'success' | 'warning' | 'danger' | 'info';
+  sort_order: number;
+  is_active: boolean;
+  content_count: number;
+};
+
+export type AdminTagRow = {
+  id: string;
+  slug: string;
+  display: string;
+  usage_count: number;
+  follower_count: number;
+  is_banned: boolean;
+  is_hidden: boolean;
+  ban_reason: string | null;
+  last_used_at: string | null;
 };

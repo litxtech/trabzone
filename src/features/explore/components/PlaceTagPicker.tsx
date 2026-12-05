@@ -15,6 +15,7 @@ import {
 } from '../hooks/use-place-search';
 import type { ExploreSearchItem } from '../types';
 import { StorageImage } from './StorageImage';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type RowProps = {
   value: ExploreSearchItem | null;
@@ -31,7 +32,7 @@ export function PlaceTagRow({ value, onPress, onClear, dark = false }: RowProps)
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={value ? `Etiket: ${value.title}` : 'İşletme etiketle'}
+      accessibilityLabel={value ? `Etiket: ${value.title}` : 'Mekan etiketle'}
       onPress={onPress}
       style={({ pressed }) => [
         styles.row,
@@ -64,7 +65,7 @@ export function PlaceTagRow({ value, onPress, onClear, dark = false }: RowProps)
           color={value ? (dark ? '#FFFFFF' : 'text') : muted}
           numberOfLines={1}
         >
-          {value?.title ?? 'İşletme etiketle'}
+          {value?.title ?? 'Mekan etiketle'}
         </AppText>
         {value ? (
           <AppText variant="caption" color={muted} numberOfLines={1}>
@@ -72,7 +73,7 @@ export function PlaceTagRow({ value, onPress, onClear, dark = false }: RowProps)
           </AppText>
         ) : (
           <AppText variant="caption" color={muted}>
-            İsteğe bağlı — Trabzon’daki bir işletmeyi bağla
+            İsteğe bağlı — bir mekanı gönderine bağla
           </AppText>
         )}
       </View>
@@ -252,7 +253,7 @@ export function PlaceTagPicker({ visible, selectedId, onClose, onSelect, onClear
           <Ionicons name="shield-checkmark" size={16} color={theme.colors.success} />
         ) : null}
         {active ? (
-          <Ionicons name="checkmark-circle" size={18} color={theme.colors.primaryDeep} />
+          <VerifiedBadge name="checkmark-circle" size={18} color={theme.colors.primaryDeep} />
         ) : null}
       </Pressable>
     );
@@ -262,7 +263,7 @@ export function PlaceTagPicker({ visible, selectedId, onClose, onSelect, onClear
     <MapSheet
       visible={visible}
       onClose={close}
-      title="İşletme etiketle"
+      title="Mekan etiketle"
       subtitle="Trabzone’daki ve haritalardaki gerçek işletmeler aranır; etiket gönderiyi işletme sayfasına bağlar."
       maxHeightRatio={0.86}
     >

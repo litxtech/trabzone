@@ -35,7 +35,7 @@ export const MAP_MODE_LIST: {
   icon: IconName;
   layers: MapLayerKey[];
 }[] = [
-  { key: 'social', label: 'Sosyal', icon: 'people-outline', layers: ['friends', 'live', 'reels', 'events'] },
+  { key: 'social', label: 'Sosyal', icon: 'people-outline', layers: ['friends', 'posts', 'stories', 'events'] },
   { key: 'ride', label: 'Yolculuk', icon: 'car-sport-outline', layers: ['rides'] },
   { key: 'explore', label: 'Keşfet', icon: 'compass-outline', layers: ['places', 'realestate', 'events', 'reels', 'live'] },
   { key: 'support', label: 'Destek', icon: 'help-buoy-outline', layers: ['help'] },
@@ -52,10 +52,34 @@ export const MAP_LAYER_LIST: {
 }[] = [
   {
     key: 'friends',
-    label: 'Arkadaşlar',
-    hint: 'Yalnızca konum paylaşan arkadaşlar',
+    label: 'Kişiler',
+    hint: 'Konum paylaşan arkadaşlar ve herkese açık kullanıcılar',
     icon: 'people-outline',
     tone: 'primary',
+    ready: true,
+  },
+  {
+    key: 'posts',
+    label: 'Gönderiler',
+    hint: 'Konum eklenmiş gönderiler',
+    icon: 'images-outline',
+    tone: 'accent',
+    ready: true,
+  },
+  {
+    key: 'stories',
+    label: 'Hikâyeler',
+    hint: 'Konum eklenmiş hikâyeler',
+    icon: 'aperture-outline',
+    tone: 'info',
+    ready: true,
+  },
+  {
+    key: 'heatmap',
+    label: 'Isı haritası',
+    hint: 'Sosyal hareketlilik yoğunluğu',
+    icon: 'flame-outline',
+    tone: 'danger',
     ready: true,
   },
   {
@@ -100,11 +124,11 @@ export const MAP_LAYER_LIST: {
   },
   {
     key: 'reels',
-    label: 'Reels ve hikâyeler',
-    hint: 'Konumlu medya katmanı henüz bağlı değil',
+    label: 'Reels',
+    hint: 'Konumlu reels videoları',
     icon: 'play-circle-outline',
     tone: 'info',
-    ready: false,
+    ready: true,
   },
   {
     key: 'help',
@@ -154,6 +178,7 @@ export const MAP_KIND_LABEL: Record<MapPointKind, string> = {
   live: 'Canlı yayın',
   reel: 'Reels',
   story: 'Hikâye',
+  post: 'Gönderi',
   help: 'Yardım',
   capital: 'Tarihî başkent',
   cluster: 'Bölge',
@@ -285,6 +310,7 @@ export const MAP_KIND_TONE: Record<Exclude<MapPointKind, 'cluster'>, 'primary' |
   live: 'danger',
   reel: 'info',
   story: 'info',
+  post: 'accent',
   help: 'warning',
   capital: 'warning',
 };
@@ -299,6 +325,7 @@ export const MAP_KIND_ICON: Record<Exclude<MapPointKind, 'cluster'>, IconName> =
   live: 'radio',
   reel: 'play',
   story: 'aperture',
+  post: 'image',
   help: 'help-buoy',
   capital: 'business',
 };

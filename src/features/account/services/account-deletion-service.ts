@@ -21,8 +21,10 @@ import { deleteFromR2, isR2Path, R2_ENABLED } from '@/features/media/r2-service'
  *     reels, ilan ve sohbet medyasini Cloudflare R2'den siler ve silindigini
  *     dogrular. Eski Supabase nesneleri de bu adimda kaldirilir.
  *  4. `account_deletion_media_paths()`: geriye dosya kalmadiginin son kontrolu.
- *  5. `account_delete_self_v3()`: profil, icerik, iliskiler ve auth kaydi kalici
- *     olarak silinir. Sunucu medya kalmasi durumunda silmeyi reddeder.
+ *  5. `account_delete_self_v3()`: hesap dogrulanip dondurulur ve silme talebi
+ *     kuyruga alinir ('processing' doner); kalici purge dakikalik cron
+ *     isleyicisi tarafindan tamamlanir. Sunucu medya kalmasi durumunda
+ *     silmeyi reddeder.
  *
  * Boylece hesap silindiginde platformda profil, avatar veya medya kalmaz.
  */
@@ -63,7 +65,13 @@ function mapDeleteError(error: PostgrestError | Error | null | undefined): AppEr
     return known;
   }
   const code = 'code' in error ? String(error.code ?? '') : '';
-  if (code === '42501' || code === 'PGRST301') {
+  if (code === 'PGRST301') {
+    return appError('session_missing');
+  }
+  if (code === '57014') {
+    return appError('network', 'İşlem uzun sürdü ve kesildi. Birkaç dakika sonra tekrar dene.');
+  }
+  if (code === '42501') {
     return appError('forbidden');
   }
   return appError('unknown', raw || undefined);
@@ -105,9 +113,9 @@ export type DeletionReceipt = {
   receipt_token: string;
   status: string;
   identity?: AppleIdentityReport | null;
-  purged: Record<string, number> | null;
-  scrubbed: Record<string, number> | null;
-  failures: unknown[];
+  purged?: Record<string, number> | null;
+  scrubbed?: Record<string, number> | null;
+  failures?: unknown[];
 };
 
 export type DeletionStatus = {
@@ -159,6 +167,15 @@ export async function listDeletionMedia(): Promise<Result<DeletionMediaPath[]>> 
   return ok(items.filter((item) => item && typeof item.path === 'string' && item.path.length > 0));
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_resolve, reject) =>
+      setTimeout(() => reject(new Error('timeout')), ms),
+    ),
+  ]);
+}
+
 /** `r2-purge` function'ini kalan nesne kalmayana kadar çağırır. */
 async function purgeR2Media(
   targetUserId?: string,
@@ -170,9 +187,12 @@ async function purgeR2Media(
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     let report: R2PurgeReport | null = null;
     try {
-      const { data, error } = await supabase.functions.invoke<R2PurgeReport>('r2-purge', {
-        body: targetUserId ? { targetUserId } : {},
-      });
+      const { data, error } = await withTimeout(
+        supabase.functions.invoke<R2PurgeReport>('r2-purge', {
+          body: targetUserId ? { targetUserId } : {},
+        }),
+        60_000,
+      );
       if (error) {
         return fail(
           appError(

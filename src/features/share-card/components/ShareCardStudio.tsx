@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -40,6 +40,13 @@ import type {
   ShareCardSettings,
   ShareCardTone,
 } from '../types';
+
+/**
+ * Studio her açılışta yeniden mount olur; son kullanılan ayarlar gönderi
+ * bazında modül düzeyinde saklanır. Çarpı ile kapatıp tekrar açan kullanıcı
+ * şablon/format/metin/medya seçimlerini kaybetmez.
+ */
+const lastSettingsByPost = new Map<string, ShareCardSettings>();
 
 function defaultSettings(data: ShareCardData, template: ShareCardTemplate): ShareCardSettings {
   return {
@@ -83,7 +90,9 @@ export function ShareCardStudio({
   const { width, height } = useWindowDimensions();
   const source = useShareCardSource(visible ? postId : '', post);
   const svgRef = useRef<Svg | null>(null);
-  const [settings, setSettings] = useState<ShareCardSettings | null>(null);
+  const [settings, setSettings] = useState<ShareCardSettings | null>(
+    () => lastSettingsByPost.get(postId) ?? null,
+  );
   const [busy, setBusy] = useState<'share' | 'save' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -119,6 +128,13 @@ export function ShareCardStudio({
           : (data.media[0]?.id ?? null),
     };
   }, [data, format.id, settings, template, tone]);
+
+  // Ayarlar her çözümlendiğinde (varsayılan dahil) gönderi bazında sakla.
+  useEffect(() => {
+    if (postId && effectiveSettings) {
+      lastSettingsByPost.set(postId, effectiveSettings);
+    }
+  }, [effectiveSettings, postId]);
 
   const loading = source.post.isLoading || source.rpc.isLoading;
   const blocked =
@@ -156,6 +172,9 @@ export function ShareCardStudio({
         const run = kind === 'share' ? shareCardPng : saveCardPng;
         void run({ base64, formatLabel: targetFormat.label }).then((outcome) => {
           setBusy(null);
+          if (outcome === 'dismissed') {
+            return;
+          }
           if (outcome === 'shared' || outcome === 'saved' || outcome === 'downloaded') {
             haptics.success();
             setMessage(
@@ -396,35 +415,25 @@ export function ShareCardStudio({
                 onPress={() => patchSettings({ showLogo: !effectiveSettings.showLogo })}
                 style={chip(effectiveSettings.showLogo)}
                 accessibilityRole="button"
+                accessibilityLabel="Logoyu göster/gizle"
               >
                 <Ionicons
                   name={effectiveSettings.showLogo ? 'checkmark' : 'logo-instagram'}
-                  size={14}
+                  size={15}
                   color={effectiveSettings.showLogo ? '#fff' : theme.colors.text}
                 />
-                <AppText
-                  variant="caption"
-                  style={[chipText(effectiveSettings.showLogo), { marginLeft: 6 }]}
-                >
-                  Logo
-                </AppText>
               </Pressable>
               <Pressable
                 onPress={() => patchSettings({ showQr: !effectiveSettings.showQr })}
                 style={chip(effectiveSettings.showQr)}
                 accessibilityRole="button"
+                accessibilityLabel="QR kodu göster/gizle"
               >
                 <Ionicons
                   name={effectiveSettings.showQr ? 'qr-code' : 'qr-code-outline'}
-                  size={14}
+                  size={15}
                   color={effectiveSettings.showQr ? '#fff' : theme.colors.text}
                 />
-                <AppText
-                  variant="caption"
-                  style={[chipText(effectiveSettings.showQr), { marginLeft: 6 }]}
-                >
-                  QR kod
-                </AppText>
               </Pressable>
             </View>
 
@@ -484,51 +493,47 @@ export function ShareCardStudio({
               </AppText>
             ) : null}
 
-            <Pressable
-              onPress={() => exportPng('share')}
-              disabled={busy !== null}
-              style={[
-                styles.cta,
-                { backgroundColor: theme.colors.primary, opacity: busy ? 0.6 : 1 },
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Görseli paylaş"
-            >
-              {busy === 'share' ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Ionicons name="share-social" size={18} color="#fff" />
-              )}
-              <AppText variant="bodyStrong" style={{ color: '#fff' }}>
-                Görseli paylaş
-              </AppText>
-            </Pressable>
-
-            <View style={styles.secondaryRow}>
+            <View style={styles.actionsRow}>
+              <Pressable
+                onPress={() => exportPng('share')}
+                disabled={busy !== null}
+                style={[
+                  styles.actionButton,
+                  styles.actionPrimary,
+                  { backgroundColor: theme.colors.primary, opacity: busy ? 0.6 : 1 },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Görseli paylaş"
+              >
+                {busy === 'share' ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Ionicons name="share-social" size={20} color="#fff" />
+                )}
+              </Pressable>
               <Pressable
                 onPress={() => exportPng('save')}
                 disabled={busy !== null}
-                style={[styles.secondary, { borderColor: theme.colors.border }]}
+                style={[
+                  styles.actionButton,
+                  { borderColor: theme.colors.border, opacity: busy ? 0.6 : 1 },
+                ]}
                 accessibilityRole="button"
+                accessibilityLabel="Görseli kaydet"
               >
                 {busy === 'save' ? (
                   <ActivityIndicator color={theme.colors.primary} />
                 ) : (
-                  <Ionicons name="download-outline" size={17} color={theme.colors.text} />
+                  <Ionicons name="download-outline" size={20} color={theme.colors.text} />
                 )}
-                <AppText variant="bodyStrong" style={{ color: theme.colors.text }}>
-                  Kaydet
-                </AppText>
               </Pressable>
               <Pressable
                 onPress={() => void copyLink()}
-                style={[styles.secondary, { borderColor: theme.colors.border }]}
+                style={[styles.actionButton, { borderColor: theme.colors.border }]}
                 accessibilityRole="button"
+                accessibilityLabel="Bağlantıyı kopyala"
               >
-                <Ionicons name="link-outline" size={17} color={theme.colors.text} />
-                <AppText variant="bodyStrong" style={{ color: theme.colors.text }}>
-                  Bağlantı
-                </AppText>
+                <Ionicons name="link-outline" size={20} color={theme.colors.text} />
               </Pressable>
             </View>
           </ScrollView>
@@ -570,24 +575,14 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
     fontSize: 15,
   },
-  cta: {
-    marginTop: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 14,
-    borderRadius: 14,
-  },
-  secondaryRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
-  secondary: {
+  actionsRow: { flexDirection: 'row', gap: 10, marginTop: 14 },
+  actionButton: {
     flex: 1,
-    flexDirection: 'row',
+    height: 52,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
   },
+  actionPrimary: { borderWidth: 0 },
 });

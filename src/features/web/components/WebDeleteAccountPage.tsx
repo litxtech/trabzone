@@ -17,6 +17,7 @@ import type {
   DeletionStep,
 } from '@/features/account/services/account-deletion-service';
 import type { DeletionRequestReceipt } from '@/features/account/services/deletion-request-service';
+import { dropAccountSession, removeLinkedAccount } from '@/features/accounts/account-sessions';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -74,6 +75,18 @@ export function WebDeleteAccountPage() {
   const signOut = useAuthStore((state) => state.signOut);
   const isAuthed = Boolean(session?.user);
 
+  const finishDeletion = async () => {
+    const deletedId = session?.user?.id;
+    if (!deletedId) {
+      await signOut();
+      return;
+    }
+    // Silinen hesap çoklu-hesap kayıt defterinden de düşer; aksi halde hesap
+    // değiştirici ölü oturumu geri yükleyip uygulamayı bozardı.
+    await dropAccountSession(deletedId);
+    await removeLinkedAccount(deletedId);
+  };
+
   useWebMeta({
     title: 'Trabzone Hesap Silme',
     description:
@@ -126,7 +139,7 @@ export function WebDeleteAccountPage() {
 
       <View style={styles.body}>
         <View style={styles.mainColumn}>
-          {isAuthed ? <AuthenticatedDeletion onSignedOut={() => void signOut()} /> : <GuestDeletionRequest />}
+          {isAuthed ? <AuthenticatedDeletion onSignedOut={() => void finishDeletion()} /> : <GuestDeletionRequest />}
 
           <Card style={styles.stepsCard}>
             <AppText variant="bodyStrong">Hesap silme adımları</AppText>

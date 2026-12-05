@@ -28,12 +28,21 @@ const PLACE_KIND: Record<string, MapSearchResult['kind']> = {
   poi_landmark: 'place',
 };
 
+type GeocodeContextEntry = {
+  id?: string;
+  text?: string;
+  short_code?: string;
+};
+
 type GeocodeFeature = {
   id?: string;
   text?: string;
   place_name?: string;
   center?: [number, number];
   place_type?: string[];
+  /** Sokak adreslerinde kapı numarası. */
+  address?: string;
+  context?: GeocodeContextEntry[];
 };
 
 /**
@@ -113,6 +122,87 @@ export async function reverseGeocode(point: LatLng): Promise<MapApiResult<string
       return { ok: false, reason: 'not_found' };
     }
     return { ok: true, data: label };
+  } catch {
+    return { ok: false, reason: 'network' };
+  }
+}
+
+export type ReverseGeoResult = {
+  /** `place_name` tam adres etiketi. */
+  label: string;
+  /** Sokak/kapı no kısmı (adres tipi sonuçlarda). */
+  street: string | null;
+  neighborhood: string | null;
+  district: string | null;
+  city: string | null;
+};
+
+/**
+ * Noktanın yapılandırılmış adres bileşenleri. İlan konum akışı bu veriyle
+ * il/ilçe/mahalle seçimlerini ve açık adres alanını doldurur. `types`
+ * daraltılmıştır; en yakın özellik yeterlidir.
+ */
+export async function reverseGeocodeDetailed(point: LatLng): Promise<MapApiResult<ReverseGeoResult>> {
+  const token = tokenParam();
+  if (!token) {
+    return { ok: false, reason: 'no_token' };
+  }
+  const url =
+    `${GEOCODE_BASE}/${point.lng.toFixed(6)},${point.lat.toFixed(6)}.json` +
+    `?language=tr&limit=1&types=address,street,neighborhood,locality,district,place&access_token=${token}`;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      return { ok: false, reason: 'http' };
+    }
+    const body = (await response.json()) as { features?: GeocodeFeature[] };
+    const feature = body.features?.[0];
+    if (!feature?.place_name) {
+      return { ok: false, reason: 'not_found' };
+    }
+
+    const byType = new Map<string, string>();
+    for (const entry of feature.context ?? []) {
+      const kind = entry.id?.split('.')[0];
+      if (kind && entry.text && !byType.has(kind)) {
+        byType.set(kind, entry.text);
+      }
+    }
+    const types = new Set(feature.place_type ?? []);
+
+    // Özelliğin kendisi context'te eksik seviyeyi karşılar (ör. mahalle
+    // araması doğrudan neighborhood döndürür).
+    const own = feature.text?.trim() || null;
+    const neighborhood =
+      byType.get('neighborhood') ?? (types.has('neighborhood') ? own : null);
+    const district =
+      byType.get('district') ??
+      (types.has('district') ? own : null) ??
+      byType.get('locality') ??
+      (types.has('locality') ? own : null);
+    const city =
+      byType.get('region') ??
+      byType.get('place') ??
+      (types.has('place') ? own : null) ??
+      (types.has('locality') ? own : null);
+
+    let street: string | null = null;
+    if (types.has('address') && own) {
+      street = feature.address ? `${own} No:${feature.address}` : own;
+    } else if (types.has('street') && own) {
+      street = own;
+    }
+
+    return {
+      ok: true,
+      data: {
+        label: feature.place_name,
+        street,
+        neighborhood,
+        district: district === city ? null : district,
+        city,
+      },
+    };
   } catch {
     return { ok: false, reason: 'network' };
   }

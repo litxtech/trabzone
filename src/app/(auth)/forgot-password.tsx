@@ -1,18 +1,21 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
+import { type Href } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import { z } from 'zod';
 
 import { AppText, Button, TextField } from '@/components/ui';
 import { AuthScreen } from '@/features/auth/components/AuthScreen';
 import { FormError } from '@/features/auth/components/FormError';
 import { OtpInput } from '@/features/auth/components/OtpInput';
+import { completePostLogin } from '@/features/auth/post-login-prefetch';
 import { emailSchema, passwordSchema } from '@/features/auth/validators';
 import {
   requestPasswordReset,
+  signOut,
   updatePassword,
   verifyRecoveryOtp,
 } from '@/services/supabase/auth';
@@ -32,10 +35,11 @@ const resetSchema = z
   });
 type ResetValues = z.infer<typeof resetSchema>;
 
-type Step = 'request' | 'verify' | 'done';
+type Step = 'request' | 'verify';
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('request');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -82,28 +86,32 @@ export default function ForgotPasswordScreen() {
       return;
     }
 
+    // Kod doğrulanınca Supabase oturum açar; oturum değişimi tüm ekran
+    // ağacını hesap anahtarıyla yeniden bağlar (AppProviders'daki
+    // key={sessionUserId}). Bu ekran o anda sökülüp 'request' adımına
+    // döner — kalan işler bu çağrıda yürür, forma değil uyarıya yazılır.
     const updated = await updatePassword(values.password);
-    setWorking(false);
-
     if (!updated.ok) {
-      setFormError(updated.error.message);
-      return;
+      Alert.alert('Şifre güncellenemedi', updated.error.message);
     }
 
+    // Kurtarma oturumu geçerli bir giriş sayılır; kullanıcıyı login'e
+    // geri göndermek yerine giriş sonrası ortak akışla doğrudan feed'e al.
+    const outcome = await completePostLogin(queryClient, {
+      id: verified.data.user.id,
+      email: verified.data.user.email ?? email,
+    });
+    if (!outcome.ok) {
+      await signOut();
+      Alert.alert(
+        'Hesap siliniyor',
+        'Bu hesap için silme işlemi sürüyor veya tamamlandı; giriş yapılamaz.',
+      );
+      return;
+    }
     haptics.success();
-    setStep('done');
+    router.replace(outcome.destination as Href);
   });
-
-  if (step === 'done') {
-    return (
-      <AuthScreen title="Şifren güncellendi" subtitle="Yeni şifrenle güvenle giriş yapabilirsin.">
-        <View style={styles.doneIcon}>
-          <Ionicons name="shield-checkmark" size={56} color="#FFFFFF" />
-        </View>
-        <Button label="Giriş yap" onPress={() => router.replace('/login')} />
-      </AuthScreen>
-    );
-  }
 
   if (step === 'verify') {
     return (
@@ -199,14 +207,4 @@ export default function ForgotPasswordScreen() {
 
 const styles = StyleSheet.create({
   form: { gap: 14 },
-  doneIcon: {
-    width: 108,
-    height: 108,
-    borderRadius: 54,
-    backgroundColor: '#1459E8',
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    marginVertical: 24,
-  },
 });

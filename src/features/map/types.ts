@@ -6,6 +6,8 @@
  * altyapısı bütün modüller tarafından yeniden kullanılabilir.
  */
 
+import type { MediaBucket } from '@/features/media/media-service';
+
 export type LatLng = { lat: number; lng: number };
 
 export type MapCamera = { lat: number; lng: number; zoom: number };
@@ -20,6 +22,9 @@ export type MapLayerKey =
   | 'realestate'
   | 'live'
   | 'reels'
+  | 'posts'
+  | 'stories'
+  | 'heatmap'
   | 'help'
   | 'history'
   | 'traffic'
@@ -27,7 +32,7 @@ export type MapLayerKey =
 
 export type MapDensity = 'simple' | 'balanced' | 'rich';
 
-export type MapVisibility = 'ghost' | 'friends' | 'selected';
+export type MapVisibility = 'ghost' | 'friends' | 'selected' | 'everyone';
 
 export type MapPrecision = 'approximate' | 'exact';
 
@@ -41,6 +46,7 @@ export type MapPointKind =
   | 'live'
   | 'reel'
   | 'story'
+  | 'post'
   | 'help'
   | 'capital'
   | 'cluster';
@@ -168,6 +174,7 @@ export type MapAdminOverview = {
     ghost: number;
     friends: number;
     selected: number;
+    everyone: number;
     exact_precision: number;
     onboarded: number;
   };
@@ -176,6 +183,7 @@ export type MapAdminOverview = {
     expired_24h: number;
     stopped_24h: number;
     selected_audience: number;
+    everyone_audience: number;
     precise_active: number;
     viewer_grants: number;
     owners_24h: number;
@@ -200,6 +208,7 @@ export type MapAdminOverview = {
     admin_coordinate_access: boolean;
     admin_identity_access: boolean;
     raw_gps_in_public_results: boolean;
+    everyone_always_approximate: boolean;
     retention_note: string;
   };
   modules: MapAdminModule[];
@@ -207,7 +216,7 @@ export type MapAdminOverview = {
 
 export type MapAdminShare = {
   session_id: string;
-  audience: 'friends' | 'selected';
+  audience: 'friends' | 'selected' | 'everyone';
   precise: boolean;
   started_at: string;
   expires_at: string;
@@ -223,5 +232,41 @@ export type MapRoute = {
 };
 
 export type MapProviderId = 'apple-maps' | 'mapbox' | 'static';
+
+/** Harita üstü sosyal içerik filtresi (çip satırı). */
+export type MapSocialFilter =
+  | 'all'
+  | 'posts'
+  | 'stories'
+  | 'photos'
+  | 'videos'
+  | 'nearby'
+  | 'latest';
+
+/** Isı haritası hücresi — kullanıcı kimliği içermez, yalnızca toplam. */
+export type MapHeatCell = { lat: number; lng: number; count: number };
+
+/** Bölge sheet'inde listelenen tek içerik (gönderi, hikâye veya reels). */
+export type MapSocialAreaItem = {
+  type: 'post' | 'story' | 'reel';
+  id: string;
+  authorId: string;
+  authorUsername: string | null;
+  authorName: string | null;
+  authorAvatar: string | null;
+  verified: boolean;
+  lat: number;
+  lng: number;
+  distanceKm: number;
+  createdAt: string;
+  body: string | null;
+  thumb: string | null;
+  /** Küçük resmin storage paketi (posts / reels / stories). */
+  bucket: Exclude<MediaBucket, 'message-media'> | null;
+  mediaType: 'image' | 'video' | null;
+  mediaCount: number;
+  likeCount: number;
+  commentCount: number;
+};
 
 export type MapCanvasMarker = MapPoint;

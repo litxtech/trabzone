@@ -10,7 +10,8 @@ import type {
   DeletionStep,
 } from '@/features/account/services/account-deletion-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
-import { useAuthStore } from '@/stores/auth-store';
+import { dropAccountSession, removeLinkedAccount } from '@/features/accounts/account-sessions';
+import { useAuthStore, useSession } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
@@ -52,6 +53,7 @@ export default function DeleteAccountScreen() {
   const { theme } = useTheme();
   const router = useRouter();
   const signOut = useAuthStore((state) => state.signOut);
+  const session = useSession();
   const { data: profile } = useMyProfile();
   const { data: status } = useDeletionStatus();
 
@@ -120,8 +122,16 @@ export default function DeleteAccountScreen() {
   };
 
   const leave = async () => {
+    const deletedId = session?.user?.id;
     try {
-      await signOut();
+      if (deletedId) {
+        // Silinen hesap çoklu-hesap kayıt defterinden de düşer; aksi halde
+        // hesap değiştirici ölü oturumu geri yükleyip uygulamayı bozardı.
+        await dropAccountSession(deletedId);
+        await removeLinkedAccount(deletedId);
+      } else {
+        await signOut();
+      }
     } finally {
       router.replace('/lobby');
     }

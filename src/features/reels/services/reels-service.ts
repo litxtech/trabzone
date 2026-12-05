@@ -49,6 +49,12 @@ export type Reel = {
   view_count: number;
   status: 'processing' | 'ready' | 'failed';
   is_edited: boolean;
+  /** Libellé du lieu (pin, mécan ou zone); null si pas de lieu. */
+  location_label?: string | null;
+  /** true = point exact (pin/lieu); false = centre de zone approximatif. */
+  location_precise?: boolean;
+  /** Konum cipi icin gezilebilir nesne: /location/[kind]/[id]. */
+  location?: { kind: string; id: string; name: string } | null;
   created_at: string;
   liked: boolean;
   saved: boolean;

@@ -60,7 +60,7 @@ export function MapMyMapSheet({
       <View style={[styles.summary, { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.border }]}>
         <SummaryCell label="Kayıtlı yer" value={String(savedPlaces.length)} />
         <SummaryCell label="Bölge" value={String(regions.length)} />
-        <SummaryCell label="Görünürlük" value={prefs.ghostMode ? 'Hayalet' : prefs.visibility === 'selected' ? 'Seçili' : 'Arkadaşlar'} />
+        <SummaryCell label="Görünürlük" value={prefs.ghostMode ? 'Hayalet' : prefs.visibility === 'selected' ? 'Seçili' : prefs.visibility === 'everyone' ? 'Herkes' : 'Arkadaşlar'} />
       </View>
 
       {activeShare ? (

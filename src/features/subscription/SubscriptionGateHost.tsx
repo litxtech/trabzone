@@ -76,7 +76,14 @@ export function SubscriptionGateHost() {
           </AppText>
         </Pressable>
         <View style={styles.body}>
-          <SubscriptionPitch variant="expired" onClose={closeGate} />
+          <SubscriptionPitch
+            variant={
+              status?.trial_ends_at || status?.subscription || status?.supporter_expires_at
+                ? 'expired'
+                : 'pitch'
+            }
+            onClose={closeGate}
+          />
         </View>
       </View>
     </Modal>

@@ -4,7 +4,8 @@ import { useColorScheme } from 'react-native';
 
 import { useSettingsStore, type ThemeMode } from '@/stores/settings-store';
 
-import { themes, type ColorScheme, type Theme } from './themes';
+import { activeThemes } from './active-theme';
+import type { ColorScheme, Theme } from './themes';
 
 type ThemeContextValue = {
   theme: Theme;
@@ -21,7 +22,7 @@ export function ThemeProvider({ children }: PropsWithChildren) {
   const systemScheme = useColorScheme();
 
   const scheme: ColorScheme = mode === 'system' ? (systemScheme ?? 'light') : mode;
-  const theme = themes[scheme];
+  const theme = activeThemes[scheme];
 
   useEffect(() => {
     // Keeps the Android window background in sync so navigation never flashes white.
@@ -56,7 +57,7 @@ export function ThemeScope({
 }: PropsWithChildren<{ scheme?: ColorScheme }>) {
   const value = useMemo<ThemeContextValue>(
     () => ({
-      theme: themes[scheme],
+      theme: activeThemes[scheme],
       scheme,
       mode: scheme,
       setMode: () => undefined,

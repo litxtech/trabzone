@@ -6,6 +6,7 @@ import { AppText, Avatar } from '@/components/ui';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type Props = {
   onPress: () => void;
@@ -52,7 +53,7 @@ export function DrawerIdentity({ onPress, caption }: Props) {
             {fullName}
           </AppText>
           {profile?.is_verified ? (
-            <Ionicons name="checkmark-circle" size={16} color={theme.colors.primary} />
+            <VerifiedBadge name="checkmark-circle" size={16} color={theme.colors.primary} />
           ) : null}
         </View>
         <AppText variant="caption" color="textSecondary" numberOfLines={1}>

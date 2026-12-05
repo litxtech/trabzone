@@ -16,6 +16,7 @@ import {
   invokeLiveNewsAi,
   liveNewsQueryKeys,
   logLiveNewsAi,
+  newsCanReview,
   runAdminLiveNewsAction,
   saveLiveNewsPreferences,
   updateLiveNews,
@@ -37,6 +38,15 @@ export function useLiveNewsList(params: LiveNewsListParams) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.has_more ? last.next_cursor : undefined),
     staleTime: 20_000,
+  });
+}
+
+/** Ayarlar → "Haber onayları" satırının görünürlüğü (news.view izni). */
+export function useNewsCanReview() {
+  return useQuery<boolean>({
+    queryKey: liveNewsQueryKeys.canReview,
+    queryFn: () => unwrap(newsCanReview()),
+    staleTime: 60_000,
   });
 }
 

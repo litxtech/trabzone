@@ -18,6 +18,8 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Button, IconButton } from '@/components/ui';
+import { FeatureDisabled } from '@/features/flags/components/FeatureDisabled';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { requestCallPermissions } from '@/features/calls/call-permissions';
 import { useKeyboard } from '@/providers/keyboard';
 import { useAuthStore } from '@/stores/auth-store';
@@ -140,6 +142,11 @@ export default function LiveStartScreen() {
   // izinler eksikse hook'lar kendisi ister. `permissionsChecked` yalnızca
   // "Yayını Başlat" akışındaki `ensurePermissions` sonucunu yansıtır.
   const canUseCamera = Boolean(cameraModule) && !permissionError;
+  const liveOn = useFeature('module.live');
+
+  if (!liveOn) {
+    return <FeatureDisabled title="Canlı Yayın" />;
+  }
 
   return (
     <View style={styles.root}>

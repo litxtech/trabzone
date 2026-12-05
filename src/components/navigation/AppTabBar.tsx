@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
   useAnimatedStyle,
@@ -21,6 +22,7 @@ import {
 import { ShareSheet } from '@/components/navigation/ShareSheet';
 import { AppText, Avatar } from '@/components/ui';
 import { requestTabScrollTop } from '@/features/navigation/tab-scroll';
+import { claimTabSwipeNav, TAB_SWIPE_VELOCITY } from '@/features/navigation/tab-swipe';
 import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
@@ -29,7 +31,7 @@ import { useKeyboard } from '@/providers/keyboard';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
-import { tabBarCompact } from '@/features/navigation/tab-bar-anim';
+import { tabBarCompact, tabBarHidden } from '@/features/navigation/tab-bar-anim';
 import { TabIcon, type TabIconKind } from './tab-icons';
 
 type TabConfig = {
@@ -46,7 +48,7 @@ type TabConfig = {
  */
 export const TAB_CONFIG: TabConfig[] = [
   { name: 'feed', label: 'Akış', icon: 'home' },
-  { name: 'checkin', label: 'Buradayım', icon: 'pin' },
+  { name: 'discover', label: 'Keşfet', icon: 'compass' },
   { name: 'reels', label: 'Reels', icon: 'reels' },
   { name: 'profile', label: 'Profil', icon: 'user' },
 ];
@@ -57,6 +59,9 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
   const reduceMotion = useReduceMotion();
   const [shareOpen, setShareOpen] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
+  // Bar sürüklemesinde parmağın üstünde durduğu sekme (routes index);
+  // glow vurgusu için render'a taşınır.
+  const [dragIndex, setDragIndex] = useState(-1);
   const queryClient = useQueryClient();
   const session = useAuthStore((state) => state.session);
   const hydrateAccounts = useAccountStore((state) => state.hydrate);
@@ -89,10 +94,13 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
     );
   }, [hidden, keyboardVisible, reduceMotion]);
 
-  const barStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: hidden.get() * 140 }],
-    opacity: 1 - hidden.get(),
-  }));
+  const barStyle = useAnimatedStyle(() => {
+    const off = Math.max(hidden.get(), tabBarHidden.get());
+    return {
+      transform: [{ translateY: off * 140 }],
+      opacity: 1 - off,
+    };
+  });
 
   /**
    * Reels scroll'a duyarlı kompakt mod: kapsül, ikonlar ve orta buton
@@ -111,8 +119,11 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
           const index = state.routes.findIndex((route) => route.name === config.name);
           return index >= 0 ? { config, route: state.routes[index]!, index } : null;
         })
-        .filter((item): item is { config: TabConfig; route: (typeof state.routes)[number]; index: number } =>
-          Boolean(item),
+        .filter(
+          (
+            item,
+          ): item is { config: TabConfig; route: (typeof state.routes)[number]; index: number } =>
+            Boolean(item),
         ),
     [state, flags],
   );
@@ -136,6 +147,97 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
   // Dolgulu ikonların iç boşluğu: kapsül zemini yarı saydam olduğundan
   // düz kontrast renk kullanılır.
   const iconHoleColor = reelsActive ? '#0B1020' : '#FFFFFF';
+
+  /**
+   * Instagram tab-bar sürüklemesi: parmak çubuk üzerinde basılı tutulup
+   * kaydırıldığında odak sekme parmağı canlı takip eder — sekme,
+   * parmağın üstünde durduğu slot olur (orta + düğmesi sekme değildir,
+   * üstünden geçişte sekme değişmez). Parmağın x'i satır koordinatına
+   * çevrilir; sekme genişlikleri satır ölçüsünden hesaplanır. Hızlı
+   * fiske kısa sürüklemelerde de bir sekme atlar. Ekran gövdesindeki
+   * jestle (tabs `_layout`) aynı dokunuşun çakışmaması için her geçiş
+   * `claimTabSwipeNav` sayacını damgalar. Dokunma/long-press etkilenmez:
+   * pan yalnızca net yatay harekette devreye girer.
+   */
+  const swipePos = useRef(-1);
+  const rowWidth = useRef(0);
+  const barSwipePan = usePanGesture(
+    useMemo(
+      () => ({
+        enabled: !keyboardVisible,
+        activeOffsetX: [-24, 24] as [number, number],
+        failOffsetY: [-24, 24] as [number, number],
+        minPointers: 1,
+        maxPointers: 1,
+        runOnJS: true,
+        onBegin: () => {
+          swipePos.current = ordered.findIndex((item) => item.index === state.index);
+        },
+        onUpdate: (event: { x: number }) => {
+          const total = ordered.length;
+          const width = rowWidth.current;
+          if (total < 2 || width <= 0 || swipePos.current < 0) {
+            return;
+          }
+          const shareW = shareEnabled ? 70 : 0;
+          const tabW = (width - shareW) / total;
+          const leftCount = Math.min(2, total);
+          let pos: number | null;
+          if (!shareEnabled) {
+            pos = Math.min(Math.floor(event.x / tabW), total - 1);
+          } else if (event.x < leftCount * tabW) {
+            pos = Math.min(Math.floor(event.x / tabW), leftCount - 1);
+          } else if (event.x < leftCount * tabW + shareW) {
+            pos = null;
+          } else {
+            pos = Math.min(
+              leftCount + Math.floor((event.x - leftCount * tabW - shareW) / tabW),
+              total - 1,
+            );
+          }
+          if (pos === null || pos < 0 || pos === swipePos.current) {
+            return;
+          }
+          // claim her zaman geçer (0ms) ama sayacı damgalar: aynı
+          // dokunuşun sonunda gövde jesti ikinci bir navigasyon üretmez.
+          claimTabSwipeNav(0);
+          swipePos.current = pos;
+          setDragIndex(ordered[pos]!.index);
+          haptics.selection();
+          navigateToTab(ordered[pos]!.route.key);
+        },
+        onDeactivate: (event: { canceled: boolean; translationX: number; velocityX: number }) => {
+          const total = ordered.length;
+          const width = rowWidth.current;
+          const tabW = total > 0 && width > 0 ? (width - (shareEnabled ? 70 : 0)) / total : 0;
+          // Kısa ama hızlı fiske: parmak sekme genişliğinin yarısını
+          // geçmeden bırakılırsa hız yönünde bir sekme daha atlar.
+          if (
+            !event.canceled &&
+            swipePos.current >= 0 &&
+            tabW > 0 &&
+            Math.abs(event.translationX) < tabW * 0.6
+          ) {
+            const dir =
+              event.velocityX <= -TAB_SWIPE_VELOCITY
+                ? 1
+                : event.velocityX >= TAB_SWIPE_VELOCITY
+                  ? -1
+                  : 0;
+            const pos = swipePos.current + dir;
+            if (dir && pos >= 0 && pos < total) {
+              claimTabSwipeNav(0);
+              haptics.selection();
+              navigateToTab(ordered[pos]!.route.key);
+            }
+          }
+          swipePos.current = -1;
+          setDragIndex(-1);
+        },
+      }),
+      [keyboardVisible, ordered, state.index, navigateToTab, shareEnabled],
+    ),
+  );
 
   // Profil sekmesine art arda iki kez dokunmak sıradaki hesaba geçer
   // (Instagram'daki hızlı hesap değiştirme). Geçilecek oturumu açık tek
@@ -166,6 +268,9 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
 
   const renderTab = (route: (typeof state.routes)[number], index: number, config: TabConfig) => {
     const focused = state.index === index;
+    // Sürükleme sırasında parmağın altındaki sekme: Instagram'daki gibi
+    // geçiş hedefi yumuşak bir pill ile parlar, ikon hafif büyür.
+    const glowing = index === dragIndex;
     return (
       <Pressable
         key={route.key}
@@ -202,45 +307,53 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
         onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}
         style={styles.tab}
       >
-        {config.name === 'profile' ? (
+        {glowing ? (
           <View
-            style={[
-              styles.avatarSlot,
-              {
-                borderColor: focused
-                  ? reelsActive
-                    ? '#FFFFFF'
-                    : theme.colors.primary
-                  : 'transparent',
-              },
-            ]}
-          >
-            {profileAvatar || profileName ? (
-              <Avatar
-                uri={profileAvatar}
-                name={profileName}
-                size={21}
-                recycleKey={profile?.id ?? 'me'}
-              />
-            ) : (
-              <TabIcon
-                kind="user"
-                filled={focused}
-                size={23}
-                color={focused ? activeColor : inactiveColor}
-                holeColor={iconHoleColor}
-              />
-            )}
-          </View>
-        ) : (
-          <TabIcon
-            kind={config.icon}
-            filled={focused}
-            size={23}
-            color={focused ? activeColor : inactiveColor}
-            holeColor={iconHoleColor}
+            pointerEvents="none"
+            style={[styles.tabGlow, { backgroundColor: theme.colors.primarySoft }]}
           />
-        )}
+        ) : null}
+        <View style={glowing ? styles.tabIconGlow : undefined}>
+          {config.name === 'profile' ? (
+            <View
+              style={[
+                styles.avatarSlot,
+                {
+                  borderColor: focused
+                    ? reelsActive
+                      ? '#FFFFFF'
+                      : theme.colors.primary
+                    : 'transparent',
+                },
+              ]}
+            >
+              {profileAvatar || profileName ? (
+                <Avatar
+                  uri={profileAvatar}
+                  name={profileName}
+                  size={21}
+                  recycleKey={profile?.id ?? 'me'}
+                />
+              ) : (
+                <TabIcon
+                  kind="user"
+                  filled={focused}
+                  size={23}
+                  color={focused ? activeColor : inactiveColor}
+                  holeColor={iconHoleColor}
+                />
+              )}
+            </View>
+          ) : (
+            <TabIcon
+              kind={config.icon}
+              filled={focused}
+              size={23}
+              color={focused ? activeColor : inactiveColor}
+              holeColor={iconHoleColor}
+            />
+          )}
+        </View>
         <AppText
           variant="caption"
           style={[styles.tabLabel, { color: focused ? activeColor : inactiveColor }]}
@@ -271,55 +384,62 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
       <Animated.View
         style={[styles.bar, { paddingBottom: Math.max(insets.bottom + 6, 14) }, barStyle]}
       >
-        <Animated.View style={[styles.capsule, capsuleStyle]}>
-          {/* Zemin kendi katmanında kırpılır; satır içeriği (taşan + butonu)
-              kapsül sınırından çıkabilir. */}
-          <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, styles.capsuleBg, { borderColor: capsuleBorder }]}
-          >
-            {Platform.OS === 'ios' ? (
-              <BlurView
-                intensity={reelsActive ? 55 : 42}
-                tint={blurTint}
-                style={StyleSheet.absoluteFill}
-              />
-            ) : null}
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: capsuleBg }]} />
-          </View>
-          <View style={styles.row}>
-            {left.map(({ route, index, config }) => renderTab(route, index, config))}
+        <GestureDetector gesture={barSwipePan}>
+          <Animated.View style={[styles.capsule, capsuleStyle]}>
+            {/* Zemin kendi katmanında kırpılır; satır içeriği (taşan + butonu)
+                kapsül sınırından çıkabilir. */}
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, styles.capsuleBg, { borderColor: capsuleBorder }]}
+            >
+              {Platform.OS === 'ios' ? (
+                <BlurView
+                  intensity={reelsActive ? 55 : 42}
+                  tint={blurTint}
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : null}
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: capsuleBg }]} />
+            </View>
+            <View
+              style={styles.row}
+              onLayout={(e) => {
+                rowWidth.current = e.nativeEvent.layout.width;
+              }}
+            >
+              {left.map(({ route, index, config }) => renderTab(route, index, config))}
 
-            {shareEnabled ? (
-              <View style={styles.shareSlot}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="İçerik oluştur"
-                  hitSlop={8}
-                  onPress={() => {
-                    haptics.press();
-                    setShareOpen(true);
-                  }}
-                  style={({ pressed }) => [
-                    styles.shareButton,
-                    { transform: [{ scale: pressed ? 0.93 : 1 }] },
-                  ]}
-                >
-                  <LinearGradient
-                    colors={theme.gradients.primary}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={StyleSheet.absoluteFill}
-                  />
-                  <View style={styles.shareHighlight} pointerEvents="none" />
-                  <Ionicons name="add" size={29} color={theme.colors.onPrimary} />
-                </Pressable>
-              </View>
-            ) : null}
+              {shareEnabled ? (
+                <View style={styles.shareSlot}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="İçerik oluştur"
+                    hitSlop={8}
+                    onPress={() => {
+                      haptics.press();
+                      setShareOpen(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.shareButton,
+                      { transform: [{ scale: pressed ? 0.93 : 1 }] },
+                    ]}
+                  >
+                    <LinearGradient
+                      colors={theme.gradients.primary}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                    <View style={styles.shareHighlight} pointerEvents="none" />
+                    <Ionicons name="add" size={29} color={theme.colors.onPrimary} />
+                  </Pressable>
+                </View>
+              ) : null}
 
-            {right.map(({ route, index, config }) => renderTab(route, index, config))}
-          </View>
-        </Animated.View>
+              {right.map(({ route, index, config }) => renderTab(route, index, config))}
+            </View>
+          </Animated.View>
+        </GestureDetector>
       </Animated.View>
 
       <ShareSheet visible={shareOpen} onClose={() => setShareOpen(false)} />
@@ -372,6 +492,17 @@ const styles = StyleSheet.create({
     minHeight: 46,
   },
   tabLabel: { fontSize: 10.5, lineHeight: 13 },
+  // Sürükleme hedefi sekmeyi parlatır: zemine yumuşak bir pill döşenir,
+  // ikon hafifçe büyür (Instagram tab-drag vurgusu).
+  tabGlow: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 1,
+    right: 1,
+    borderRadius: 14,
+  },
+  tabIconGlow: { transform: [{ scale: 1.14 }] },
   avatarSlot: {
     width: 27,
     height: 27,

@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
 import { useRouter } from '@/utils/router';
 import { useIsFocused } from 'expo-router';
@@ -20,11 +21,11 @@ import { LiveNewsRail } from '@/features/live-news/components/LiveNewsRail';
 import { LiveRail } from '@/features/live/components/LiveRail';
 import { SmartComposer } from '@/features/feed/components/SmartComposer';
 import { StoriesRail, type StoryAvatarTarget } from '@/features/feed/components/StoriesRail';
-import { WelcomeCard } from '@/features/welcome/components/WelcomeCard';
+import { KonseyRail } from '@/features/konsey/components/KonseyRail';
 import { StoryViewer } from '@/features/feed/components/StoryViewer';
 import { useTabScrollTop } from '@/features/navigation/tab-scroll';
-import { MatchCenterFeedCard } from '@/features/sports/components/MatchCenterFeedCard';
 import { PollsSection } from '@/features/polls/components/PollsSection';
+import { SuggestedPeopleCard } from '@/features/discovery/components/SuggestedPeopleCard';
 import { fetchReels, reelQueryKeys } from '@/features/reels/services/reels-service';
 import { unwrap } from '@/utils/result';
 import { useFeed } from '@/features/feed/hooks/use-feed';
@@ -48,6 +49,11 @@ import {
 } from '@/features/ads';
 
 const AD_PLACEMENT: AdPlacementKey = 'feed_home';
+const COMPOSER_HIDDEN_KEY = 'trabzone.feed.composerHidden.v1';
+/** Akış satırı: organik gönderi, reklam ya da gönderilerin arasındaki "Tanış" öneri kartı. */
+type FeedRow = AdRow<FeedPost> | { type: 'suggestions'; key: string };
+/** "Tanış" kartının akışa yerleşeceği organik sıra (0-bazlı) — 4. gönderiden sonra gelir. */
+const SUGGESTIONS_AFTER_INDEX = 3;
 
 export default function FeedScreen() {
   const { theme } = useTheme();
@@ -55,12 +61,16 @@ export default function FeedScreen() {
   const flags = useFeatureFlags().data;
   // Yönetici panelindeki feed.* bayrakları akış üst bölümlerini canlı açar/kapatır.
   const feedOn = (key: string) => flags?.[`feed.${key}`] !== false;
-  const listRef = useRef<FlashListRef<AdRow<FeedPost>>>(null);
+  const listRef = useRef<FlashListRef<FeedRow>>(null);
 
-  const [story, setStory] = useState<{ group: StoryGroup; index: number } | null>(null);
+  const [story, setStory] = useState<{ group: StoryGroup; index: number; viewers?: boolean } | null>(
+    null,
+  );
   // Hikâye izlerken avatar'a basılıp profile geçilirse, akışa dönüşte
   // aynı grup/index'ten devam etmek için bekleyen konum.
-  const resumeStoryRef = useRef<{ group: StoryGroup; index: number } | null>(null);
+  const resumeStoryRef = useRef<{ group: StoryGroup; index: number; viewers?: boolean } | null>(
+    null,
+  );
   // Hikâye kapanış animasyonunun hedefi: raydaki avatarların pencere
   // koordinatları; StoriesRail doldurur, StoryViewer okur.
   const storyAvatarRefs = useRef(new Map<string, StoryAvatarTarget | null>());
@@ -83,7 +93,25 @@ export default function FeedScreen() {
   const [requestsEntry, setRequestsEntry] = useState<ActivityEntry | null>(null);
   // Smart Composer kapatilinca yerine kucuk bir "paylas" hapı gelir;
   // bos alana dokunma veya X ile kapatilir, hap ile geri acilir.
-  const [composerHidden, setComposerHidden] = useState(false);
+  // Son tercih AsyncStorage'da tutulur: uygulama yeniden açıldığında
+  // kapaliysa hap olarak bekler, aciksa kart olarak gelir.
+  // `null` = tercih henüz okunmadı; o karede composer blogu cizilmez.
+  const [composerHidden, setComposerHiddenState] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void AsyncStorage.getItem(COMPOSER_HIDDEN_KEY).then((value) => {
+      if (alive) {
+        setComposerHiddenState(value === '1');
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const setComposerHidden = useCallback((hidden: boolean) => {
+    setComposerHiddenState(hidden);
+    void AsyncStorage.setItem(COMPOSER_HIDDEN_KEY, hidden ? '1' : '0').catch(() => undefined);
+  }, []);
 
   const feed = useFeed('all', null);
   // Hikâye rayındaki sırayla (önce kendi hikâyesi) tüm gruplar: izleyici
@@ -140,10 +168,22 @@ export default function FeedScreen() {
   }, [posts, queryClient]);
   const adPlacement = AD_PLACEMENT;
   const ads = useAdPlacement(adPlacement, posts.length);
-  const rows = useMemo(
-    () => interleaveRows(posts, ads.positions, (post) => post.id),
-    [ads.positions, posts],
-  );
+  const suggestionsOn = feedOn('suggestions');
+  const rows = useMemo<FeedRow[]>(() => {
+    const merged: FeedRow[] = interleaveRows(posts, ads.positions, (post) => post.id);
+    if (!suggestionsOn || posts.length === 0) {
+      return merged;
+    }
+    // "Tanış" kartı gönderilerin arasında durur; liste kısaysa sona düşer.
+    const afterIndex = merged.findIndex(
+      (row) => row.type === 'item' && row.index === SUGGESTIONS_AFTER_INDEX,
+    );
+    merged.splice(afterIndex >= 0 ? afterIndex + 1 : merged.length, 0, {
+      type: 'suggestions',
+      key: 'suggestions',
+    });
+    return merged;
+  }, [ads.positions, posts, suggestionsOn]);
 
   // Tek videolu gönderilerin akıştaki sırası: görünürlük değişiminde en üstteki
   // videoyu `active`, komşularını `warm` (ön yükleme) olarak işaretlemek için.
@@ -209,7 +249,7 @@ export default function FeedScreen() {
   );
 
   const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: ViewToken<AdRow<FeedPost>>[] }) => {
+    ({ viewableItems }: { viewableItems: ViewToken<FeedRow>[] }) => {
       const visible = viewableItems
         .filter((entry) => entry.isViewable && entry.item?.type === 'item')
         .map((entry) => ({
@@ -278,8 +318,19 @@ export default function FeedScreen() {
     [router],
   );
 
+  // Görüntüleyenler listesinden bir profile gidince geri dönüşte liste
+  // aynı hikâyede açık kalsın; `resumeStoryRef` focus etkisinde geri açar.
+  const openViewersProfile = useCallback(
+    (group: StoryGroup, index: number, action: () => void) => {
+      resumeStoryRef.current = { group, index, viewers: true };
+      setStory(null);
+      action();
+    },
+    [],
+  );
+
   const renderRow = useCallback(
-    ({ item }: { item: AdRow<FeedPost> }) =>
+    ({ item }: { item: FeedRow }) =>
       item.type === 'item' ? (
         <View style={styles.cardWrap}>
           {item.item.activity ? (
@@ -291,6 +342,14 @@ export default function FeedScreen() {
           ) : (
             <PostCard post={item.item} />
           )}
+          <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
+        </View>
+      ) : item.type === 'suggestions' ? (
+        <View style={styles.cardWrap}>
+          {/* Önerilen kişiler: gönderilerin arasında duran "Tanış" kartı —
+              ortak arkadaş avatarları + sayısı; liste karıştırılarak
+              her gösterimde farklı 10 kişi gelir. */}
+          <SuggestedPeopleCard />
           <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
         </View>
       ) : (
@@ -309,10 +368,6 @@ export default function FeedScreen() {
 
   const header = (
     <View>
-      {flags?.['welcome.enabled'] !== false && flags?.['welcome.auto_welcome'] !== false ? (
-        <WelcomeCard />
-      ) : null}
-
       {feedOn('stories') ? (
         <View style={styles.storiesWrap}>
           <StoriesRail
@@ -323,13 +378,17 @@ export default function FeedScreen() {
         </View>
       ) : null}
 
+      {/* KONSEY: hikayelerin hemen altinda tek canli topluluk alani.
+          Katilmadan konuşanlari gorursun; ses yalnizca Katil'a basinca baglanir. */}
+      {feedOn('konsey') ? <KonseyRail /> : null}
+
       {/* Smart Composer: hikayelerin hemen altında, Anlık Gelişmeler'in
           üstünde. Input'a dokununca liste başa kayar ki klavye kartı
           örtmesin. Kapatılınca küçük açma hapı kalır. */}
-      {feedOn('composer') ? (
-        // Kendi dokunuşlarını isteyen bir alan: kart bosluklarina veya
-        // hapin disinda kalan padding'e dokunmak composer'i kapatmasin.
-        <View style={styles.composerWrap} onStartShouldSetResponder={() => true}>
+      {feedOn('composer') && composerHidden !== null ? (
+        // Arkadaki kapatma katmani listenin tamamen arkasında kalır; bu sarmalayıcı
+        // dokunuş claim etmez ki kart üstünden başlayan kaydırmalar çalışsın.
+        <View style={styles.composerWrap}>
           {composerHidden ? (
             <Pressable
               accessibilityRole="button"
@@ -358,8 +417,6 @@ export default function FeedScreen() {
       {feedOn('live_news') ? <LiveNewsRail /> : null}
 
       {feedOn('live') ? <LiveRail /> : null}
-
-      {feedOn('match_center') ? <MatchCenterFeedCard /> : null}
 
       {feedOn('polls') ? <PollsSection /> : null}
     </View>
@@ -408,7 +465,7 @@ export default function FeedScreen() {
   );
 
   return (
-    <Screen edges={['left', 'right']} padded={false}>
+    <Screen edges={['left', 'right']} padded={false} keyboardAware>
       {/* Sabit kompakt baslik: kaydirma listesinin disinda yasar, bu yuzden
           akis kaydirilirken yerinden oynamaz ve scroll konumu korunur. */}
       <FeedHeader />
@@ -417,7 +474,7 @@ export default function FeedScreen() {
         {/* Composer acikken listenin bos alanlarina dokunmak karti kapatir.
           Arkada durur: kartlarin ve kontrollerin kendi dokunuslari once
           onlara gider, yalnizca bosluklar buraya duser. */}
-        {feedOn('composer') && !composerHidden ? (
+        {feedOn('composer') && composerHidden === false ? (
           <Pressable
             accessibilityLabel="Paylaşım alanını kapat"
             onPress={() => {
@@ -448,7 +505,7 @@ export default function FeedScreen() {
           <FlashList
             ref={listRef}
             keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
+            keyboardDismissMode="interactive"
             style={styles.list}
             data={rows}
             renderItem={renderRow}
@@ -494,6 +551,7 @@ export default function FeedScreen() {
             }
           />
         )}
+
       </View>
 
       <JoinRequestsSheet entry={requestsEntry} onClose={() => setRequestsEntry(null)} />
@@ -502,8 +560,10 @@ export default function FeedScreen() {
         group={story?.group ?? null}
         groups={orderedStoryGroups}
         startIndex={story?.index ?? 0}
+        initialShowViewers={story?.viewers}
         measureAvatar={measureStoryAvatar}
         onOpenProfile={openProfileFromStory}
+        onViewersProfile={openViewersProfile}
         onClose={closeStory}
       />
     </Screen>

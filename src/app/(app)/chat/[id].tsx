@@ -34,6 +34,11 @@ import { useActiveCall } from '@/features/calls/active-call-context';
 import { CallPermissionSheet } from '@/features/calls/components/CallPermissionSheet';
 import { callPermissionsGranted } from '@/features/calls/call-permissions';
 import { MediaViewer, type ViewerMedia } from '@/features/feed/components/MediaViewer';
+import { StoryViewer } from '@/features/feed/components/StoryViewer';
+import {
+  fetchStoriesForUser,
+  type StoryGroup,
+} from '@/features/feed/services/stories-service';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { shareContent } from '@/features/share/share-action';
@@ -72,6 +77,7 @@ import {
   useMessages,
   useSendMessage,
   useStartCall,
+  useStoryActiveStatus,
   useTypingIndicator,
   type PendingMediaUpload,
 } from '@/features/messaging/hooks/use-chat';
@@ -81,6 +87,7 @@ import {
   type MessageKind,
 } from '@/features/messaging/services/messaging-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { publicMediaUrl } from '@/features/media/media-service';
 import {
   profileViewKeys,
   prefetchProfileView,
@@ -161,6 +168,8 @@ export default function ChatScreen() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   const [viewer, setViewer] = useState<ViewerState>(null);
+  // Hikâye yanıtı kartına dokununca yanıtlanan hikâye StoryViewer'da açılır.
+  const [storyView, setStoryView] = useState<{ group: StoryGroup; index: number } | null>(null);
   const [openingFile, setOpeningFile] = useState(false);
   // Arama butonuna basınca izin kartı bu state ile açılır.
   const [callPermissionKind, setCallPermissionKind] = useState<'audio' | 'video' | null>(null);
@@ -784,6 +793,34 @@ export default function ChatScreen() {
     setMenuOpen(true);
   }, []);
 
+  // story_reply RPC'si hikâyenin muhataba ait olduğunu zorunlu kılar:
+  // yanıt bendense hikâye karşı tarafın, bana geldiyse benim hikâyemdir.
+  const openStoryReply = useCallback(
+    async (message: ChatMessage) => {
+      const story = storyReplyOf(message);
+      if (!story?.id) return;
+      const authorId = message.is_mine ? conversation.peerId : myId;
+      if (!authorId) return;
+      const result = await fetchStoriesForUser(authorId);
+      if (!result.ok || !result.data) return;
+      const index = result.data.items.findIndex((item) => item.id === story.id);
+      if (index < 0) return;
+      haptics.tap();
+      setStoryView({ group: result.data, index });
+    },
+    [conversation.peerId, myId],
+  );
+
+  const closeStoryView = useCallback(() => setStoryView(null), []);
+
+  const openStoryProfile = useCallback(
+    (group: StoryGroup) => {
+      setStoryView(null);
+      router.push(`/profile/${group.username}` as never);
+    },
+    [router],
+  );
+
   const renderMessage = useCallback(
     ({ item, index }: { item: ChatMessage; index: number }) => {
       const older = reversed[index + 1];
@@ -923,6 +960,11 @@ export default function ChatScreen() {
             onPress={() => {
               if (item.delivery_status === 'failed') {
                 sendMessage.retryMessage(item);
+              } else if (keyboard.isVisible) {
+                // Satır balon genişliğine yayılır; balon yanlarındaki boşluğa
+                // dokunmak klavyeyi kapatır (içerideki Pressable'lar dokunuşu
+                // kendileri yakaladığı için medya/profil akışı bozulmaz).
+                Keyboard.dismiss();
               }
             }}
             delayLongPress={260}
@@ -965,13 +1007,20 @@ export default function ChatScreen() {
               >
                 {renderReplyQuote(false)}
                 <View>
-                  <MessageMedia
-                    message={item}
-                    signed={signedMedia.data}
-                    onOpen={(mediaIndex) => openMessageMedia(item, mediaIndex)}
-                    onOpenFile={(mediaIndex) => void openFileMessage(item, mediaIndex)}
-                    onLongPress={() => openMessageMenu(item)}
-                  />
+                  {item.kind === 'share' ? (
+                    <ShareMessageCard
+                      message={item}
+                      onLongPress={() => openMessageMenu(item)}
+                    />
+                  ) : (
+                    <MessageMedia
+                      message={item}
+                      signed={signedMedia.data}
+                      onOpen={(mediaIndex) => openMessageMedia(item, mediaIndex)}
+                      onOpenFile={(mediaIndex) => void openFileMessage(item, mediaIndex)}
+                      onLongPress={() => openMessageMenu(item)}
+                    />
+                  )}
                   {!item.body ? (
                     <View pointerEvents="none" style={styles.mediaStamp}>
                       {renderFoot(true, themedFoot)}
@@ -1013,7 +1062,17 @@ export default function ChatScreen() {
                       onLongPress={() => openMessageMenu(item)}
                     />
 
-                    {item.body ? (
+                    {item.kind === 'share' ? (
+                      <ShareMessageCard message={item} />
+                    ) : storyReplyOf(item) ? (
+                      <StoryReplyBubble
+                        message={item}
+                        story={storyReplyOf(item)!}
+                        textColor={bubbleTextColor}
+                        onPress={() => void openStoryReply(item)}
+                        onLongPress={() => openMessageMenu(item)}
+                      />
+                    ) : item.body ? (
                       <AppText
                         variant="body"
                         color={bubbleTextColor}
@@ -1039,6 +1098,7 @@ export default function ChatScreen() {
       jumpToMessage,
       openMessageMedia,
       openMessageMenu,
+      openStoryReply,
       reversed,
       sendMessage,
       signedMedia.data,
@@ -1729,6 +1789,15 @@ export default function ChatScreen() {
           }
         }}
       />
+
+      <StoryViewer
+        key={storyView ? `${storyView.group.author_id}-${storyView.index}` : 'closed'}
+        group={storyView?.group ?? null}
+        groups={storyView ? [storyView.group] : undefined}
+        startIndex={storyView?.index ?? 0}
+        onOpenProfile={openStoryProfile}
+        onClose={closeStoryView}
+      />
     </Screen>
     </VoicePlayerProvider>
   );
@@ -1802,6 +1871,8 @@ function DeliveryBadge({
 
 /** Tek medyalı sohbet balonunda kutunun en büyük kenarı. */
 const SINGLE_MEDIA_MAX_SIDE = 220;
+/** Tek video mesajı fotoğraftan daha geniş ve dikdörtgen gösterilir. */
+const SINGLE_VIDEO_MAX_WIDTH = 300;
 
 /** Çoklu medya ızgarasının en büyük genişliği. */
 const MEDIA_GRID_MAX_WIDTH = 280;
@@ -1813,10 +1884,16 @@ function bubbleMediaEstimate(single: boolean, windowWidth: number): number {
   return single ? Math.min(SINGLE_MEDIA_MAX_SIDE, bubble) : Math.min(MEDIA_GRID_MAX_WIDTH, bubble);
 }
 
-/** Dosya mesajları da balonsuz (şeffaf kenarlı) çizilir; ses hariç. */
+/** Medya ve geçerli paylaşım kartları balonsuz (şeffaf kenarlı) çizilir; ses hariç. */
 function hasVisualMedia(message: ChatMessage): boolean {
   if (message.deleted_at || message.kind === 'audio') {
     return false;
+  }
+  if (message.kind === 'share') {
+    const share = ((message.media_meta ?? {}) as {
+      share?: { id?: string; type?: string };
+    }).share;
+    return Boolean(share?.id && (share.type === 'post' || share.type === 'reel'));
   }
   return message.media.length > 0 || Boolean(message.media_path);
 }
@@ -1826,6 +1903,253 @@ function formatFileSize(bytes: number): string {
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+type ShareMessagePayload = {
+  type?: string;
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  kind_label?: string;
+  image_url?: string | null;
+  avatar_url?: string | null;
+  author_name?: string;
+  author_username?: string;
+  ratio?: number | null;
+  is_video?: boolean;
+  media_url?: string | null;
+  media_type?: string | null;
+  has_note?: boolean;
+};
+
+/**
+ * `kind='share'` mesajı: büyük medya penceresi + ince bilgi satırı.
+ * Balon/kart zemini yok — medya kendisi ana görsel, kenarlar şeffaf.
+ * Dokununca içeriği açar; not varsa balon dalındaki caption balonu gösterir.
+ */
+function ShareMessageCard({
+  message,
+  onLongPress,
+}: {
+  message: ChatMessage;
+  onLongPress?: () => void;
+}) {
+  const { theme } = useTheme();
+  const router = useRouter();
+  const { width: windowWidth } = useWindowDimensions();
+  const share = ((message.media_meta ?? {}) as { share?: ShareMessagePayload }).share;
+
+  if (!share?.id || (share.type !== 'post' && share.type !== 'reel')) {
+    return message.body ? (
+      <AppText variant="body" style={styles.bubbleText}>
+        {message.body}
+      </AppText>
+    ) : null;
+  }
+
+  const open = () =>
+    router.push(
+      (share.type === 'reel' ? `/reel/${share.id}` : `/post/${share.id}`) as never,
+    );
+
+  const mediaW = Math.min(300, Math.max(200, Math.round(windowWidth * 0.62)));
+  // Video paylaşımları sohbet videolarıyla aynı dikdörtgen oranı kullanır
+  // (16:9); kapak görseli cover ile kırpılır. Görsel gönderiler kendi
+  // oranını korur.
+  const ratio = share.is_video
+    ? 16 / 9
+    : typeof share.ratio === 'number' && share.ratio > 0
+      ? share.ratio
+      : 1.25;
+  const mediaH = share.image_url ? Math.round(mediaW / ratio) : 190;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${share.kind_label ?? 'İçerik'} aç`}
+      onPress={open}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      style={({ pressed }) => [styles.shareWrap, { opacity: pressed ? 0.85 : 1 }]}
+    >
+      <View
+        style={[
+          styles.shareMedia,
+          { width: mediaW, height: mediaH, backgroundColor: theme.colors.surfaceMuted },
+        ]}
+      >
+        {share.image_url ? (
+          <AppImage
+            source={{ uri: share.image_url }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+          />
+        ) : (
+          <View style={styles.shareMediaFallback}>
+            <Ionicons
+              name={share.type === 'reel' ? 'videocam-outline' : 'document-text-outline'}
+              size={30}
+              color={theme.colors.textTertiary}
+            />
+          </View>
+        )}
+        {share.is_video ? (
+          <View style={styles.sharePlay} pointerEvents="none">
+            <Ionicons name="play" size={22} color="#FFFFFF" />
+          </View>
+        ) : null}
+      </View>
+      <View style={[styles.shareInfo, { width: mediaW }]}>
+        <Avatar
+          uri={share.avatar_url ?? undefined}
+          name={share.author_name ?? share.author_username ?? share.subtitle ?? ''}
+          size={26}
+        />
+        <View style={styles.shareInfoText}>
+          {share.kind_label ? (
+            <AppText variant="caption" color="primaryDeep">
+              {share.kind_label}
+            </AppText>
+          ) : null}
+          {share.title ? (
+            <AppText variant="label" color="text" numberOfLines={1}>
+              {share.title}
+            </AppText>
+          ) : null}
+          {share.subtitle ? (
+            <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+              {share.subtitle}
+            </AppText>
+          ) : null}
+        </View>
+      </View>
+    </Pressable>
+  );
+}
+
+type StoryReplyMeta = {
+  id?: string;
+  media_path?: string | null;
+  media_type?: string | null;
+  media_bucket?: string | null;
+};
+
+/** `story_reply` RPC'si `media_meta.story`'ye hikâye medyasını gömer. */
+function storyReplyOf(message: ChatMessage): StoryReplyMeta | null {
+  const story = ((message.media_meta ?? {}) as { story?: StoryReplyMeta }).story;
+  return story && typeof story === 'object' ? story : null;
+}
+
+/**
+ * Hikâye yanıtı: mesaj üstünde kompakt "bağlam kartı" olarak görünür —
+ * sol tarafta story halkalı portre küçük görsel, yanında "Hikâye" etiketi
+ * ve yön bilgisi; altında yanıt metni. Hikâye kalktığında/süresi dolduğunda
+ * küçük görsel yerine saat simgesi ve "artık mevcut değil" notu gösterir.
+ */
+function StoryReplyBubble({
+  message,
+  story,
+  textColor,
+  onPress,
+  onLongPress,
+}: {
+  message: ChatMessage;
+  story: StoryReplyMeta;
+  textColor: string;
+  onPress?: () => void;
+  onLongPress?: () => void;
+}) {
+  const { theme } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const { data: status, isLoading } = useStoryActiveStatus(story.id);
+
+  const isUnavailable = !isLoading && status && status.is_active === false;
+
+  const uri = story.media_path && !isUnavailable
+    ? publicMediaUrl(
+        (story.media_bucket as 'stories' | 'posts' | 'reels' | null) ?? 'stories',
+        story.media_path,
+      )
+    : null;
+  const isVideo = story.media_type === 'video';
+  // Balon içeriğe göre daraldığı için kart genişliği ekrandan hesaplanır;
+  // aksi halde kısa yanıtlarda kart ince bir sütuna çöker.
+  const cardWidth = Math.min(228, Math.max(176, Math.round(windowWidth * 0.58)));
+
+  // Giden balon renkli zeminde durur; kart alıntı alanıyla aynı cam dilini kullanır.
+  const light = message.is_mine;
+  const cardBg = light ? 'rgba(255,255,255,0.16)' : theme.colors.surfaceMuted;
+  const labelColor = light ? 'rgba(255,255,255,0.95)' : 'text';
+  const subColor = light ? 'rgba(255,255,255,0.7)' : 'textSecondary';
+  const accentColor = light ? '#FFFFFF' : theme.colors.accent;
+  const mutedIcon = light ? 'rgba(255,255,255,0.7)' : theme.colors.textSecondary;
+
+  return (
+    <View style={{ width: cardWidth, gap: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onPress}
+        onLongPress={onLongPress}
+        delayLongPress={350}
+        accessibilityLabel="Hikâye yanıtını aç"
+        style={({ pressed }) => [
+          styles.storyReplyCard,
+          { backgroundColor: cardBg, opacity: pressed ? 0.85 : 1 },
+        ]}
+      >
+        <View
+          style={[
+            styles.storyReplyThumb,
+            {
+              borderColor: isUnavailable ? (light ? 'rgba(255,255,255,0.35)' : theme.colors.border) : accentColor,
+              backgroundColor: 'rgba(0,0,0,0.2)',
+            },
+          ]}
+        >
+          {isUnavailable ? (
+            <Ionicons name="time-outline" size={18} color={mutedIcon} />
+          ) : isVideo ? (
+            <View style={styles.storyReplyPlay} pointerEvents="none">
+              <Ionicons name="play" size={12} color="#FFFFFF" />
+            </View>
+          ) : uri ? (
+            <AppImage
+              source={{ uri }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+            />
+          ) : (
+            <Ionicons name="image-outline" size={16} color={mutedIcon} />
+          )}
+        </View>
+
+        <View style={styles.storyReplyTexts}>
+          <View style={styles.storyReplyLabelRow}>
+            <Ionicons name="sparkles" size={11} color={accentColor} />
+            <AppText
+              variant="caption"
+              color={labelColor}
+              numberOfLines={1}
+              style={styles.storyReplyLabel}
+            >
+              Hikâye
+            </AppText>
+          </View>
+          <AppText variant="caption" color={subColor} numberOfLines={2}>
+            {isUnavailable
+              ? 'Artık mevcut değil'
+              : (message.is_mine ? 'Yanıtladın' : 'Yanıt verdi')}
+          </AppText>
+        </View>
+      </Pressable>
+
+      {message.body ? (
+        <AppText variant="body" color={textColor} style={styles.bubbleText}>
+          {message.body}
+        </AppText>
+      ) : null}
+    </View>
+  );
 }
 
 /** Paylaşım/dosya sistemi için güvenli dosya adı (uzantı korunur). */
@@ -1888,6 +2212,10 @@ function MessageMedia({
   const cellWidth = Math.floor((gridWidth - MEDIA_GRID_GAP) / 2);
   const cellHeight = Math.round(cellWidth / 1.08);
   const singleWidth = Math.round(bubbleMediaEstimate(true, windowWidth));
+  const bubbleWidth = Math.max(120, windowWidth * 0.72 - 24);
+  const singleVideoWidth = Math.round(Math.min(SINGLE_VIDEO_MAX_WIDTH, bubbleWidth));
+  const singleIsVideo = single && items[0]?.media_type === 'video';
+  const singleBoxWidth = singleIsVideo ? singleVideoWidth : singleWidth;
 
   if (items.length === 0) {
     return null;
@@ -1959,7 +2287,7 @@ function MessageMedia({
   const visible = items.slice(0, 4);
 
   return (
-    <View style={[styles.mediaGrid, { width: single ? singleWidth : gridWidth }]}>
+    <View style={[styles.mediaGrid, { width: single ? singleBoxWidth : gridWidth }]}>
       {visible.map((item, index) => {
         const remote = signed?.[item.storage_path] ?? null;
         const local = item.local_uri ?? null;
@@ -1967,12 +2295,19 @@ function MessageMedia({
         const uri = remote ?? local;
         const remoteThumb = item.thumbnail_path ? (signed?.[item.thumbnail_path] ?? null) : null;
         const thumb = remoteThumb ?? (local ? cachedVideoPoster(local) : null);
+        const isVideo = item.media_type === 'video';
         const ratio =
           item.width && item.height
-            ? Math.min(Math.max(item.width / item.height, 0.72), 1.7)
-            : item.media_type === 'video'
-              ? 16 / 10
+            ? Math.min(Math.max(item.width / item.height, 0.72), isVideo ? 2 : 1.7)
+            : isVideo
+              ? 16 / 9
               : 4 / 3;
+        const tileWidth = single ? (isVideo ? singleVideoWidth : singleWidth) : cellWidth;
+        const tileHeight = single
+          ? Math.round(tileWidth / ratio)
+          : isVideo
+            ? Math.round(cellWidth / ratio)
+            : cellHeight;
         return (
           <Pressable
             key={item.id}
@@ -1985,9 +2320,7 @@ function MessageMedia({
             delayLongPress={260}
             style={[
               styles.mediaTile,
-              single
-                ? { width: singleWidth, height: Math.round(singleWidth / ratio) }
-                : { width: cellWidth, height: cellHeight },
+              { width: tileWidth, height: tileHeight },
               !uri ? { backgroundColor: theme.colors.surfaceMuted } : null,
             ]}
           >
@@ -2067,6 +2400,51 @@ const styles = StyleSheet.create({
   rowOther: { justifyContent: 'flex-start' },
   bubble: { maxWidth: '78%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, gap: 4 },
   bubbleText: { lineHeight: 21 },
+  shareWrap: { gap: 8 },
+  shareMedia: { borderRadius: 16, overflow: 'hidden' },
+  shareMediaFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  sharePlay: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '50%',
+    marginTop: -19,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareInfo: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 2 },
+  shareInfoText: { flex: 1, gap: 1 },
+  storyReplyCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 14,
+    padding: 8,
+    paddingRight: 12,
+  },
+  storyReplyThumb: {
+    width: 42,
+    height: 60,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyReplyTexts: { flex: 1, gap: 2 },
+  storyReplyLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  storyReplyLabel: { fontWeight: '700', letterSpacing: 0.2 },
+  storyReplyPlay: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bubbleFoot: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end' },
   retryRow: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end' },
   replyPreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },

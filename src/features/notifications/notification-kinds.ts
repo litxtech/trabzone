@@ -43,6 +43,13 @@ export const NOTIFICATION_KIND_GROUPS: { title: string; rows: NotificationKindRo
         legacy: 'comments',
       },
       {
+        id: 'community',
+        label: 'Topluluk Masası',
+        description: 'Masadaki yeni paylaşımlar, yorum ve yanıt bildirimleri',
+        icon: 'chatbubbles-outline',
+        kinds: ['community', 'community_post'],
+      },
+      {
         id: 'follows',
         label: 'Yeni bağlantılar',
         description: 'Sana bağlantı kuranlar',
@@ -62,6 +69,13 @@ export const NOTIFICATION_KIND_GROUPS: { title: string; rows: NotificationKindRo
   {
     title: 'TOPLULUK',
     rows: [
+      {
+        id: 'konsey',
+        label: 'Konsey',
+        description: 'Odaya katılımlar ve hararetli konuşma anları',
+        icon: 'mic-outline',
+        kinds: ['konsey_join', 'konsey_hot'],
+      },
       {
         id: 'new_members',
         label: 'Yeni üyeler',
@@ -202,13 +216,6 @@ export const NOTIFICATION_CHANNEL_LINKS: {
     description: 'Büyüklük eşiği, bölge ve sessiz saatler',
     icon: 'pulse-outline',
     href: '/deprem/bildirimler',
-  },
-  {
-    id: 'sports',
-    label: 'Trabzonspor maç bildirimleri',
-    description: 'Gol, kadro, başlama ve maç sonucu',
-    icon: 'football-outline',
-    href: '/trabzonspor/bildirimler',
   },
   {
     id: 'pharmacy',

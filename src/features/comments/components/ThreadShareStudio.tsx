@@ -6,8 +6,8 @@ import Svg, { Circle, Defs, LinearGradient, Rect, Stop, Text as SvgText } from '
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui';
-import { fetchThreadShare } from '@/features/sports/services/sports-service';
-import type { ThreadShare } from '@/features/sports/types';
+import { fetchThreadShare } from '../services/comment-service';
+import type { ThreadShare } from '../types';
 import { siteBase } from '@/features/share/links';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -179,7 +179,7 @@ function ShareCard({
       </Defs>
       <Rect x={0} y={0} width={w} height={h} fill="url(#bg)" />
       <SvgText x={PADDING} y={110} fill={t.accent} fontSize={30} fontWeight="700" letterSpacing={4}>
-        {share.context.kind === 'match' ? 'MAÇ KONUŞMASI' : 'TRABZONE KONUŞMASI'}
+        TRABZONE KONUŞMASI
       </SvgText>
       <SvgText x={PADDING} y={168} fill={t.text} fontSize={46} fontWeight="800">
         {share.context.title.slice(0, 40)}
@@ -325,7 +325,7 @@ export function ThreadShareStudio({
   onClose,
 }: {
   visible: boolean;
-  contentType: 'post' | 'reel' | 'match';
+  contentType: 'post' | 'reel';
   commentId: string | null;
   onClose: () => void;
 }) {

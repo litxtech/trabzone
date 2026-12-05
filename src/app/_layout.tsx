@@ -19,7 +19,7 @@ import { useReduceMotion } from '@/perf/use-reduce-motion';
 import { AppProviders } from '@/providers/AppProviders';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useSession } from '@/stores/auth-store';
-import { feedQueryKeys, fetchFeed } from '@/features/feed/services/feed-service';
+import { feedQueryKeys, fetchFeed, type FeedCursor } from '@/features/feed/services/feed-service';
 import { fetchStoryFeed } from '@/features/feed/services/stories-service';
 import { unwrap } from '@/utils/result';
 
@@ -103,11 +103,11 @@ function RootLayoutInner() {
           fetchFeed({
             filter: 'all',
             city: null,
-            cursor: pageParam as string | null,
+            cursor: pageParam as FeedCursor | null,
             limit: 16,
           }),
         ),
-      initialPageParam: null as string | null,
+      initialPageParam: null as FeedCursor | null,
     });
     void queryClient.prefetchQuery({
       queryKey: feedQueryKeys.storyFeed,

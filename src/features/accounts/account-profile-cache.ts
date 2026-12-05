@@ -5,7 +5,7 @@ import type { Profile } from '@/features/profile/services/profile-service';
 /**
  * Hesap başına son bilinen profil önbelleği.
  *
- * Hesap geçişinde `queryClient.clear()` tüm sorguları sildiği için profil
+ * Hesap geçişinde `queryClient.resetQueries()` tüm sorguları sıfırladığı için profil
  * ekranı her seferinde boş iskelet gösterip ağdan bekliyordu. Bu önbellek
  * her hesabın son profilini kullanıcı kimliğine göre saklar; geçişte yeni
  * hesabın profili anında boyanır, arka planda güncel veriyle tazelenir.

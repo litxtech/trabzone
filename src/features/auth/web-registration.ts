@@ -21,41 +21,50 @@ import { fail, ok, type Result } from '@/utils/result';
  * Aynı işlem tekrar çağrılsa bile kayıtlar idempotenttir.
  */
 export async function applyWebRegistrationMetadata(): Promise<Result<null>> {
-  const { data, error } = await supabase.auth.getUser();
-  if (error) {
-    return fail(appError('unknown', error.message));
+  // Oturum yerelden okunur: `/auth/v1/user` isteği doğrulama sonrası
+  // yönlendirmeyi bir gidiş-dönüş kadar geciktiriyordu.
+  let user = (await supabase.auth.getSession()).data.session?.user ?? null;
+  if (!user) {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data.user) {
+      return fail(appError('unknown', error?.message));
+    }
+    user = data.user;
   }
-  const meta = (data.user?.user_metadata ?? {}) as Record<string, unknown>;
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
   const userAgent =
     Platform.OS === 'web' && typeof navigator !== 'undefined' ? navigator.userAgent : null;
   const source = Platform.OS === 'web' ? 'web_register' : 'mobile_register';
-
-  const birthDate = typeof meta.birth_date === 'string' ? meta.birth_date : null;
-  if (birthDate) {
-    const result = await setBirthDate(birthDate);
-    if (!result.ok) {
-      return result;
-    }
-  }
-
-  // Kayıt ekranında "tüm politikaları kabul ediyorum" işaretlendiyse bütün
-  // yayındaki belgeler için kabul kaydı yazılır. Eski istemcilerden gelen
-  // `accepted_guidelines` bayrağı da aynı kapsamı tetikler.
-  if (meta.accepted_terms === true || meta.accepted_guidelines === true) {
-    const consent = await recordRegistrationConsents({ source, userAgent });
-    if (!consent.ok) {
-      return fail(consent.error);
-    }
-  }
-
   // İsteğe bağlı rızaların kaynak listesi `consent_set` ile sınırlı:
   // mobil kayıt 'mobile_settings', web kayıt 'web_register' olarak yazılır.
   const consentSource = Platform.OS === 'web' ? 'web_register' : 'mobile_settings';
+
+  const birthDate = typeof meta.birth_date === 'string' ? meta.birth_date : null;
+
+  // Bağımsız yazımlar paralel gider: doğum tarihi, sözleşme kabul kayıtları
+  // ve isteğe bağlı rızalar birbirini beklemeden sunucuya yazılır.
+  const tasks: Promise<Result<unknown> | null>[] = [
+    birthDate ? setBirthDate(birthDate) : Promise.resolve(null),
+    // Kayıt ekranında "tüm politikaları kabul ediyorum" işaretlendiyse bütün
+    // yayındaki belgeler için kabul kaydı yazılır. Eski istemcilerden gelen
+    // `accepted_guidelines` bayrağı da aynı kapsamı tetikler.
+    meta.accepted_terms === true || meta.accepted_guidelines === true
+      ? recordRegistrationConsents({ source, userAgent })
+      : Promise.resolve(null),
+  ];
   if (meta.marketing_opt_in === true) {
-    await setConsent({ purpose: 'marketing_email', granted: true, source: consentSource });
+    tasks.push(setConsent({ purpose: 'marketing_email', granted: true, source: consentSource }));
   }
   if (meta.analytics_opt_in === true) {
-    await setConsent({ purpose: 'product_analytics', granted: true, source: consentSource });
+    tasks.push(setConsent({ purpose: 'product_analytics', granted: true, source: consentSource }));
+  }
+
+  const [birthResult, consentResult] = await Promise.all(tasks);
+  if (birthResult && !birthResult.ok) {
+    return fail(birthResult.error);
+  }
+  if (consentResult && !consentResult.ok) {
+    return fail(consentResult.error);
   }
 
   return ok(null);

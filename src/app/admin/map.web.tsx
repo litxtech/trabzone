@@ -127,14 +127,14 @@ function OverviewPanel() {
           value={String(data.preferences.ghost)}
           icon="eye-off-outline"
           tone="accent"
-          hint="Varsayılan durum: gizli"
+          hint={`${data.preferences.everyone} herkes görünürlüğünde`}
         />
         <StatCard
           label="Aktif konum paylaşımı"
           value={String(data.sharing.active)}
           icon="radio-outline"
           tone={data.sharing.active > 0 ? 'success' : 'primary'}
-          hint={`${data.sharing.selected_audience} seçili kişilerle`}
+          hint={`${data.sharing.selected_audience} seçili · ${data.sharing.everyone_audience} herkes`}
         />
         <StatCard
           label="Hassas konum paylaşımı"
@@ -257,7 +257,11 @@ function SharingPanel({ canModerate }: { canModerate: boolean }) {
               <View style={styles.rowHead}>
                 <View style={styles.flex}>
                   <AppText variant="bodyStrong">
-                    {share.audience === 'selected' ? 'Seçili kişilerle paylaşım' : 'Arkadaşlarla paylaşım'}
+                    {share.audience === 'selected'
+                      ? 'Seçili kişilerle paylaşım'
+                      : share.audience === 'everyone'
+                        ? 'Herkese açık paylaşım (yaklaşık)'
+                        : 'Arkadaşlarla paylaşım'}
                   </AppText>
                   <AppText variant="caption" color="textTertiary">
                     Kalan süre {formatMinutes(share.expires_in_minutes)} · {share.viewer_count} izleyici

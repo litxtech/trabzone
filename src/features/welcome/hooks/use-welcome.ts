@@ -1,20 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { unwrap } from '@/utils/result';
-import {
-  fetchWelcomeStatus,
-  fetchWeeklyMembers,
-  welcomeQueryKeys,
-} from '../services/welcome-service';
-
-export function useWelcomeStatus(enabled = true) {
-  return useQuery({
-    queryKey: welcomeQueryKeys.status,
-    queryFn: () => unwrap(fetchWelcomeStatus()),
-    enabled,
-    staleTime: 60_000,
-  });
-}
+import { fetchWeeklyMembers, welcomeQueryKeys } from '../services/welcome-service';
 
 export function useWeeklyMembers(enabled = true) {
   return useQuery({

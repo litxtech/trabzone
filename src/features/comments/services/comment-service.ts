@@ -12,6 +12,7 @@ import type {
   CommentNode,
   CommentPage,
   CommentSort,
+  ThreadShare,
 } from '../types';
 
 const COMMENT_MEDIA_BUCKET = 'posts' as const;
@@ -155,6 +156,21 @@ export async function toggleCommentLike(input: {
     liked: Boolean(payload.liked),
     like_count: Math.max(0, payload.like_count ?? 0),
   });
+}
+
+export async function fetchThreadShare(
+  contentType: 'post' | 'reel',
+  commentId: string,
+  replyLimit = 5,
+): Promise<Result<ThreadShare>> {
+  const { data, error } = await supabase.rpc('comment_thread_share', {
+    p_content_type: contentType,
+    p_comment_id: commentId,
+    p_reply_limit: replyLimit,
+  });
+  if (error) return fail(rpcError(error));
+  if (data == null) return fail(appError('not_found'));
+  return ok(data as ThreadShare);
 }
 
 /**

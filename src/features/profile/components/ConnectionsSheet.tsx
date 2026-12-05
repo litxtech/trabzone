@@ -10,6 +10,7 @@ import { useConnections } from '../hooks/use-profile-view';
 import { mediaPublicUrl } from '../services/media-service';
 import type { ConnectionKind } from '../services/social-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 
 type Props = {
@@ -130,7 +131,7 @@ export function ConnectionsSheet({ visible, userId, kind, onClose }: Props) {
                           {name}
                         </AppText>
                         {item.is_verified ? (
-                          <Ionicons
+                          <VerifiedBadge
                             name="checkmark-circle"
                             size={14}
                             color={theme.colors.primary}

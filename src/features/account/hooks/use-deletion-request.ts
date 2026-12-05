@@ -3,12 +3,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { unwrap } from '@/utils/result';
 
 import {
+  adminAccountRestore,
+  adminDeletedAccountDetail,
+  adminDeletedAccountsList,
   adminFetchDeletionRequests,
   adminUpdateDeletionRequest,
   createDeletionRequest,
   executeDeletionRequest,
   fetchDeletionRequestStatus,
   type AdminDeletionRequest,
+  type DeletedAccountArchive,
   type DeletionRequestReceipt,
   type DeletionRequestStatus,
 } from '../services/deletion-request-service';
@@ -74,5 +78,30 @@ export function useExecuteDeletionRequest() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['deletion-requests', 'admin'] });
     },
+  });
+}
+
+export function useAdminDeletedAccounts(search?: string) {
+  return useQuery<DeletedAccountArchive[], Error>({
+    queryKey: ['deletion-requests', 'admin', 'archive', search ?? ''],
+    queryFn: async () => unwrap(await adminDeletedAccountsList({ search })),
+  });
+}
+
+export function useAdminAccountRestore() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (userId: string) => unwrap(await adminAccountRestore(userId)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['deletion-requests', 'admin'] });
+    },
+  });
+}
+
+export function useAdminDeletedAccountDetail(userId: string | null) {
+  return useQuery({
+    queryKey: ['deletion-requests', 'admin', 'archive-detail', userId],
+    enabled: Boolean(userId),
+    queryFn: async () => unwrap(await adminDeletedAccountDetail(userId as string)),
   });
 }

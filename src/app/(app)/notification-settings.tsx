@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 
 import { AppText, Button, Card, Screen, ScreenHeader } from '@/components/ui';
+import { useCommunityName } from '@/features/community/hooks/use-community-name';
+import { useKonseyName } from '@/features/konsey/hooks/use-konsey-name';
 import {
   useNotificationPrefs,
   useSaveNotificationPrefs,
@@ -93,6 +95,10 @@ function toggleRow(
 
 export default function NotificationSettingsAllScreen() {
   const { theme } = useTheme();
+  const communityName = useCommunityName();
+  const konseyName = useKonseyName();
+  const rowLabel = (row: NotificationKindRow) =>
+    row.id === 'community' ? communityName : row.id === 'konsey' ? konseyName : row.label;
   const router = useRouter();
 
   useWebMeta({
@@ -274,7 +280,9 @@ export default function NotificationSettingsAllScreen() {
                     <Ionicons name={row.icon} size={18} color={theme.colors.primaryDeep} />
                   </View>
                   <View style={styles.flex}>
-                    <AppText variant="bodyStrong">{row.label}</AppText>
+                    <AppText variant="bodyStrong">
+                      {rowLabel(row)}
+                    </AppText>
                     <AppText variant="caption" color="textTertiary">
                       {row.description}
                     </AppText>
@@ -292,7 +300,7 @@ export default function NotificationSettingsAllScreen() {
                     </View>
                   ) : (
                     <Switch
-                      accessibilityLabel={row.label}
+                      accessibilityLabel={rowLabel(row)}
                       value={rowEnabled(value, row)}
                       onValueChange={(next) => onToggleRow(row, next)}
                       trackColor={{ true: theme.colors.primary, false: theme.colors.border }}

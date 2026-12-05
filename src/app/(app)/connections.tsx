@@ -24,6 +24,7 @@ import type { FriendItem, FriendRequestItem } from '@/features/profile/services/
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type TabKey = 'friends' | 'requests';
 
@@ -117,7 +118,7 @@ export default function ConnectionsScreen() {
               {name}
             </AppText>
             {item.is_verified ? (
-              <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+              <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
             ) : null}
             {item.is_founder ? (
               <FounderBadge size={14} username={item.username ?? ''} displayName={name} />
@@ -194,7 +195,7 @@ export default function ConnectionsScreen() {
               {name}
             </AppText>
             {item.is_verified ? (
-              <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+              <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
             ) : null}
           </View>
           <AppText variant="caption" color="textSecondary" numberOfLines={1}>

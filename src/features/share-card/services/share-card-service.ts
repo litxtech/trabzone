@@ -83,6 +83,7 @@ function cardMediaOptions(post: FeedPost, rpc: ShareCardRpc | null): ShareCardMe
   };
 
   post.media.forEach((item, index) => {
+    if (item.media_type === 'audio') return;
     if (item.media_type === 'video') {
       // Video dosyasının kendisi karta basılamaz; yalnızca kapak görseli kullanılır.
       push(item, index, publicMediaUrl('posts', item.thumbnail_path));

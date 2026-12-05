@@ -31,6 +31,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { unwrap } from '@/utils/result';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 const MAX_VISIBLE = 30;
 
@@ -285,7 +286,7 @@ function CommentProfileSheet({
                   {name}
                 </AppText>
                 {verified ? (
-                  <Ionicons name="checkmark-circle" size={16} color={theme.colors.primary} />
+                  <VerifiedBadge name="checkmark-circle" size={16} color={theme.colors.primary} />
                 ) : null}
               </View>
               {username ? (

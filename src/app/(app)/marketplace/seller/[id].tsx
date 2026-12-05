@@ -15,6 +15,7 @@ import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat'
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTr } from '@/utils/date';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 export default function SellerScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
@@ -95,7 +96,7 @@ export default function SellerScreen() {
                   {name}
                 </AppText>
                 {data.is_verified ? (
-                  <Ionicons name="checkmark-circle" size={16} color={theme.colors.primary} />
+                  <VerifiedBadge name="checkmark-circle" size={16} color={theme.colors.primary} />
                 ) : null}
               </View>
               <AppText variant="caption" color="textTertiary">

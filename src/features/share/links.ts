@@ -17,8 +17,7 @@ export type ShareKind =
   | 'listing'
   | 'estate'
   | 'live'
-  | 'earthquake'
-  | 'match';
+  | 'earthquake';
 
 const SEGMENTS: Record<ShareKind, string> = {
   post: 'gonderi',
@@ -29,7 +28,6 @@ const SEGMENTS: Record<ShareKind, string> = {
   estate: 'emlak',
   live: 'gelisme',
   earthquake: 'deprem',
-  match: 'mac',
 };
 
 /** `/p/...` adresindeki tür adlarını kanonik türlere çevirir. */
@@ -57,12 +55,7 @@ const TYPE_ALIASES: Record<string, ShareKind> = {
   breaking: 'live',
   deprem: 'earthquake',
   earthquake: 'earthquake',
-  mac: 'match',
-  match: 'match',
 };
-
-/** Maç kimliği sağlayıcının pozitif fixture kimliğidir (TEST maçları paylaşılmaz). */
-const MATCH_ID_RE = /^[1-9][0-9]{0,11}$/;
 
 /** Deprem kimliği kaynak önekli kanonik kimliktir (ör. `afad-597506`). */
 const EARTHQUAKE_ID_RE = /^(afad|usgs)-[a-z0-9]{1,60}$/;
@@ -125,11 +118,6 @@ export function earthquakeShareLink(id: string): string {
   return shareLink('earthquake', id);
 }
 
-/** Maç Arenası: `/p/mac/{fixture_id}`. */
-export function matchShareLink(fixtureId: number | string, comment?: string): string {
-  return shareLink('match', String(fixtureId), { comment });
-}
-
 /**
  * Süreli canlı konum bağlantısı (`/ride/share/{token}`).
  *
@@ -160,10 +148,6 @@ export function resolveShareRoute(type: string, key: string): string | null {
   if (kind === 'earthquake') {
     const eventId = value.toLowerCase();
     return EARTHQUAKE_ID_RE.test(eventId) ? `/deprem/${eventId}` : null;
-  }
-
-  if (kind === 'match') {
-    return MATCH_ID_RE.test(value) ? `/trabzonspor/mac/${value}` : null;
   }
 
   const id = value.toLowerCase();

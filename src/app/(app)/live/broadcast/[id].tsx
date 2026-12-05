@@ -7,6 +7,8 @@ import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionSheet, AppText, Avatar, Button, IconButton } from '@/components/ui';
+import { FeatureDisabled } from '@/features/flags/components/FeatureDisabled';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import {
   useLiveParticipants,
   useLiveStream,
@@ -343,6 +345,11 @@ export default function LiveBroadcastScreen() {
     ),
     [media.micEnabled, media.cameraEnabled],
   );
+
+  const liveOn = useFeature('module.live');
+  if (!liveOn) {
+    return <FeatureDisabled title="Canlı Yayın" />;
+  }
 
   if (stream.isLoading) {
     return (

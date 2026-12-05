@@ -49,3 +49,27 @@ export function useBlockTabSwipe(active: boolean) {
     return () => setTabSwipeBlocked(false);
   }, [active]);
 }
+
+/** Bu mesafe altında bırakılan hareket mevcut sekmede kalır. */
+export const TAB_SWIPE_DISTANCE = 56;
+/** Kısa ama hızlı fiske hareketleri de sekme değiştirir. */
+export const TAB_SWIPE_VELOCITY = 650;
+/** Art arda swipe'larda navigasyonlar çakışmasın diye kısa bekleme. */
+const TAB_SWIPE_COOLDOWN_MS = 350;
+
+/**
+ * Son sekme-swipe navigasyonunun zamanı. Ekran gövdesindeki jest ile
+ * sekme çubuğundaki jest aynı dokunuşta ikisi birden tetiklenebilir;
+ * paylaşılan sayaç sayesinde ilk talep kazanır, ikincisi bekleme
+ * süresine takılır ve çift sekme atlaması olmaz.
+ */
+let lastNavAt = 0;
+
+export function claimTabSwipeNav(minIntervalMs = TAB_SWIPE_COOLDOWN_MS) {
+  const now = Date.now();
+  if (now - lastNavAt < minIntervalMs) {
+    return false;
+  }
+  lastNavAt = now;
+  return true;
+}

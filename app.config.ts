@@ -94,7 +94,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Trabzone',
   slug: 'trabzone',
   owner: 'trabzone',
-  version: '1.1.1',
+  version: '1.1.2',
   orientation: 'portrait',
   scheme: APP_SCHEME,
   userInterfaceStyle: 'automatic',
@@ -102,7 +102,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   assetBundlePatterns: ['**/*'],
   ios: {
     bundleIdentifier: BUNDLE_ID,
-    buildNumber: '2',
+    buildNumber: '4',
     supportsTablet: false,
     usesAppleSignIn: APPLE_NATIVE_SIGNIN_ENABLED,
     // Yalnızca ilgili yetki hazır olduğunda eklenir (yukarıdaki nota bakın).
@@ -129,7 +129,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: BUNDLE_ID,
-    versionCode: 2,
+    versionCode: 3,
     googleServicesFile: GOOGLE_SERVICES_FILE,
     predictiveBackGestureEnabled: true,
     // Paylaşım bağlantıları `/p/*` altında toplanır; diğer web sayfaları

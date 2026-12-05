@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@/utils/router';
 import { useEffect, useMemo, useState, type ComponentType } from 'react';
@@ -15,6 +16,7 @@ import { startDirectConversation } from '@/features/messaging/services/messaging
 import { blockUser } from '@/features/profile/services/social-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatRelativeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
@@ -123,9 +125,14 @@ export function ActivityCard({
   const liveCount = venuePeople.data?.active_now ?? activity.place_active_now ?? 0;
 
   const pulse = useSharedValue(1);
+  const screenActive = useScreenActive();
   useEffect(() => {
+    if (!screenActive) {
+      pulse.value = 1;
+      return;
+    }
     pulse.value = withRepeat(withTiming(1.5, { duration: 850 }), -1, true);
-  }, [pulse]);
+  }, [pulse, screenActive]);
   const pulseStyle = useAnimatedStyle(() => ({
     transform: [{ scale: pulse.value }],
     opacity: 1.5 - pulse.value * 0.5,
@@ -505,131 +512,141 @@ export function ActivityCard({
         </View>
       ) : null}
 
-      {activity.place_label || activity.place_name ? (
+      {activity.place_id ? (
         <Pressable
-          accessibilityRole={activity.place_id ? 'link' : 'text'}
-          disabled={!activity.place_id}
-          onPress={openVenue}
+          accessibilityRole="link"
+          accessibilityLabel={`${activity.place_name ?? activity.place_label} mekânını aç`}
+          onPress={liveCount > 0 ? openVenuePeople : openVenue}
           style={({ pressed }) => [
+            styles.venueCardWrap,
+            { borderRadius: theme.radius.md, opacity: pressed ? 0.88 : 1 },
+          ]}
+        >
+          <LinearGradient
+            colors={[theme.gradients.aurora[0], theme.gradients.aurora[1]]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.venueCard}
+          >
+            <View style={styles.venueLiveRow}>
+              {activity.is_active || liveCount > 0 ? (
+                <View style={styles.liveBadge}>
+                  <Animated.View style={[styles.liveDotWrap, pulseStyle]}>
+                    <View style={[styles.liveDot, { backgroundColor: '#FFFFFF' }]} />
+                  </Animated.View>
+                  <AppText variant="caption" color="#FFFFFF" style={styles.liveBadgeText}>
+                    CANLI
+                  </AppText>
+                </View>
+              ) : null}
+              <AppText variant="caption" color="rgba(255,255,255,0.85)" numberOfLines={1}>
+                Ben Buradayım
+              </AppText>
+            </View>
+            <View style={styles.venueCardRow}>
+              <View style={[styles.venueThumb, styles.venueThumbGlow]}>
+              {activity.place_cover_path ? (
+                <AppImage
+                  source={{ uri: publicMediaUrl('place-media', activity.place_cover_path) ?? undefined }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  recycleKey={activity.place_id}
+                />
+              ) : (
+                <Ionicons name="business" size={16} color="#FFFFFF" />
+              )}
+            </View>
+            <View style={styles.venueText}>
+              <AppText variant="bodyStrong" color="#FFFFFF" numberOfLines={1}>
+                {activity.place_name ?? activity.place_label}
+              </AppText>
+              <View style={styles.venueMeta}>
+                {activity.place_category ? (
+                  <AppText variant="caption" color="rgba(255,255,255,0.85)" numberOfLines={1}>
+                    {activity.place_category}
+                  </AppText>
+                ) : null}
+                {liveCount > 0 ? (
+                  <View style={styles.placeLive}>
+                    <Animated.View style={[styles.liveDotWrap, pulseStyle]}>
+                      <View style={[styles.liveDot, { backgroundColor: '#7DF0B3' }]} />
+                    </Animated.View>
+                    <AppText variant="caption" color="#FFFFFF">
+                      {liveCount} kişi burada
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+            {liveCount > 0 ? (
+              <Animated.View
+                style={styles.stackRow}
+                entering={FadeInDown.delay(140).springify()}
+              >
+                {livePeople.slice(0, 3).map((person, index) => (
+                  <Pressable
+                    key={person.post_id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${person.username ?? 'Kullanıcı'} profilini aç`}
+                    onPress={() => openPerson(person)}
+                    style={[
+                      styles.stackAvatar,
+                      index > 0 ? { marginLeft: -8 } : null,
+                      { borderColor: 'rgba(255,255,255,0.85)' },
+                    ]}
+                  >
+                    <Avatar
+                      uri={mediaPublicUrl('avatar', person.avatar_path)}
+                      name={person.username ?? 'K'}
+                      size={24}
+                      recycleKey={person.user_id}
+                    />
+                  </Pressable>
+                ))}
+                {liveCount > 3 ? (
+                  <View style={[styles.stackMore, styles.stackMoreGlow]}>
+                    <AppText variant="caption" color="#FFFFFF">
+                      +{liveCount - 3}
+                    </AppText>
+                  </View>
+                ) : null}
+                <Ionicons
+                  name="chevron-forward"
+                  size={14}
+                  color="rgba(255,255,255,0.9)"
+                  style={{ marginLeft: 6 }}
+                />
+              </Animated.View>
+            ) : (
+              <View style={[styles.venueGo, styles.venueGoGlow]}>
+                <AppText variant="caption" color="#FFFFFF">
+                  Görüntüle
+                </AppText>
+              </View>
+            )}
+            </View>
+          </LinearGradient>
+        </Pressable>
+      ) : activity.place_label || activity.place_name ? (
+        <View
+          style={[
             styles.venueMini,
             {
               backgroundColor: theme.colors.primarySoft,
               borderColor: theme.colors.border,
               borderRadius: theme.radius.md,
-              opacity: pressed && activity.place_id ? 0.8 : 1,
             },
           ]}
         >
           <View style={[styles.venueThumb, { backgroundColor: theme.colors.surface }]}>
-            {activity.place_cover_path ? (
-              <AppImage
-                source={{ uri: publicMediaUrl('place-media', activity.place_cover_path) ?? undefined }}
-                style={StyleSheet.absoluteFill}
-                contentFit="cover"
-                recycleKey={activity.place_id}
-              />
-            ) : (
-              <Ionicons
-                name={activity.place_id ? 'business' : 'location-outline'}
-                size={16}
-                color={theme.colors.primary}
-              />
-            )}
+            <Ionicons name="location-outline" size={16} color={theme.colors.primary} />
           </View>
           <View style={styles.venueText}>
             <AppText variant="bodyStrong" color="primaryDeep" numberOfLines={1}>
               {activity.place_name ?? activity.place_label}
             </AppText>
-            <View style={styles.venueMeta}>
-              {activity.place_category ? (
-                <AppText variant="caption" color="textSecondary" numberOfLines={1}>
-                  {activity.place_category}
-                </AppText>
-              ) : null}
-              {(activity.place_active_now ?? 0) > 0 ? (
-                <View style={styles.placeLive}>
-                  <View style={[styles.placeLiveDot, { backgroundColor: theme.colors.success }]} />
-                  <AppText variant="caption" color="success">
-                    {activity.place_active_now} burada
-                  </AppText>
-                </View>
-              ) : null}
-            </View>
           </View>
-          {activity.place_id ? (
-            <View style={[styles.venueGo, { backgroundColor: theme.colors.surface }]}>
-              <AppText variant="caption" color="primary">
-                Görüntüle
-              </AppText>
-            </View>
-          ) : null}
-        </Pressable>
-      ) : null}
-
-      {activity.place_id && liveCount > 0 ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Mekândakileri görüntüle"
-          onPress={openVenuePeople}
-          style={({ pressed }) => [
-            styles.liveStrip,
-            {
-              backgroundColor: theme.colors.primarySoft,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radius.md,
-              opacity: pressed ? 0.85 : 1,
-            },
-          ]}
-        >
-          <Animated.View style={[styles.liveDotWrap, pulseStyle]}>
-            <View style={[styles.liveDot, { backgroundColor: theme.colors.success }]} />
-          </Animated.View>
-          <Animated.View style={styles.stackRow} entering={FadeInDown.delay(140).springify()}>
-            {livePeople.slice(0, 4).map((person, index) => (
-              <Pressable
-                key={person.post_id}
-                accessibilityRole="button"
-                accessibilityLabel={`${person.username ?? 'Kullanıcı'} profilini aç`}
-                onPress={() => openPerson(person)}
-                style={[
-                  styles.stackAvatar,
-                  index > 0 ? { marginLeft: -9 } : null,
-                  { borderColor: theme.colors.surface },
-                ]}
-              >
-                <Avatar
-                  uri={mediaPublicUrl('avatar', person.avatar_path)}
-                  name={person.username ?? 'K'}
-                  size={26}
-                  recycleKey={person.user_id}
-                />
-              </Pressable>
-            ))}
-            {liveCount > 4 ? (
-              <View
-                style={[
-                  styles.stackMore,
-                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-                ]}
-              >
-                <AppText variant="caption" color="primaryDeep">
-                  +{liveCount - 4}
-                </AppText>
-              </View>
-            ) : null}
-          </Animated.View>
-          <View style={styles.liveText}>
-            <AppText variant="caption" color="primaryDeep" numberOfLines={1}>
-              Şu an {liveCount} kişi burada
-            </AppText>
-            {liveCount >= 5 ? (
-              <AppText variant="caption" color="success" numberOfLines={1}>
-                Hareketli · katıl, sohbet et
-              </AppText>
-            ) : null}
-          </View>
-          <Ionicons name="chevron-forward" size={14} color={theme.colors.primary} />
-        </Pressable>
+        </View>
       ) : null}
 
       <View style={styles.actions}>
@@ -755,17 +772,29 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   venueThumb: { width: 38, height: 38, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  venueThumbGlow: {
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.55)',
+  },
+  venueCardWrap: { overflow: 'hidden' },
+  venueCard: { gap: 8, padding: 10 },
+  venueLiveRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  liveBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.24)',
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  liveBadgeText: { fontWeight: '800', fontSize: 10, letterSpacing: 0.6 },
+  venueCardRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   venueText: { flex: 1, gap: 1 },
   venueMeta: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   venueGo: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-  liveStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
+  venueGoGlow: { backgroundColor: 'rgba(255,255,255,0.22)' },
   liveDotWrap: { width: 10, height: 10, alignItems: 'center', justifyContent: 'center' },
   liveDot: { width: 7, height: 7, borderRadius: 4 },
   stackRow: { flexDirection: 'row', alignItems: 'center' },
@@ -782,7 +811,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginLeft: -9,
   },
-  liveText: { flex: 1, gap: 0 },
+  stackMoreGlow: {
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    borderColor: 'rgba(255,255,255,0.7)',
+    marginLeft: -8,
+  },
   head: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   headText: { flex: 1, gap: 1 },
   timePill: {
@@ -823,11 +856,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.5)',
   },
-  placeRow: { flexDirection: 'row', alignItems: 'center', gap: 5, alignSelf: 'flex-start' },
-  placeLink: { paddingHorizontal: 9, paddingVertical: 5 },
   placeLive: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  placeLiveDot: { width: 6, height: 6, borderRadius: 3 },
-  placeCover: { width: 18, height: 18, borderRadius: 5 },
   actions: { marginTop: 1 },
   joinedPill: {
     height: 42,

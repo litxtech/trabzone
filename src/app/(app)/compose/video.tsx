@@ -145,9 +145,14 @@ export default function ComposeVideoScreen() {
       return;
     }
     // Video önce kırpma ekranına düşer; kırpma ffmpeg ile gerçekten
-    // uygulanır (iOS allowsEditing Android'de çalışmaz).
-    setTrimAsset(video);
-  }, []);
+    // uygulanır (iOS allowsEditing Android'de çalışmaz). Web'de ffmpeg
+    // yoktur; video doğrudan kabul edilir.
+    if (Platform.OS === 'web') {
+      void adoptVideo(video);
+    } else {
+      setTrimAsset(video);
+    }
+  }, [adoptVideo]);
 
   const chooseCover = useCallback(async () => {
     const picked = await pickMedia({ source: 'library', kind: 'image' });

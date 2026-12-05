@@ -57,15 +57,24 @@ export const useAuthStore = create<AuthState>()((set) => ({
 
   signOut: async () => {
     // Cihaz token'ı çıkıştan önce sunucudan silinir; aksi halde kapalı
-    // hesaba ait push'lar bu cihaza gelmeye devam eder.
-    await unregisterPush();
+    // hesaba ait push'lar bu cihaza gelmeye devam eder. Ağ yavaş/kesikse
+    // çıkış takılmaz: her adım zaman aşımlı, en fazla ~4 sn beklenir ve
+    // sonunda yerel oturum kesin olarak kapanır.
+    const timeout = (ms: number) =>
+      new Promise<void>((resolve) => setTimeout(resolve, ms));
+    await Promise.race([unregisterPush(), timeout(2500)]);
     try {
-      await signOutRequest();
-    } finally {
-      // Sunucu isteği başarısız olsa da cihazdaki oturum kapanır; kullanıcı
-      // giriş ekranına döner.
-      set({ session: null, status: 'unauthenticated' });
+      await Promise.race([signOutRequest(), timeout(3000)]);
+    } catch {
+      // Sunucu iptali en iyi çaba; devam edilir.
     }
+    try {
+      // Global signOut sunucuya ulaşamadıysa yerel oturumu hemen temizler.
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch {
+      // yok sayılır
+    }
+    set({ session: null, status: 'unauthenticated' });
     // Başka bir hesap aynı cihazda açılabilir; yarım mesajlar cihazda kalmaz.
     clearAllChatDrafts();
     // Diskteki sorgu önbelleği de temizlenir: bir sonraki açılışta başka

@@ -5,7 +5,7 @@ import { useRouter } from '@/utils/router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Avatar, Card, IconButton, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
+import { AppText, Avatar, Card, IconButton, Screen, Skeleton, QuickRefreshControl, StaffBadge } from '@/components/ui';
 import {
   MarketMediaViewer,
   type MarketMediaViewerItem,
@@ -15,7 +15,7 @@ import { ProfileContentTabs } from '@/features/profile/components/ProfileContent
 import { openUrl } from '@/features/in-app-browser/open-url';
 import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useFriendCount } from '@/features/profile/hooks/use-profile-view';
-import { useMyProfile, useMyRoles } from '@/features/profile/hooks/use-my-profile';
+import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import {
   detectLinkPlatform,
@@ -26,10 +26,11 @@ import { shareContent } from '@/features/share/share-action';
 import { useSubscriptionStore } from '@/features/subscription/subscription-store';
 import { FounderBadge } from '@/features/founder/FounderBadge';
 import { AccountSwitcherSheet } from '@/features/accounts/components/AccountSwitcherSheet';
+import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
-const STAFF_ROLES = ['admin', 'super_admin', 'moderator', 'support_agent'];
 
 export default function ProfileScreen() {
   const { theme } = useTheme();
@@ -37,12 +38,14 @@ export default function ProfileScreen() {
   const { open: openDrawer } = useDrawer();
 
   const { data: profile, isLoading, isError, refetch } = useMyProfile();
-  const { data: roles } = useMyRoles();
+
   const refreshSubscription = useSubscriptionStore((s) => s.refresh);
+  // Hesap geçişinde abonelik durumu da yeni hesabınkiyle tazelenir.
+  const sessionUserId = useAuthStore((s) => s.session?.user?.id);
 
   useEffect(() => {
     void refreshSubscription();
-  }, [refreshSubscription]);
+  }, [refreshSubscription, sessionUserId]);
 
   const pendingRequests = useIncomingFriendRequestCount();
   const friendCount = useFriendCount(profile?.id ?? null, Boolean(profile));
@@ -51,7 +54,6 @@ export default function ProfileScreen() {
     null,
   );
   const [accountsOpen, setAccountsOpen] = useState(false);
-  const isStaff = roles?.some((role) => STAFF_ROLES.includes(role)) ?? false;
   const fullName = profile ? `${profile.first_name} ${profile.last_name}`.trim() : '';
   const avatarUrl = mediaPublicUrl('avatar', profile?.avatar_path);
   const coverUrl = mediaPublicUrl('cover', profile?.cover_path);
@@ -176,7 +178,11 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          <View style={styles.avatarRow}>
+          {/* `marginTop: -44` ile kapağın üstüne binen bu satır boş alanlarında
+              dokunuşu yutuyordu — kapaktaki Paylaş pill'ine basılamıyordu.
+              box-none satırı dokunmatikten çıkarır; çocuklar (avatar,
+              düzenleme pill'i) basılabilir kalır. */}
+          <View style={styles.avatarRow} pointerEvents="box-none">
             <View>
               {avatarUrl ? (
                 <Pressable
@@ -220,9 +226,10 @@ export default function ProfileScreen() {
                 {fullName}
               </AppText>
               {profile.is_verified ? (
-                <Ionicons name="checkmark-circle" size={18} color={theme.colors.primary} />
+                <VerifiedBadge name="checkmark-circle" size={18} color={theme.colors.primary} />
               ) : null}
-              {profile.is_founder_member ? (
+              {profile.is_staff ? <StaffBadge size={16} /> : null}
+              {profile.is_founder_badge_active ? (
                 <FounderBadge
                   size={17}
                   username={profile.username}
@@ -250,7 +257,7 @@ export default function ProfileScreen() {
                 <Meta icon="location-outline" label={profile.city} />
               ) : null}
               <Meta icon="calendar-outline" label={formatJoined(profile.created_at)} />
-              {isStaff ? <Meta icon="shield-checkmark-outline" label="Yetkili" /> : null}
+              {profile.is_staff ? <Meta icon="shield-checkmark-outline" label="Yetkili" /> : null}
             </View>
 
             {profile.website ? (

@@ -9,7 +9,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 
-import { AppText, Avatar } from '@/components/ui';
+import { AppText, Avatar, StaffBadge } from '@/components/ui';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
 
@@ -20,6 +20,7 @@ import { firstLinkHref } from '../link-preview';
 import { CommentLinkPreview } from './CommentLinkPreview';
 import { CommentMediaGrid } from './CommentMediaGrid';
 import { RichCommentText } from './RichCommentText';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 function timeAgo(iso: string | null): string {
   if (!iso) {
@@ -133,8 +134,9 @@ function CommentRowBase({
               {name}
             </AppText>
             {comment.author_is_verified ? (
-              <Ionicons name="checkmark-circle" size={13} color={theme.colors.primary} />
+              <VerifiedBadge name="checkmark-circle" size={13} color={theme.colors.primary} />
             ) : null}
+            {comment.author_is_staff ? <StaffBadge size={13} /> : null}
             {comment.author_is_founder ? (
               <FounderBadge size={13} username={comment.author_username} displayName={name} />
             ) : null}

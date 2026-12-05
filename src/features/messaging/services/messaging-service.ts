@@ -38,7 +38,7 @@ export type ChatMember = {
   joined_at: string;
 };
 
-export type MessageKind = 'text' | 'image' | 'video' | 'audio' | 'file';
+export type MessageKind = 'text' | 'image' | 'video' | 'audio' | 'file' | 'share';
 
 /** Giden mesajın istemci taraflı yaşam döngüsü (optimistic UI). */
 export type DeliveryStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
@@ -142,6 +142,7 @@ export const chatQueryKeys = {
   messages: (conversationId: string) => ['chat', 'messages', conversationId] as const,
   members: (conversationId: string) => ['chat', 'members', conversationId] as const,
   call: (callId: string) => ['chat', 'call', callId] as const,
+  storyStatus: (storyId: string) => ['story', 'status', storyId] as const,
 };
 
 /** Eksik alanları güvenli varsayılanlarla doldurur (eski kayıt + yeni şema). */
@@ -360,6 +361,29 @@ export async function sendMessage(input: {
   return ok(normalizeMessage(data as ChatMessage));
 }
 
+/**
+ * Hikâye yanıtı: `story_reply` RPC'si mesajı `media_meta.story` işaretiyle
+ * yazar ve sahibine "hikâyene yanıt verdi" bildirimi gönderir.
+ */
+export async function replyToStory(input: {
+  conversationId: string;
+  storyId: string;
+  body: string;
+  clientId?: string | null;
+}): Promise<Result<ChatMessage>> {
+  const { data, error } = await supabase.rpc('story_reply', {
+    p_conversation_id: input.conversationId,
+    p_story_id: input.storyId,
+    p_body: input.body,
+    p_client_id: input.clientId ?? null,
+  });
+
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(normalizeMessage(data as ChatMessage));
+}
+
 /** Realtime tek mesaj yaması için dar kapsamlı okuma (tüm sohbeti yeniden çekmez). */
 export async function fetchMessage(messageId: string): Promise<Result<ChatMessage>> {
   const { data, error } = await supabase.rpc('chat_message_get', { p_message_id: messageId });
@@ -378,6 +402,14 @@ export async function markMessagesDelivered(conversationId: string): Promise<Res
     return fail(rpcError(error));
   }
   return ok(typeof data === 'number' ? data : 0);
+}
+
+export async function checkStoryActive(storyId: string): Promise<Result<{ is_active: boolean; reason?: string }>> {
+  const { data, error } = await supabase.rpc('check_story_active', { p_story_id: storyId });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok((data as { is_active: boolean; reason?: string }) ?? { is_active: false });
 }
 
 export async function markConversationRead(conversationId: string): Promise<Result<number>> {

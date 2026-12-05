@@ -14,3 +14,16 @@ export async function fetchFeatureFlags(): Promise<Result<Record<string, boolean
   }
   return ok((data ?? {}) as Record<string, boolean>);
 }
+
+/**
+ * `is_public` işaretli uygulama ayarları { key: value } biçiminde
+ * döner; kayıt/oturumdan bağımsız okunabilir. Görünen adlar ve
+ * genel yapılandırma metinleri buradan beslenir.
+ */
+export async function fetchPublicSettings(): Promise<Result<Record<string, unknown>>> {
+  const { data, error } = await supabase.rpc('app_public_settings');
+  if (error) {
+    return fail(appError('network', error.message));
+  }
+  return ok((data ?? {}) as Record<string, unknown>);
+}

@@ -1,7 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import {
@@ -18,14 +19,27 @@ import {
   useAddRealEstateMedia,
   useCreateRealEstateDraft,
   useExploreBootstrap,
+  useGeoCities,
+  useGeoCityDistricts,
   useRealEstateDetail,
   useSetRealEstateCover,
   useSubmitRealEstateVerification,
   useUpdateRealEstate,
 } from '@/features/explore/hooks/use-explore';
 import { LocationPickerModal } from '@/features/explore/components/LocationPickerModal';
-import type { RealEstateCategory } from '@/features/explore/types';
-import { TRABZON_BOUNDS, isInsideTrabzon } from '@/features/explore/utils/geo';
+import {
+  exploreKeys,
+  fetchGeoCityDistricts,
+  geoEnsureNeighborhood,
+} from '@/features/explore/services/explore-service';
+import type { District, RealEstateCategory } from '@/features/explore/types';
+import { TURKIYE_BOUNDS, isInsideTurkiye } from '@/features/explore/utils/geo';
+import {
+  matchDistrict,
+  matchGeoCity,
+  matchNeighborhood,
+} from '@/features/explore/utils/geo-match';
+import { reverseGeocodeDetailed, searchPlaces } from '@/features/map/services/map-service';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import { makeImageThumb, publicMediaUrl, uploadMedia } from '@/features/media/media-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
@@ -66,6 +80,7 @@ export default function RealEstateCreateScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
   const editingId = typeof params.id === 'string' && params.id ? params.id : null;
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { theme } = useTheme();
 
   const bootstrap = useExploreBootstrap();
@@ -84,6 +99,7 @@ export default function RealEstateCreateScreen() {
   const [price, setPrice] = useState('');
   const [currency, setCurrency] = useState<'TRY' | 'USD' | 'EUR' | 'GBP'>('TRY');
   const [ownerType, setOwnerType] = useState<OwnerType>('owner');
+  const [cityId, setCityId] = useState<string | null>(null);
   const [districtId, setDistrictId] = useState<number | null>(null);
   const [neighborhoodId, setNeighborhoodId] = useState<number | null>(null);
   const [addressText, setAddressText] = useState('');
@@ -110,6 +126,7 @@ export default function RealEstateCreateScreen() {
   const [referenceNo, setReferenceNo] = useState('');
   const [documentAsset, setDocumentAsset] = useState<PickedAsset | null>(null);
   const [locationOpen, setLocationOpen] = useState(false);
+  const [cityOpen, setCityOpen] = useState(false);
   const [districtOpen, setDistrictOpen] = useState(false);
   const [neighborhoodOpen, setNeighborhoodOpen] = useState(false);
   const [heatingOpen, setHeatingOpen] = useState(false);
@@ -118,7 +135,22 @@ export default function RealEstateCreateScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [prefilled, setPrefilled] = useState(false);
 
-  const districts = bootstrap.data?.districts ?? [];
+  const cities = useGeoCities();
+  const bootstrapCityId =
+    bootstrap.data?.city?.id != null ? String(bootstrap.data.city.id) : null;
+
+  // Yeni ilanda varsayılan şehir Trabzon; düzenlemede ilanın şehri yüklenir.
+  const defaultCityId = cities.data?.find((entry) => entry.slug === 'trabzon')?.id ?? bootstrapCityId;
+  const effectiveCityId = cityId ?? defaultCityId ?? null;
+  const city = cities.data?.find((entry) => entry.id === effectiveCityId) ?? null;
+
+  const otherCityDistricts = useGeoCityDistricts(
+    effectiveCityId && effectiveCityId !== bootstrapCityId ? effectiveCityId : null,
+  );
+  const districts =
+    effectiveCityId && effectiveCityId !== bootstrapCityId
+      ? (otherCityDistricts.data ?? [])
+      : (bootstrap.data?.districts ?? []);
   const allCategories = useMemo(
     () => bootstrap.data?.real_estate_categories ?? [],
     [bootstrap.data],
@@ -134,6 +166,156 @@ export default function RealEstateCreateScreen() {
   const district = districts.find((item) => item.id === districtId) ?? null;
   const busy = Boolean(stage) || submitting;
 
+  /**
+   * Otomatik adres doldurma sırasında ileri geocode'un tetiklenmesini engeller.
+   * Kullanıcı metni düzenlediği anda bayrak temizlenir.
+   */
+  const suppressForwardRef = useRef<string | null>(null);
+
+  /** Metin → nokta: adı parçalarını geocode'layıp ilan noktasını işaretler. */
+  const geocodeToPoint = async (parts: (string | null | undefined)[]) => {
+    const query = [...parts.filter((part): part is string => Boolean(part?.trim())), 'Türkiye'].join(
+      ', ',
+    );
+    const proximity =
+      district?.lat != null && district.lng != null
+        ? { lat: district.lat, lng: district.lng }
+        : city?.lat != null && city.lng != null
+          ? { lat: city.lat, lng: city.lng }
+          : null;
+    const result = await searchPlaces(query, { proximity, limit: 1 });
+    const hit = result.ok ? result.data[0] : null;
+    if (!hit) {
+      return;
+    }
+    if (
+      proximity &&
+      (Math.abs(hit.lat - proximity.lat) > 0.6 || Math.abs(hit.lng - proximity.lng) > 0.8)
+    ) {
+      return;
+    }
+    setPoint({ lat: hit.lat, lng: hit.lng });
+  };
+
+  /** Nokta → metin: harita seçimini il/ilçe/mahalle ve açık adrese çevirir. */
+  const applyPointToAddress = async (next: { lat: number; lng: number }) => {
+    const result = await reverseGeocodeDetailed(next);
+    if (!result.ok) {
+      return;
+    }
+    const geo = result.data;
+
+    const cityMatch = matchGeoCity(cities.data, geo.city);
+    const targetCityId = cityMatch?.id ?? effectiveCityId;
+    const cityChanged = targetCityId !== effectiveCityId;
+    if (cityMatch && cityChanged) {
+      setCityId(cityMatch.id);
+    }
+
+    let districtList: District[];
+    if (targetCityId && targetCityId !== bootstrapCityId) {
+      const res = await fetchGeoCityDistricts(targetCityId);
+      districtList = res.ok ? res.data : [];
+    } else {
+      districtList = bootstrap.data?.districts ?? [];
+    }
+    const districtMatch = matchDistrict(districtList, geo.district ?? geo.neighborhood);
+    const districtChanged = districtMatch ? districtMatch.id !== districtId : cityChanged;
+    if (districtMatch) {
+      if (districtChanged) {
+        setDistrictId(districtMatch.id);
+      }
+      let nb = matchNeighborhood(districtMatch.neighborhoods, geo.neighborhood);
+      // Mahalle DB'de yoksa (Trabzon dışı iller) tembel-seed edip seçili hale getir.
+      if (!nb && geo.neighborhood) {
+        const ensured = await geoEnsureNeighborhood({
+          districtId: districtMatch.id,
+          name: geo.neighborhood,
+          lat: next.lat,
+          lng: next.lng,
+        });
+        if (ensured.ok) {
+          nb = ensured.data;
+          if (targetCityId && targetCityId !== bootstrapCityId) {
+            void queryClient.invalidateQueries({
+              queryKey: exploreKeys.geoDistricts(targetCityId),
+            });
+          } else {
+            void queryClient.invalidateQueries({ queryKey: exploreKeys.bootstrap });
+          }
+        }
+      }
+      if (nb) {
+        setNeighborhoodId(nb.id);
+      } else if (districtChanged) {
+        setNeighborhoodId(null);
+      }
+    } else if (cityChanged) {
+      // Şehir değişti ama ilçe eşleşmedi — eski ilçe/mahalle artık geçersiz.
+      setDistrictId(null);
+      setNeighborhoodId(null);
+    }
+
+    if (geo.street) {
+      suppressForwardRef.current = geo.street;
+      setAddressText(geo.street);
+    }
+  };
+
+  // Açık adres yazılırken harita iğnesi otomatik güncellenir (debounce).
+  useEffect(() => {
+    const text = addressText.trim();
+    if (text.length < 5) {
+      return;
+    }
+    if (text === suppressForwardRef.current) {
+      return;
+    }
+    suppressForwardRef.current = null;
+    const timer = setTimeout(() => {
+      const proximity =
+        district?.lat != null && district.lng != null
+          ? { lat: district.lat, lng: district.lng }
+          : city?.lat != null && city.lng != null
+            ? { lat: city.lat, lng: city.lng }
+            : null;
+      void (async () => {
+        const query = [text, district?.name, city?.name, 'Türkiye']
+          .filter((part): part is string => Boolean(part))
+          .join(', ');
+        const result = await searchPlaces(query, { proximity, limit: 1 });
+        const hit = result.ok ? result.data[0] : null;
+        if (!hit) {
+          return;
+        }
+        // Sonuç seçili il/ilçeden çok uzaktaysa yanlış eşleşmedir; işaretleme.
+        const anchor =
+          district?.lat != null && district.lng != null
+            ? { lat: district.lat, lng: district.lng }
+            : city?.lat != null && city.lng != null
+              ? { lat: city.lat, lng: city.lng }
+              : null;
+        if (
+          anchor &&
+          anchor.lat != null &&
+          anchor.lng != null &&
+          (Math.abs(hit.lat - anchor.lat) > 0.6 || Math.abs(hit.lng - anchor.lng) > 0.8)
+        ) {
+          return;
+        }
+        suppressForwardRef.current = text;
+        setPoint((current) =>
+          current &&
+          Math.abs(current.lat - hit.lat) < 0.0001 &&
+          Math.abs(current.lng - hit.lng) < 0.0001
+            ? current
+            : { lat: hit.lat, lng: hit.lng },
+        );
+      })();
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [addressText, district?.name, district?.lat, district?.lng, city?.name, city?.lat, city?.lng]);
+
   useEffect(() => {
     if (!existing.data || prefilled) return;
     const data = existing.data;
@@ -147,6 +329,7 @@ export default function RealEstateCreateScreen() {
     setPrice(String(Math.round(data.price_cents / 100)));
     setCurrency((data.currency as typeof currency) ?? 'TRY');
     setOwnerType(data.owner_type);
+    setCityId(data.city_id != null ? String(data.city_id) : null);
     setDistrictId(data.district_id);
     setNeighborhoodId(data.neighborhood_id);
     setAddressText(data.address_text ?? '');
@@ -243,8 +426,9 @@ export default function RealEstateCreateScreen() {
     if (title.trim().length < 5) return 'Başlık en az 5 karakter olmalı.';
     const cents = parsePriceToCents(price);
     if (cents == null || cents <= 0) return 'Geçerli bir fiyat gir.';
+    if (!effectiveCityId) return 'İl seç.';
     if (districtId == null) return 'İlçe seç.';
-    if (!point || !isInsideTrabzon(point)) return 'Trabzon sınırları içinde bir konum seç.';
+    if (!point || !isInsideTurkiye(point)) return 'Türkiye sınırları içinde bir konum seç.';
     if (media.length === 0 && forSubmit)
       return 'İlanı yayınlamak için en az bir fotoğraf ekle.';
     const gross = parseInteger(grossM2);
@@ -297,11 +481,14 @@ export default function RealEstateCreateScreen() {
   };
 
   const uploadAll = async (listingId: string, userId: string) => {
-    let added = 0;
-    for (let index = 0; index < media.length; index += 1) {
-      const item = media[index]!;
-      if (item.existing) continue;
-      setStage(`Medya yükleniyor ${index + 1}/${media.length}`);
+    const pending = media.filter((item) => !item.existing);
+    let completed = 0;
+    const tick = () => {
+      completed += 1;
+      setStage(`Medya yükleniyor ${completed}/${pending.length}`);
+    };
+
+    const uploadItem = async (item: MediaDraft, index: number) => {
       const uploaded = await uploadMedia({
         bucket: 'real-estate-media',
         folder: userId,
@@ -327,24 +514,41 @@ export default function RealEstateCreateScreen() {
           }
         }
       }
-      setStage(`Medya kaydediliyor ${index + 1}/${media.length}`);
       await addMedia.mutateAsync({
         listingId,
-        kind: uploaded.data.mediaType,
+        kind: uploaded.data.mediaType as 'image' | 'video',
         storagePath: uploaded.data.path,
         thumbPath,
         cover: index === coverIndex,
         sortOrder: index,
       });
-      added += 1;
-    }
+      tick();
+    };
+
+    // Sıralı yükleme yerine 3'lü havuz: N medyanın toplam süresi önemli ölçüde kısalır.
+    const POOL = 3;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < media.length) {
+        const index = cursor;
+        cursor += 1;
+        const item = media[index];
+        if (!item || item.existing) {
+          continue;
+        }
+        await uploadItem(item, index);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(POOL, Math.max(pending.length, 1)) }, () => worker()),
+    );
+
     if (coverIndex >= 0) {
       const cover = media[coverIndex];
       if (cover?.existing && !cover.existing.cover) {
         await setCover.mutateAsync(cover.existing.id);
       }
     }
-    void added;
   };
 
   const save = async (submit: boolean) => {
@@ -613,8 +817,14 @@ export default function RealEstateCreateScreen() {
 
       <FormSection
         title="3. Konum"
-        subtitle="İlan yalnızca Trabzon hizmet sınırları içinde oluşturulabilir."
+        subtitle="İlan Türkiye'nin her iline verilebilir; varsayılan Trabzon."
       >
+        <FieldButton
+          label="İl"
+          value={city?.name ?? 'İl seç'}
+          onPress={() => setCityOpen(true)}
+          disabled={busy}
+        />
         <View style={styles.row}>
           <View style={styles.flex}>
             <FieldButton
@@ -673,8 +883,8 @@ export default function RealEstateCreateScreen() {
             </AppText>
             <AppText variant="caption" color="textTertiary">
               {point
-                ? `${point.lat.toFixed(5)}, ${point.lng.toFixed(5)} · Trabzon sınırları içinde`
-                : `Trabzon · ${TRABZON_BOUNDS.south}–${TRABZON_BOUNDS.north} enlem aralığı`}
+                ? `${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`
+                : `${city?.name ?? 'Trabzon'} · haritadan yaklaşık konum seç`}
             </AppText>
           </View>
           <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
@@ -1117,6 +1327,21 @@ export default function RealEstateCreateScreen() {
       </View>
 
       <SelectSheet
+        visible={cityOpen}
+        title="İl seç"
+        options={(cities.data ?? []).map((item) => item.name)}
+        value={city?.name ?? null}
+        onClose={() => setCityOpen(false)}
+        onSelect={(value) => {
+          const match = cities.data?.find((item) => item.name === value);
+          setCityId(match?.id ?? null);
+          setDistrictId(null);
+          setNeighborhoodId(null);
+          setPoint(null);
+          setCityOpen(false);
+        }}
+      />
+      <SelectSheet
         visible={districtOpen}
         title="İlçe seç"
         options={districts.map((item) => item.name)}
@@ -1127,6 +1352,9 @@ export default function RealEstateCreateScreen() {
           setDistrictId(match?.id ?? null);
           setNeighborhoodId(null);
           setDistrictOpen(false);
+          if (match?.lat != null && match.lng != null) {
+            setPoint({ lat: match.lat, lng: match.lng });
+          }
         }}
       />
       <SelectSheet
@@ -1139,6 +1367,9 @@ export default function RealEstateCreateScreen() {
           const match = district?.neighborhoods.find((item) => item.name === value);
           setNeighborhoodId(match?.id ?? null);
           setNeighborhoodOpen(false);
+          if (match) {
+            void geocodeToPoint([match.name, district?.name, city?.name]);
+          }
         }}
       />
       <SelectSheet
@@ -1155,15 +1386,21 @@ export default function RealEstateCreateScreen() {
       />
       <LocationPickerModal
         visible={locationOpen}
+        bounds={TURKIYE_BOUNDS}
         initial={
           point ??
-          (district?.lat && district?.lng ? { lat: district.lat, lng: district.lng } : null)
+          (district?.lat && district?.lng
+            ? { lat: district.lat, lng: district.lng }
+            : city?.lat != null && city.lng != null
+              ? { lat: city.lat, lng: city.lng }
+              : null)
         }
         title="İlan konumunu belirle"
         onClose={() => setLocationOpen(false)}
         onConfirm={(next) => {
           setPoint(next);
           setLocationOpen(false);
+          void applyPointToAddress(next);
         }}
       />
     </Screen>

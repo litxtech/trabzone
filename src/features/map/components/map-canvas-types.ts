@@ -17,7 +17,16 @@ export type MapCanvasProps = {
   route?: LatLng[] | null;
   /** Çizilen arama alanı (kapalı polygon). */
   polygon?: LatLng[] | null;
+  /** Isı haritası daireleri — anonim yoğunluk hücreleri. */
+  heat?: { lat: number; lng: number; intensity: number }[] | null;
+  /**
+   * Aynı bölgede 3+ sosyal paylaşım: işaretlerin etrafında sıcak hale.
+   * Isı katmanından bağımsız her zaman çizilir.
+   */
+  hotspots?: { lat: number; lng: number; intensity: number; radius?: number }[] | null;
   userLocation?: LatLng | null;
+  /** Cihaz konum işaretinde mavi nokta yerine kullanıcı avatarı/isim baş harfi. */
+  selfAvatar?: { url?: string | null; label?: string | null } | null;
   dark: boolean;
   /** Alt panelin kapladığı alan; kamera merkezi buna göre kaydırılır. */
   bottomInset?: number;

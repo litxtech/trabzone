@@ -21,6 +21,8 @@ export type MarketListingCardProps = {
   layout?: 'grid' | 'feature' | 'row';
   width?: number;
   onPress: () => void;
+  /** Verilirse görsel alanı ayrıca kendi dokunuşuna sahip olur (hızlı önizleme). */
+  onPressImage?: () => void;
   onToggleFavorite?: () => void;
   favoritePending?: boolean;
   showStatus?: boolean;
@@ -33,6 +35,7 @@ export function MarketListingCard({
   layout = 'grid',
   width,
   onPress,
+  onPressImage,
   onToggleFavorite,
   favoritePending = false,
   showStatus = false,
@@ -81,7 +84,18 @@ export function MarketListingCard({
         },
       ]}
     >
-      <View
+      <Pressable
+        accessibilityRole="imagebutton"
+        accessibilityLabel={`${listing.title} görseli`}
+        disabled={!onPressImage}
+        onPress={
+          onPressImage
+            ? () => {
+                haptics.tap();
+                onPressImage();
+              }
+            : undefined
+        }
         style={[
           isGrid ? styles.gridMedia : isFeature ? styles.featureMedia : styles.rowMedia,
           { backgroundColor: theme.colors.surfaceMuted },
@@ -165,7 +179,7 @@ export function MarketListingCard({
             </AppText>
           </View>
         ) : null}
-      </View>
+      </Pressable>
 
       <View style={[styles.body, isGrid ? null : styles.wideBody]}>
         <AppText variant="bodyStrong" numberOfLines={isGrid ? 2 : 2}>

@@ -1,7 +1,6 @@
 import { addComment } from '@/features/comments/services/comment-service';
 import type { CommentContentType } from '@/features/comments/types';
 import { sendMessage } from '@/features/messaging/services/messaging-service';
-import { supabase } from '@/services/supabase/client';
 
 /**
  * Sistem bildirimi "Yanıtla" eyleminden gelen yanıtın hedefi.
@@ -29,23 +28,6 @@ function commentParamFromRoute(route: string | null): string | null {
   } catch {
     return match[1];
   }
-}
-
-/**
- * Maç bildirimi `entity_id` alanına fikstürün sayısal kimliğini yazar;
- * `comment_add` ise fikstürün uuid'sini bekler. İkisini burada eşleriz.
- */
-async function matchContentId(fixtureId: string): Promise<string | null> {
-  const numeric = Number(fixtureId);
-  if (!Number.isFinite(numeric)) {
-    return null;
-  }
-  const { data, error } = await supabase.rpc('sports_fixture_json', { p_id: numeric });
-  if (error || !data || typeof data !== 'object') {
-    return null;
-  }
-  const uid = (data as { uid?: unknown }).uid;
-  return typeof uid === 'string' && uid.length > 0 ? uid : null;
 }
 
 /**
@@ -86,13 +68,6 @@ export async function deliverPushReply(
 
       if (target.entityType === 'post' || target.entityType === 'reel') {
         contentType = target.entityType;
-      } else if (target.entityType === 'match') {
-        contentType = 'match';
-        const uid = await matchContentId(target.entityId);
-        if (!uid) {
-          return false;
-        }
-        contentId = uid;
       }
 
       if (!contentType) {

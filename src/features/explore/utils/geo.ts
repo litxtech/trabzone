@@ -6,6 +6,12 @@ import type { LatLng, Bbox } from '../types';
  */
 export const TRABZON_BOUNDS: Bbox = { west: 39.25, east: 40.47, south: 40.55, north: 41.25 };
 
+/**
+ * Türkiye geneli kaba sınırlar — sunucudaki `tz_in_turkiye_bbox` ile aynı.
+ * İlan konum seçimleri artık tüm illere açık.
+ */
+export const TURKIYE_BOUNDS: Bbox = { west: 25.5, east: 44.9, south: 35.8, north: 42.3 };
+
 export const MAP_MIN_ZOOM = 9;
 export const MAP_MAX_ZOOM = 19;
 
@@ -72,6 +78,15 @@ export function isInsideTrabzon(point: LatLng) {
     point.lat <= TRABZON_BOUNDS.north &&
     point.lng >= TRABZON_BOUNDS.west &&
     point.lng <= TRABZON_BOUNDS.east
+  );
+}
+
+export function isInsideTurkiye(point: LatLng) {
+  return (
+    point.lat >= TURKIYE_BOUNDS.south &&
+    point.lat <= TURKIYE_BOUNDS.north &&
+    point.lng >= TURKIYE_BOUNDS.west &&
+    point.lng <= TURKIYE_BOUNDS.east
   );
 }
 

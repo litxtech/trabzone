@@ -7,6 +7,8 @@ import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar, Button, IconButton } from '@/components/ui';
+import { FeatureDisabled } from '@/features/flags/components/FeatureDisabled';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { LiveChatOverlay } from '@/features/live/components/LiveChatOverlay';
 import { LiveElapsedText } from '@/features/live/components/LiveElapsedText';
 import { LiveReportSheet } from '@/features/live/components/LiveReportSheet';
@@ -229,6 +231,11 @@ export default function LiveViewerScreen() {
   );
 
   const ended = !stream.isLoading && (!stream.data || stream.data.status !== 'live');
+  const liveOn = useFeature('module.live');
+
+  if (!liveOn) {
+    return <FeatureDisabled title="Canlı Yayın" />;
+  }
 
   if (ended) {
     return (

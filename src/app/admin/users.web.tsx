@@ -39,6 +39,7 @@ import { formatPrice } from '@/features/marketplace/services/marketplace-service
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTr, formatRelativeTr } from '@/utils/date';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 const PAGE_SIZE = 25;
 
@@ -172,7 +173,7 @@ export default function AdminUsersScreen() {
                 {row.display_name || '—'}
               </AppText>
               {row.is_verified ? (
-                <Ionicons name="checkmark-circle" size={12} color="#3B82F6" />
+                <VerifiedBadge name="checkmark-circle" size={12} color="#3B82F6" />
               ) : null}
             </View>
             <AppText variant="caption" color="textTertiary" numberOfLines={1}>
@@ -823,7 +824,7 @@ function UserDetailBody({
           <View style={styles.nameRow}>
             <AppText variant="h3">{profile.display_name || profile.username}</AppText>
             {profile.is_verified ? (
-              <Ionicons name="checkmark-circle" size={16} color="#3B82F6" />
+              <VerifiedBadge name="checkmark-circle" size={16} color="#3B82F6" />
             ) : null}
           </View>
           <AppText variant="caption" color="textSecondary">

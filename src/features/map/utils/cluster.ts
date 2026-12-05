@@ -50,6 +50,8 @@ export function clusterPoints(points: MapPoint[], zoom: number): MapPoint[] {
       meta: {
         kinds,
         members: group.map((item) => ({ id: item.id, lat: item.lat, lng: item.lng })),
+        // Küme rozetinde önizleme olarak çizilen üye (en yenisi başta).
+        preview: first,
       },
     });
   }

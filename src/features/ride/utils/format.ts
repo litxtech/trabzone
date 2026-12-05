@@ -241,10 +241,3 @@ export function preferenceLabels(preferences: Record<string, unknown> | null | u
   if (preferences.music === 'none') labels.push('Müzik yok');
   return labels;
 }
-
-export function weekdayLabels(days: number[]): string {
-  const names = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
-  return days.map((day) => names[day - 1] ?? '').filter(Boolean).join(', ');
-}
-
-export const WEEKDAY_NAMES = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];

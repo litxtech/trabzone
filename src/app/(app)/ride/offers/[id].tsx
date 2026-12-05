@@ -1,12 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
+import { useRouter } from '@/utils/router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AppText, Avatar, Badge, Button, Card, IconButton, SelectSheet } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { MarketMediaViewer, type MarketMediaViewerItem } from '@/features/marketplace/components/MarketMediaViewer';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { availableSeatCount, normalizeSeatSelection, occupiedSeatSet } from '@/features/pricing';
@@ -171,7 +173,13 @@ export default function RideOfferDetailScreen() {
   const waitlistOffer = waitlistOffers.data?.find((item) => item.offer_id === offerId) ?? null;
   const isDriver = offer?.is_driver ?? false;
   const identityApproved = isIdentityVerified(profile.data);
-  const cardEnabled = config.data?.card_payments_enabled === true;
+  // `payments.card` bayrağı kapalıyken kart seçeneği tamamen gizlenir —
+  // ödeme kullanıcılar arasında yapılır; kapalı olduğu belli edilmez.
+  const paymentsOn = useFeature('payments.card');
+  const cardEnabled = paymentsOn && config.data?.card_payments_enabled === true;
+  // Bayrak kapanırsa seçili kart sessizce nakde düşer (state türetilir,
+  // kullanıcıya bir şey belli edilmez).
+  const effectivePayment = paymentsOn ? payment : 'cash';
   const vehiclePhotos = (offer?.vehicle.photo_paths ?? [])
     .map((path) => rideVehiclePhotoUrl(path))
     .filter((url): url is string => Boolean(url));
@@ -303,7 +311,7 @@ export default function RideOfferDetailScreen() {
         seats: effectiveSeats,
         pickupSeq: pickupSeqValue,
         dropoffSeq: dropoffSeqValue,
-        paymentMethod: payment,
+        paymentMethod: effectivePayment,
         note: note.trim() || null,
         passengers:
           effectiveSeats > 1
@@ -943,9 +951,9 @@ export default function RideOfferDetailScreen() {
         <View style={styles.block}>
           <RideSection title="Ödeme" subtitle="Kart verisi uygulama veritabanında saklanmaz.">
             <View style={styles.payRow}>
-              {(['cash', 'card'] as const).map((method) => {
+              {(paymentsOn ? (['cash', 'card'] as const) : (['cash'] as const)).map((method) => {
                 const disabled = method === 'card' && !cardEnabled;
-                const active = payment === method;
+                const active = effectivePayment === method;
                 return (
                   <Pressable
                     key={method}
@@ -1009,7 +1017,7 @@ export default function RideOfferDetailScreen() {
                 </AppText>
                 <AppText variant="h2">{formatMoney(total, offer.currency)}</AppText>
               </View>
-              <Badge label={payment === 'cash' ? 'Yolculukta ödeme' : 'Kartla'} tone="primary" />
+              <Badge label={effectivePayment === 'cash' ? 'Yolculukta ödeme' : 'Kartla'} tone="primary" />
             </View>
             {error ? (
               <AppText variant="caption" color="danger">

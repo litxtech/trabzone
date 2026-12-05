@@ -1,3 +1,4 @@
+import { logProfileView } from '@/features/account-activity/services/account-activity-service';
 import { appError } from '@/services/errors';
 import { supabase } from '@/services/supabase/client';
 import type { ProfileLink } from '@/features/profile/services/profile-service';
@@ -197,7 +198,13 @@ export async function fetchProfileView(username: string): Promise<Result<Profile
   }
 
   const rows = Array.isArray(data) ? (data as ProfileView[]) : [];
-  return ok(rows[0] ?? null);
+  const profile = rows[0] ?? null;
+  // Başkasının profili görüntülendiğinde işlem geçmişine düş —
+  // "kimi gezdim" PDF/geçmiş sorgusunun kaynağı. Kendi profil sayılmaz.
+  if (profile && !profile.is_me) {
+    logProfileView(profile.username ?? username);
+  }
+  return ok(profile);
 }
 
 export type ConnectionItem = {
@@ -423,4 +430,47 @@ export async function fetchBlockedUsers(): Promise<Result<BlockedUser[]>> {
 
   const payload = data as { items?: BlockedUser[] } | null;
   return ok(payload?.items ?? []);
+}
+
+/** Profil önizlemesinde ve öneri kartlarında gösterilen ortak arkadaş. */
+export type MutualConnection = {
+  user_id: string;
+  username: string;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  city: string | null;
+  is_verified: boolean;
+  is_supporter?: boolean;
+  is_founder?: boolean;
+};
+
+export type MutualConnectionsResult = {
+  count: number;
+  items: MutualConnection[];
+};
+
+/**
+ * İki hesap arasındaki ortak arkadaşlar (viewer ve hedefle 'accepted'
+ * arkadaşlığı olan kullanıcılar). Profil ekranındaki avatar yığınalı
+ * önizleme ve dokununca açılan tam liste aynı RPC'yi kullanır.
+ */
+export async function fetchMutualConnections(
+  targetUserId: string,
+  limit = 12,
+): Promise<Result<MutualConnectionsResult>> {
+  const { data, error } = await supabase.rpc('mutual_connections', {
+    p_target: targetUserId,
+    p_limit: limit,
+  });
+
+  if (error) {
+    return fail(appError('network'));
+  }
+
+  const payload = (data ?? {}) as { count?: number; items?: MutualConnection[] };
+  return ok({
+    count: typeof payload.count === 'number' ? payload.count : 0,
+    items: payload.items ?? [],
+  });
 }

@@ -1030,7 +1030,12 @@ function loadFFmpegKit(): Promise<FFmpegKitModule | null> {
  *
  * Çıktı cache'e `trim-*.mp4` olarak yazılır; `-ss/-to` girdi tarafında
  * verildiği için sadece gerekli segment decode edilir, ses AAC 128k ile
- * yeniden kodlanır. Başarısızlıkta veya ffmpeg-kit yokluğunda `null`
+ * yeniden kodlanır. Görüntü kodlayıcı olarak `mpeg4` kullanılır:
+ * `libx264` GPL lisanslı olduğundan pakete dahil değildir (iOS
+ * `ffmpeg-kit-ios-https`, Android `ffmpeg-kit-16kb` varyantlarında
+ * yok) ve komut "Unknown encoder" ile düşerdi. `mpeg4` her
+ * ffmpeg-kit varyantında bulunur.
+ * Başarısızlıkta veya ffmpeg-kit yokluğunda `null`
  * döner — çağıran taraf orijinal dosyayla devam edebilir.
  */
 export async function trimVideo(
@@ -1058,11 +1063,9 @@ export async function trimVideo(
         '-i',
         input,
         '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-crf',
-        '23',
+        'mpeg4',
+        '-q:v',
+        '4',
         '-c:a',
         'aac',
         '-b:a',
@@ -1074,6 +1077,13 @@ export async function trimVideo(
     );
     const returnCode = await session.getReturnCode();
     if (!returnCode || !returnCode.isValueSuccess()) {
+      // Neden başarısız olduğu görünür kalsın: codec eksikliği, bozuk
+      // girdi vb. ayrıt etmek için çıktının son kısmı loglanır.
+      const output = await session.getOutput().catch(() => '');
+      console.warn('[video] kırpma başarısız', {
+        code: returnCode?.getValue?.() ?? null,
+        tail: typeof output === 'string' ? output.slice(-400) : '',
+      });
       return null;
     }
     const info = await fs.getInfoAsync(output);

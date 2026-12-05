@@ -1,6 +1,11 @@
 import { Platform } from 'react-native';
 
-export type ShareCardExportOutcome = 'shared' | 'saved' | 'downloaded' | 'failed';
+export type ShareCardExportOutcome =
+  | 'shared'
+  | 'saved'
+  | 'downloaded'
+  | 'dismissed'
+  | 'failed';
 
 function fileNameFor(formatLabel: string): string {
   const slug = formatLabel.toLocaleLowerCase('tr-TR').replace(/[^a-z0-9]+/gi, '-');
@@ -51,7 +56,8 @@ export async function shareCardPng(input: {
       webDownload(blob, fileName);
       return 'downloaded';
     } catch (error) {
-      return (error as { name?: string })?.name === 'AbortError' ? 'shared' : 'failed';
+      // AbortError: kullanıcı paylaşım penceresini kapattı — başarı sayılmaz.
+      return (error as { name?: string })?.name === 'AbortError' ? 'dismissed' : 'failed';
     }
   }
 

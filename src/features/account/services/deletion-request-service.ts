@@ -125,3 +125,146 @@ export async function adminUpdateDeletionRequest(input: {
  * personel çağırabilir.
  */
 export { executeDeletionRequest } from './account-deletion-service';
+
+export type DeletedAccountArchive = {
+  user_id: string;
+  email: string | null;
+  username: string | null;
+  display_name: string | null;
+  avatar_path: string | null;
+  registered_at: string | null;
+  archived_at: string;
+  restored_at: string | null;
+  age_seconds: number | null;
+  stats: DeletedAccountStats | null;
+  auth_exists: boolean;
+  profile_exists: boolean;
+};
+
+export type DeletedAccountStats = {
+  posts?: number;
+  reels?: number;
+  stories?: number;
+  marketplace_listings?: number;
+  real_estate_listings?: number;
+  messages?: number;
+  conversations?: number;
+  last_message?: { body: string | null; at: string; peer: string | null };
+  recent_activity?: { type: string; category: string | null; at: string }[];
+  earnings?: {
+    orders_as_seller?: number;
+    orders_total_cents?: number;
+    refunded_cents?: number;
+    premium_payments?: number;
+    premium_total_cents?: number;
+  };
+};
+
+export type DeletedAccountDetail = DeletedAccountArchive & {
+  phone: string | null;
+  bio: string | null;
+  city: string | null;
+  is_verified: boolean | null;
+  followers_count: number | null;
+  following_count: number | null;
+  posts_count: number | null;
+  last_sign_in_at: string | null;
+  requests: {
+    request_no: number | null;
+    reference_code: string | null;
+    status: string;
+    requested_via: string | null;
+    reason: string | null;
+    requested_at: string;
+    completed_at: string | null;
+    auth_deleted_at: string | null;
+    db_purged_at: string | null;
+  }[];
+  audit: { action: string; at: string; metadata: unknown }[];
+};
+
+export type UserIdentities = {
+  user_id: string;
+  email: string | null;
+  email_confirmed_at: string | null;
+  last_sign_in_at: string | null;
+  identities: {
+    id: string;
+    provider: string;
+    email: string | null;
+    created_at: string;
+    last_sign_in_at: string | null;
+  }[];
+};
+
+export async function adminDeletedAccountsList(input: {
+  search?: string | null;
+  limit?: number;
+}): Promise<Result<DeletedAccountArchive[]>> {
+  const { data, error } = await supabase.rpc('admin_deleted_accounts_list', {
+    p_search: input.search?.trim() || null,
+    p_limit: input.limit ?? 100,
+  });
+  if (error) {
+    return fail(appError('unknown', 'Silinen hesaplar yüklenemedi.'));
+  }
+  return ok((data as unknown as DeletedAccountArchive[]) ?? []);
+}
+
+export async function adminDeletedAccountDetail(userId: string): Promise<Result<DeletedAccountDetail>> {
+  const { data, error } = await supabase.rpc('admin_deleted_account_detail', {
+    p_user_id: userId,
+  });
+  if (error) {
+    return fail(appError('unknown', 'Hesap dosyası yüklenemedi.'));
+  }
+  return ok(data as unknown as DeletedAccountDetail);
+}
+
+export async function adminAccountRestore(userId: string): Promise<Result<{ restored: boolean; reason?: string }>> {
+  const { data, error } = await supabase.rpc('admin_account_restore', {
+    p_user_id: userId,
+  });
+  if (error) {
+    return fail(appError('unknown', error.message || 'Hesap geri yüklenemedi.'));
+  }
+  return ok(data as unknown as { restored: boolean; reason?: string });
+}
+
+export async function adminUserIdentities(userId: string): Promise<Result<UserIdentities>> {
+  const { data, error } = await supabase.rpc('admin_user_identities', {
+    p_user_id: userId,
+  });
+  if (error) {
+    return fail(appError('unknown', 'Kimlik bilgileri yüklenemedi.'));
+  }
+  return ok(data as unknown as UserIdentities);
+}
+
+export async function adminUserEmailSet(input: {
+  userId: string;
+  email: string;
+}): Promise<Result<{ email: string }>> {
+  const { data, error } = await supabase.rpc('admin_user_email_set', {
+    p_user_id: input.userId,
+    p_email: input.email,
+  });
+  if (error) {
+    return fail(appError('unknown', error.message || 'E-posta güncellenemedi.'));
+  }
+  return ok(data as unknown as { email: string });
+}
+
+export async function adminUserUnlinkIdentity(input: {
+  userId: string;
+  identityId: string;
+}): Promise<Result<unknown>> {
+  const { data, error } = await supabase.rpc('admin_user_unlink_identity', {
+    p_user_id: input.userId,
+    p_identity_id: input.identityId,
+  });
+  if (error) {
+    return fail(appError('unknown', error.message || 'Kimlik kaldırılamadı.'));
+  }
+  return ok(data);
+}

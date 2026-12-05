@@ -64,6 +64,20 @@ function guardedReplace(...args: PushArgs) {
 }
 
 /**
+ * `router.back()` yigin bossa `GO_BACK` aksiyonu karsilanamaz ve expo-router
+ * geliştirme uyarisi basar; kullanici bosta kalir. Bu durum derin baglantiyla
+ * dogrudan acilan detay ekranlarinda (paylasim linki, bildirim) olusur. Bos
+ * yığında ana akisa dusulur.
+ */
+function guardedBack() {
+  if (expoRouter.canGoBack()) {
+    expoRouter.back();
+  } else {
+    expoRouter.replace('/feed' as never);
+  }
+}
+
+/**
  * `expo-router`'in `useRouter` karsiligi; `push` / `navigate` / `replace`
  * cagrilari tekrar korumasindan gecer, diger tum metotlar aynen calisir.
  */
@@ -76,6 +90,7 @@ export function useRouter() {
       push: guardedPush,
       navigate: guardedNavigate,
       replace: guardedReplace,
+      back: guardedBack,
     }),
     [base],
   );
@@ -87,6 +102,7 @@ export const router = {
   push: guardedPush,
   navigate: guardedNavigate,
   replace: guardedReplace,
+  back: guardedBack,
 } as typeof expoRouter;
 
 export type { Href };

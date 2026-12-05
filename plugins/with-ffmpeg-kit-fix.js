@@ -18,14 +18,19 @@
 //     `com.arthenica:ffmpeg-kit-https` modulu, Maven Central'da yayinda
 //     olan ve ayni `com.arthenica.ffmpegkit.*` Java API'sini tasiyan
 //     `com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1` ile degistirilir.
+const fs = require('fs');
+const path = require('path');
 const {
   createRunOncePlugin,
+  withDangerousMod,
   withPodfile,
   withProjectBuildGradle,
 } = require('expo/config-plugins');
 
 const IOS_PATCH_TAG = 'trabzone-ffmpeg-kit-ios-mirror';
+const IOS_BITCODE_TAG = 'trabzone-ffmpeg-kit-ios-bitcode-strip';
 const ANDROID_PATCH_TAG = 'trabzone-ffmpeg-kit-android-substitution';
+const ANDROID_SDK_TAG = 'trabzone-ffmpeg-kit-android-sdk33';
 
 const podfilePatch = `
 # ${IOS_PATCH_TAG}
@@ -61,6 +66,26 @@ rescue => e
 end
 `;
 
+const podfileBitcodeStrip = `
+# ${IOS_BITCODE_TAG}
+# ffmpeg-kit v6 xcframework'leri bitcode iceriyor; Apple arsivleri
+# ITMS-90482 ile reddediyor (bitcode destegi kaldirildi). Pod kurulumu
+# bittikten sonra framework ikililerinden bitcode bolumlerini kazirir;
+# cerceveler embed asamasinda zaten yeniden imzalandigi icin guvenlidir.
+post_integrate do |installer|
+  ffmpeg_bitcode_names = %w[
+    ffmpegkit libavcodec libavdevice libavfilter
+    libavformat libavutil libswresample libswscale
+  ]
+  ffmpeg_bitcode_names.each do |name|
+    Dir.glob("#{installer.sandbox.root}/**/#{name}.framework/#{name}").each do |bin|
+      ok = system('xcrun', 'bitcode_strip', '-r', bin, '-o', bin)
+      Pod::UI.puts "[${IOS_BITCODE_TAG}] #{File.basename(File.dirname(bin))}: #{ok ? 'bitcode temizlendi' : 'atlandi'}"
+    end
+  end
+end
+`;
+
 const gradlePatch = `
 // ${ANDROID_PATCH_TAG}
 // ffmpeg-kit Android AAR'i Maven Central'dan kaldirildi. Ayni
@@ -77,9 +102,40 @@ allprojects {
 `;
 
 function withFFmpegKitFix(config) {
+  config = withDangerousMod(config, [
+    'android',
+    (cfg) => {
+      const gradlePath = path.join(
+        cfg.modRequest.projectRoot,
+        'node_modules',
+        'ffmpeg-kit-react-native',
+        'android',
+        'build.gradle',
+      );
+      if (fs.existsSync(gradlePath)) {
+        let contents = fs.readFileSync(gradlePath, 'utf8');
+        if (!contents.includes(ANDROID_SDK_TAG)) {
+          contents = `// ${ANDROID_SDK_TAG}: sdk 33 sabitleri kaldırıldı\n${contents}`
+            .replace(
+              'compileSdkVersion 33',
+              "compileSdkVersion (safeExtGet('compileSdkVersion', '34') as int)",
+            )
+            .replace(
+              'targetSdkVersion 33',
+              "targetSdkVersion (safeExtGet('targetSdkVersion', '33') as int)",
+            );
+          fs.writeFileSync(gradlePath, contents);
+        }
+      }
+      return cfg;
+    },
+  ]);
   config = withPodfile(config, (cfg) => {
     if (!cfg.modResults.contents.includes(IOS_PATCH_TAG)) {
       cfg.modResults.contents += podfilePatch;
+    }
+    if (!cfg.modResults.contents.includes(IOS_BITCODE_TAG)) {
+      cfg.modResults.contents += podfileBitcodeStrip;
     }
     return cfg;
   });

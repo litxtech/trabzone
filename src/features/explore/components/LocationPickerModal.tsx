@@ -11,7 +11,7 @@ import type { MapCamera } from '@/features/map/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
-import type { LatLng } from '../types';
+import type { Bbox, LatLng } from '../types';
 import { TRABZON_BOUNDS } from '../utils/geo';
 
 type Props = {
@@ -19,6 +19,8 @@ type Props = {
   initial: LatLng | null;
   title?: string;
   confirmLabel?: string;
+  /** Seçilebilir alan sınırı; varsayılan Trabzon hizmet bölgesi. */
+  bounds?: Bbox;
   /** Başka bir modal içinden açılırken iç içe Modal yerine tam ekran katman kullanır. */
   embedded?: boolean;
   onClose: () => void;
@@ -37,6 +39,7 @@ export function LocationPickerModal({
   initial,
   title = 'Konumu belirle',
   confirmLabel = 'Bu konumu kullan',
+  bounds = TRABZON_BOUNDS,
   embedded = false,
   onClose,
   onConfirm,
@@ -48,13 +51,16 @@ export function LocationPickerModal({
   const [locating, setLocating] = useState(false);
   const [focus, setFocus] = useState<{ camera: MapCamera; nonce: number } | null>(null);
 
-  const update = useCallback((next: MapCamera) => {
-    setCamera({
-      lat: clamp(next.lat, TRABZON_BOUNDS.south, TRABZON_BOUNDS.north),
-      lng: clamp(next.lng, TRABZON_BOUNDS.west, TRABZON_BOUNDS.east),
-      zoom: next.zoom,
-    });
-  }, []);
+  const update = useCallback(
+    (next: MapCamera) => {
+      setCamera({
+        lat: clamp(next.lat, bounds.south, bounds.north),
+        lng: clamp(next.lng, bounds.west, bounds.east),
+        zoom: next.zoom,
+      });
+    },
+    [bounds],
+  );
 
   const locateMe = async () => {
     setLocating(true);
@@ -70,10 +76,10 @@ export function LocationPickerModal({
       const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       const next: MapCamera = { lat: current.coords.latitude, lng: current.coords.longitude, zoom: 16.4 };
       if (
-        next.lat < TRABZON_BOUNDS.south ||
-        next.lat > TRABZON_BOUNDS.north ||
-        next.lng < TRABZON_BOUNDS.west ||
-        next.lng > TRABZON_BOUNDS.east
+        next.lat < bounds.south ||
+        next.lat > bounds.north ||
+        next.lng < bounds.west ||
+        next.lng > bounds.east
       ) {
         Alert.alert(
           'Hizmet bölgesi dışındasın',

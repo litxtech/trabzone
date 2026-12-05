@@ -13,6 +13,7 @@ import type { BlockedUser } from '@/features/profile/services/social-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 export default function BlockedUsersScreen() {
   const { theme } = useTheme();
@@ -202,7 +203,7 @@ function BlockedRow({
             {name}
           </AppText>
           {person.is_verified ? (
-            <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+            <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
           ) : null}
         </View>
         <AppText variant="caption" color="textTertiary" numberOfLines={1}>

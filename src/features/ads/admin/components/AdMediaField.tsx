@@ -116,7 +116,7 @@ export function AdMediaField({
       await register.mutateAsync({
         url: result.data.publicUrl,
         storagePath: result.data.path,
-        mediaType: result.data.mediaType,
+        mediaType: result.data.mediaType as 'image' | 'video',
         variant,
         width: result.data.width,
         height: result.data.height,

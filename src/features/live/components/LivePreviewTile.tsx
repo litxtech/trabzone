@@ -23,12 +23,19 @@ const TILE_HEIGHT = 208;
 export function LivePreviewTile({
   stream,
   onPress,
+  enabled = true,
 }: {
   stream: LiveStreamCard;
   onPress: () => void;
+  /**
+   * Ekran odakta değilken false verilir: LiveKit odası ve video kod
+   * çözümü tamamen kapanır (arka planda çalışan WebRTC en büyük ısınma
+   * kaynağıydı); avatar geri düşüşü görünür kalır, odakta yeniden bağlanır.
+   */
+  enabled?: boolean;
 }) {
   const { theme } = useTheme();
-  const token = useLiveStreamToken(stream.id, true);
+  const token = useLiveStreamToken(stream.id, enabled);
   const [, setMedia] = useState<LiveMediaState>(INITIAL_LIVE_MEDIA_STATE);
 
   const hostName =
@@ -59,7 +66,7 @@ export function LivePreviewTile({
       <View style={[StyleSheet.absoluteFill, styles.fallback]} pointerEvents="none">
         <Avatar uri={avatarUrl} name={hostName} size={56} />
       </View>
-      {token.data ? (
+      {enabled && token.data ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <LiveRoomMedia
             serverUrl={token.data.url}

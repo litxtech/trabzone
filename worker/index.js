@@ -18,7 +18,6 @@ import apiBlog from '../api/blog.js';
 import apiHub from '../api/hub.js';
 import apiListing from '../api/listing.js';
 import apiLiveNews from '../api/live-news.js';
-import apiMatch from '../api/match.js';
 import apiNews from '../api/news.js';
 import apiNewsLink from '../api/news-link.js';
 import apiPharmacy from '../api/pharmacy.js';
@@ -39,7 +38,6 @@ const API_HANDLERS = {
   hub: apiHub,
   listing: apiListing,
   'live-news': apiLiveNews,
-  match: apiMatch,
   news: apiNews,
   'news-link': apiNewsLink,
   pharmacy: apiPharmacy,

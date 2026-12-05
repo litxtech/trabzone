@@ -6,10 +6,25 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
 import { MAP_DENSITY_LIST, MAP_LAYER_LIST, MAP_LAYER_INDEX } from '../constants';
+import type { MapChromeKey } from '../hooks/use-map-ui';
 import { hasMapboxToken } from '../services/map-service';
 import type { MapDensity, MapLayerKey } from '../types';
 import { toneColor } from '../utils/map-theme';
 import { MapSheet } from './MapSheet';
+
+const CHROME_ITEMS: {
+  key: MapChromeKey;
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  hint: string;
+}[] = [
+  { key: 'header', icon: 'menu-outline', label: 'Üst başlık', hint: 'Geri, atlas ve gizlilik düğmeleri' },
+  { key: 'search', icon: 'search-outline', label: 'Arama çubuğu', hint: 'Şehir ve mekân araması' },
+  { key: 'chips', icon: 'albums-outline', label: 'Mod ve kategori çipleri', hint: 'Sosyal / Keşfet / dönem filtreleri' },
+  { key: 'controls', icon: 'apps-outline', label: 'Harita butonları', hint: 'Sağdaki yüzen kontrol sütunu' },
+  { key: 'panel', icon: 'albums-outline', label: 'Alt panel', hint: 'İşletme ve keşif kartları listesi' },
+  { key: 'visibility', icon: 'eye-outline', label: '"Görünüyorsun" göstergesi', hint: 'Konum paylaşımı açıkken üstteki bilgi hapı' },
+];
 
 const PROVIDER =
   Platform.OS === 'ios'
@@ -26,6 +41,8 @@ export function MapLayersSheet({
   onToggle,
   onDensity,
   hiddenLayers,
+  chrome,
+  onToggleChrome,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -35,6 +52,9 @@ export function MapLayersSheet({
   onDensity: (density: MapDensity) => void;
   /** Yönetici bayrağıyla kapatılan katmanlar listede hiç görünmez. */
   hiddenLayers?: MapLayerKey[];
+  /** Harita üstü arayüz öğelerinin görünürlüğü (başlık, arama, panel…). */
+  chrome?: Record<MapChromeKey, boolean>;
+  onToggleChrome?: (key: MapChromeKey) => void;
 }) {
   const { theme } = useTheme();
   const tokenReady = hasMapboxToken();
@@ -77,6 +97,37 @@ export function MapLayersSheet({
           );
         })}
       </View>
+
+      {chrome && onToggleChrome ? (
+        <View style={styles.section}>
+          <AppText variant="label" color="textSecondary">
+            Harita üstü öğeler
+          </AppText>
+          {CHROME_ITEMS.map((item) => (
+            <View key={item.key} style={[styles.row, { borderColor: theme.colors.divider }]}>
+              <View style={[styles.icon, { backgroundColor: theme.colors.surfaceMuted }]}>
+                <Ionicons name={item.icon} size={17} color={theme.colors.textSecondary} />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="body">{item.label}</AppText>
+                <AppText variant="caption" color="textTertiary">
+                  {item.hint}
+                </AppText>
+              </View>
+              <Switch
+                accessibilityLabel={`${item.label} gösterimi`}
+                value={chrome[item.key] !== false}
+                onValueChange={() => {
+                  haptics.tap();
+                  onToggleChrome(item.key);
+                }}
+                trackColor={{ false: theme.colors.surfaceMuted, true: theme.colors.primary }}
+                thumbColor={theme.colors.surface}
+              />
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       <View style={styles.section}>
         <AppText variant="label" color="textSecondary">

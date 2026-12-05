@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
 
 import { AppText } from '@/components/ui';
+import { useScreenActive } from '@/hooks/use-screen-active';
 
 function formatElapsed(totalSeconds: number): string {
   const total = Math.max(0, Math.floor(totalSeconds));
@@ -25,11 +26,18 @@ export const LiveElapsedText = memo(function LiveElapsedText({
   color?: string;
 }) {
   const [now, setNow] = useState(() => Date.now());
+  // Ekran arkasındayken saniyelik tik boşa çalışmasın; dönüşte tek
+  // render'da güncel süreyle devam eder.
+  const screenActive = useScreenActive();
 
   useEffect(() => {
+    if (!screenActive) {
+      return;
+    }
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [screenActive]);
 
   const start = startedAt ? new Date(startedAt).getTime() : NaN;
   if (!startedAt || Number.isNaN(start)) {

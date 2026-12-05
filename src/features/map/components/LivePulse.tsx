@@ -8,6 +8,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { useScreenActive } from '@/hooks/use-screen-active';
+
 /**
  * "Şu an aktif" işaretlerinin arkasında dönen canlı halka.
  * Arkadaş konum paylaşımları gibi gerçek zamanlı noktaları cansız
@@ -22,9 +24,14 @@ export function LivePulse({
   size?: number;
   style?: StyleProp<ViewStyle>;
 }) {
+  const active = useScreenActive();
   const progress = useSharedValue(0);
 
   useEffect(() => {
+    if (!active) {
+      progress.set(0);
+      return;
+    }
     progress.set(
       withRepeat(
         withTiming(1, { duration: 1800, easing: Easing.out(Easing.quad) }),
@@ -32,7 +39,7 @@ export function LivePulse({
         false,
       ),
     );
-  }, [progress]);
+  }, [progress, active]);
 
   const ringStyle = useAnimatedStyle(() => ({
     opacity: 0.55 * (1 - progress.get()),

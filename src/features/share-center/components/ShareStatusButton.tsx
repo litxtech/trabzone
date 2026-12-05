@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { AppText } from '@/components/ui';
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useReduceMotion } from '@/perf/use-reduce-motion';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -44,8 +45,9 @@ export const ShareStatusButton = memo(function ShareStatusButton() {
   const visible = activeCount > 0 || failedCount > 0 || recentFinished;
 
   const pulse = useSharedValue(1);
+  const screenActive = useScreenActive();
   useEffect(() => {
-    if (reduceMotion || activeCount === 0) {
+    if (reduceMotion || activeCount === 0 || !screenActive) {
       pulse.value = withTiming(1, { duration: 150 });
       return;
     }
@@ -54,7 +56,7 @@ export const ShareStatusButton = memo(function ShareStatusButton() {
       -1,
       true,
     );
-  }, [activeCount, pulse, reduceMotion]);
+  }, [activeCount, pulse, reduceMotion, screenActive]);
   const pulseStyle = useAnimatedStyle(() => ({ opacity: pulse.value }));
 
   if (!visible) {

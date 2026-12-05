@@ -1,12 +1,20 @@
 import { Tabs } from 'expo-router/js-tabs';
 import { usePathname } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo } from 'react';
 import { View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 
 import { AppTabBar } from '@/components/navigation/AppTabBar';
-import { useTabSwipeBlocked } from '@/features/navigation/tab-swipe';
+import {
+  claimTabSwipeNav,
+  TAB_SWIPE_DISTANCE,
+  TAB_SWIPE_VELOCITY,
+  useTabSwipeBlocked,
+} from '@/features/navigation/tab-swipe';
+import { prefetchCommunityFeed } from '@/features/community/hooks/use-community';
+import { prefetchExploreFeed } from '@/features/feed/hooks/use-feed';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { prefetchReelsFeed } from '@/features/reels/hooks/use-reels';
 import { useKeyboard } from '@/providers/keyboard';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -15,42 +23,43 @@ import { useRouter } from '@/utils/router';
 
 /**
  * Yatay kaydırarak sekme geçişi. Oluştur (+) bir sekme değildir; gerçek
- * sıra: Akış → Buradayım → Reels → Profil.
+ * sıra: Akış → Keşfet → Reels → Profil.
  */
-const SWIPE_ORDER = ['feed', 'checkin', 'reels', 'profile'] as const;
-/** Bu mesafe altında bırakılan hareket mevcut sekmede kalır. */
-const SWIPE_DISTANCE = 56;
-/** Kısa ama hızlı fiske hareketleri de sekme değiştirir. */
-const SWIPE_VELOCITY = 650;
-/** Art arda swipe'larda navigasyonlar çakışmasın diye kısa bekleme. */
-const SWIPE_COOLDOWN_MS = 350;
+const SWIPE_ORDER = ['feed', 'discover', 'reels', 'profile'] as const;
 
 export default function TabsLayout() {
   const { theme } = useTheme();
   const router = useRouter();
   const pathname = usePathname();
-  const rawSwipeBlocked = useTabSwipeBlocked();
   const { isVisible: keyboardVisible } = useKeyboard();
-  // Son başarılı sekme geçişinin zamanı: art arda hızlı swipe'larda her
-  // jestin ayrı navigasyon üretmesini engeller.
-  const lastSwipeNavAt = useRef(0);
   const queryClient = useQueryClient();
 
   // Reels akışı uygulama açılır açılmaz arka planda ısıtılır: Reels sekmesine
   // basıldığında veri hazır olur, yükleniyor ekranı görünmez (Instagram gibi).
   useEffect(() => {
     void prefetchReelsFeed(queryClient);
+    // Keşfet sekmesi 'popular' akışını kullanır; aynı sebeple ısıtılır.
+    void prefetchExploreFeed(queryClient);
   }, [queryClient]);
+
+  // Topluluk Masası da aynı şekilde ısıtılır: menüden ilk girişte akış
+  // önbellekten anında boyanır.
+  const communityOn = useFeature('module.community');
+  useEffect(() => {
+    if (communityOn) {
+      void prefetchCommunityFeed(queryClient);
+    }
+  }, [communityOn, queryClient]);
 
   // Itinlenmiş ekranlar (post detayı vb.) bu ağacın dışındadır; burada
   // pathname yalnızca sekme yollarından biridir.
   const current = `/${pathname.split('/').filter(Boolean).pop() ?? 'feed'}`;
 
-  // Harita swipe kilidi yalnızca Buradayım sekmesindeyken anlamlıdır:
-  // kullanıcı haritayı açık bırakıp başka sekmeye geçtiğinde checkin
-  // ekranı freezeOnBlur ile donuk kalır ve `blocked` bayrağı hiç düşmezdi;
-  // bu koşul bayrağın diğer sekmeleri kilitlemesini engeller.
-  const swipeBlocked = rawSwipeBlocked && current === '/checkin';
+  // Sekme swipe'ını kapatan yüzeyler: Buradayım haritası (stack'e itilir,
+  // kapalıyken jest zaten buraya ulaşmaz; sökülünce bayrak temizlenir) ve
+  // Keşfet tam ekran görüntüleyicisi (yatay galerisi sekme geçişiyle
+  // çakışmasın diye açıkken kilitler).
+  const swipeBlocked = useTabSwipeBlocked();
 
   /**
    * Sekme pan'ı (RNGH 3 hook API): net yatay hareket şart, dikey baskınlıkta
@@ -78,23 +87,18 @@ export default function TabsLayout() {
           return;
         }
         const dir =
-          event.translationX <= -SWIPE_DISTANCE || event.velocityX <= -SWIPE_VELOCITY
+          event.translationX <= -TAB_SWIPE_DISTANCE || event.velocityX <= -TAB_SWIPE_VELOCITY
             ? 1
-            : event.translationX >= SWIPE_DISTANCE || event.velocityX >= SWIPE_VELOCITY
+            : event.translationX >= TAB_SWIPE_DISTANCE || event.velocityX >= TAB_SWIPE_VELOCITY
               ? -1
               : 0;
         if (!dir) {
           return;
         }
         const target = SWIPE_ORDER[index + dir];
-        if (!target) {
+        if (!target || !claimTabSwipeNav()) {
           return;
         }
-        const now = Date.now();
-        if (now - lastSwipeNavAt.current < SWIPE_COOLDOWN_MS) {
-          return;
-        }
-        lastSwipeNavAt.current = now;
         haptics.selection();
         router.navigate(`/${target}` as never);
       },
@@ -117,27 +121,30 @@ export default function TabsLayout() {
             animation: 'shift',
             lazy: true,
             /**
-             * Odakta olmayan sekmenin React agaci dondurulur.
+             * NOT: expo-router'ın js-tabs'ı `freezeOnBlur`'u yok sayar
+             * (ScreenFallback'de `freezeOnBlur: false` sabittir) — odak dışı
+             * sekmenin React ağacı dondurulmaz, interval'lar/realtime/
+             * sonsuz animasyonlar çalışmaya devam eder. Bu yüzden arka plan
+             * işleri `useScreenActive` bayrağına bağlanır; bu seçenek yalnızca
+             * gelecekte native Tabs'a geçilirse etkili olur diye duruyor.
              *
-             * Android'de bu belirgin bir fark yaratir: arka planda kalan sekme
-             * (acilmis profil/market listeleri, akistaki 20+ kart) React Query
-             * guncellemelerinde hala yeniden ciziliyordu. JS is parcacigi ana
-             * sekmede kaydirma ile paylasildigi icin bu, dogrudan kare dusmesi ve
-             * titreme olarak gorunuyordu. Dondurulan ekran state'ini korur; geri
-             * donuldugunde tek seferde guncel haliyle cizilir (yeniden yukleme yok).
+             * Android'de arka planda kalan sekme (acilmis profil/market
+             * listeleri, akistaki 20+ kart) React Query guncellemelerinde hala
+             * yeniden ciziliyordu. JS is parcacigi ana sekmede kaydirma ile
+             * paylasildigi icin bu, dogrudan kare dusmesi ve titreme olarak
+             * gorunuyordu. Görünmeyen iş odağa bağlanarak durdurulur; sekme
+             * geri dönüldüğünde tek seferde tazelenir (yeniden yükleme yok).
              */
             freezeOnBlur: true,
           }}
         >
           <Tabs.Screen name="feed" options={{ title: 'Akış' }} />
-          <Tabs.Screen name="checkin" options={{ title: 'Buradayım' }} />
+          <Tabs.Screen name="discover" options={{ title: 'Keşfet' }} />
           {/* Reels kendi odak takibini yapar (video oynat/duraklat). Dondurma
               acikken bir karenin eski `focused` degeriyle cizilmesi videoyu
               geciktirebiliyor; oynatici akisini riske atmiyoruz. */}
           <Tabs.Screen name="reels" options={{ title: 'Reels', freezeOnBlur: false }} />
           <Tabs.Screen name="profile" options={{ title: 'Profil' }} />
-          {/* Market tab bar'dan kaldırıldı; rota deep link'ler için açık kalır. */}
-          <Tabs.Screen name="marketplace" options={{ title: 'Market', href: null }} />
         </Tabs>
       </View>
     </GestureDetector>

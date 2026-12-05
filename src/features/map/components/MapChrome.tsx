@@ -72,6 +72,7 @@ export type MapControlKey =
   | 'areas'
   | 'safety'
   | 'expand'
+  | 'zen'
   | 'quick';
 
 const CONTROLS: {
@@ -85,10 +86,11 @@ const CONTROLS: {
   { key: 'areas', icon: 'bookmarks-outline', label: 'Kayıtlı aramalar' },
   { key: 'safety', icon: 'shield-checkmark-outline', label: 'Güvenlik' },
   { key: 'expand', icon: 'expand-outline', label: 'Görünüm' },
+  { key: 'zen', icon: 'contract-outline', label: 'Tam ekran' },
   { key: 'quick', icon: 'flash-outline', label: 'Hızlı işlemler' },
 ];
 
-const BASE_CONTROLS: MapControlKey[] = ['layers', 'locate', 'safety', 'expand', 'quick'];
+const BASE_CONTROLS: MapControlKey[] = ['layers', 'locate', 'safety', 'expand', 'zen', 'quick'];
 
 /**
  * Harita içindeki yüzen kontroller. Harita tam ekran olduğu için üstteki

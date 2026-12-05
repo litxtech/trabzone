@@ -16,6 +16,7 @@ import { formatDateTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
 
 import { PharmacyReviewModal } from './PharmacyReviewModal';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 const BREAKDOWN_ORDER = [5, 4, 3, 2, 1];
 
@@ -222,7 +223,7 @@ export function PharmacyReviewSection({
                     {review.author.display_name ?? review.author.username}
                   </AppText>
                   {review.author.is_verified ? (
-                    <Ionicons name="checkmark-circle" size={12} color={theme.colors.primary} />
+                    <VerifiedBadge name="checkmark-circle" size={12} color={theme.colors.primary} />
                   ) : null}
                 </View>
                 <AppText variant="caption" color="textTertiary" numberOfLines={1}>

@@ -28,13 +28,14 @@ import { useSellerListings, useToggleFavorite } from '@/features/marketplace/hoo
 import { VideoGridPreview } from '@/features/media/components/VideoGridPreview';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { publicMediaUrl } from '@/features/media/media-service';
+import { formatAudioDuration } from '@/features/messaging/voice/voice-utils';
 import { newsCategoryPalette } from '@/features/news/category-theme';
 import { prefetchNewsDetail } from '@/features/news/prefetch';
 import { useUserReels } from '@/features/reels/hooks/use-reels';
 import { useMyTrips } from '@/features/ride/hooks/use-ride';
 import type { RideReservation } from '@/features/ride/types';
 import { formatDateTime, formatMoney } from '@/features/ride/utils/format';
-import { reelUrl } from '@/features/reels/services/reels-service';
+import { reelUrl, type Reel } from '@/features/reels/services/reels-service';
 import { formatCount } from '@/features/reels/utils/format';
 import { useMeasuredWidth } from '@/hooks/use-measured-width';
 import { AdPlacementSlot, interleaveRows, useAdPlacement } from '@/features/ads';
@@ -43,6 +44,7 @@ import { useFriends } from '../hooks/use-profile-view';
 import { mediaPublicUrl } from '../services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 export type TabKey =
   'posts' | 'media' | 'news' | 'reels' | 'friends' | 'saved' | 'listings' | 'trips' | 'archive';
@@ -53,6 +55,12 @@ export type ProfileContentTabsProps = {
   isOwner: boolean;
   /** Dışarıdan sekme atlama isteği — nonce her istekte artar. */
   focusTab?: { key: TabKey; nonce: number } | null;
+  /**
+   * Modal katmanında (ör. profil önizleme kartı) rota push Modal'ın arkasında
+   * kalacağı için medya dokunuşları bu geri çağrıya düşer; ebeveyn
+   * görüntüleyiciyi aynı modal içinde katman olarak açar.
+   */
+  onOpenViewer?: (items: ViewerMedia[], index: number) => void;
 };
 
 /**
@@ -64,6 +72,7 @@ export function ProfileContentTabs({
   userId,
   isOwner,
   focusTab,
+  onOpenViewer,
 }: ProfileContentTabsProps) {
   const { theme } = useTheme();
   const router = useRouter();
@@ -135,13 +144,19 @@ export function ProfileContentTabs({
     index: number;
   } | null>(null);
 
-  const openMediaViewer = (post: FeedPost) => {
+  /**
+   * Dokunulan gönderinin görsel medyasını `list` içindeki tüm medyayla birlikte
+   * görüntüleyicide açar; yatay kaydırma komşu gönderilerin medyasına geçer.
+   * `onOpenViewer` verildiyse (Modal içi akış) katman ebeveynde açılır.
+   */
+  const openPostViewer = (post: FeedPost, list: FeedPost[]) => {
     haptics.tap();
     const items: ViewerMedia[] = [];
     let index = -1;
-    for (const entry of media.data ?? []) {
-      if (entry.id === post.id && index < 0) index = items.length;
+    for (const entry of list) {
+      const postStart = items.length;
       for (const item of entry.media) {
+        if (item.media_type === 'audio') continue;
         const uri = publicMediaUrl('posts', item.storage_path);
         if (!uri) continue;
         items.push({
@@ -153,9 +168,48 @@ export function ProfileContentTabs({
           height: item.height,
         });
       }
+      if (entry.id === post.id && index < 0 && items.length > postStart) {
+        index = postStart;
+      }
     }
     if (index >= 0 && items[index]) {
-      setMediaViewer({ items, index });
+      if (onOpenViewer) {
+        onOpenViewer(items, index);
+      } else {
+        setMediaViewer({ items, index });
+      }
+      return;
+    }
+    // Görsel medyasız gönderi: normal profilde detaya gidilir; önizleme
+    // katmanında rota push Modal arkasında kalacağı için sessizce geçilir.
+    if (!onOpenViewer) {
+      openPost(post);
+    }
+  };
+
+  const openReelViewer = (reel: Reel) => {
+    haptics.tap();
+    if (!onOpenViewer) {
+      router.push(`/reel/${reel.id}` as never);
+      return;
+    }
+    const items: ViewerMedia[] = [];
+    let index = -1;
+    for (const entry of reels.data ?? []) {
+      const uri = reelUrl(entry.video_path, entry.storage_bucket ?? 'reels');
+      if (!uri) continue;
+      if (entry.id === reel.id) {
+        index = items.length;
+      }
+      items.push({
+        id: entry.id,
+        uri,
+        media_type: 'video',
+        thumbnailUri: reelUrl(entry.cover_path, entry.storage_bucket ?? 'reels'),
+      });
+    }
+    if (index >= 0) {
+      onOpenViewer(items, index);
     }
   };
   const saved = useSavedPosts(isOwner && activeTab === 'saved');
@@ -264,10 +318,12 @@ export function ProfileContentTabs({
           const post = row.item;
           const first = post.media[0];
           const isVideo = first?.media_type === 'video';
+          const isAudio = first?.media_type === 'audio';
           const isTextOnly = !first;
-          const poster = first
-            ? publicMediaUrl('posts', isVideo ? first.thumbnail_path : first.storage_path)
-            : null;
+          const poster =
+            first && !isAudio
+              ? publicMediaUrl('posts', isVideo ? first.thumbnail_path : first.storage_path)
+              : null;
 
           return (
             <Pressable
@@ -285,7 +341,7 @@ export function ProfileContentTabs({
                   // Metin gönderileri de video kadar dikey (≈5:4) — cam
                   // pencerede daha çok satır görünür.
                   height:
-                    isVideo || isTextOnly
+                    isVideo || isAudio || isTextOnly
                       ? large
                         ? videoCellHeightLarge
                         : videoCellHeight
@@ -306,6 +362,20 @@ export function ProfileContentTabs({
                 >
                   <VideoThumbnail posterUri={poster} hidePlay style={StyleSheet.absoluteFill} />
                 </VideoGridPreview>
+              ) : isAudio ? (
+                <View style={styles.audioCell}>
+                  <View style={[styles.audioIconWrap, { backgroundColor: theme.colors.primarySoft }]}>
+                    <Ionicons name="mic" size={22} color={theme.colors.primaryDeep} />
+                  </View>
+                  <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                    Sesli gönderi
+                  </AppText>
+                  {first.duration_ms ? (
+                    <AppText variant="caption" color="textTertiary">
+                      {formatAudioDuration(first.duration_ms / 1000)}
+                    </AppText>
+                  ) : null}
+                </View>
               ) : poster ? (
                 <AppImage
                   source={{ uri: poster }}
@@ -404,7 +474,9 @@ export function ProfileContentTabs({
               key={post.id}
               accessibilityRole="button"
               accessibilityLabel={`Haberi aç: ${title}`}
-              onPress={() => openPost(post)}
+              onPress={() =>
+                onOpenViewer ? openPostViewer(post, news.data ?? []) : openPost(post)
+              }
               style={({ pressed }) => [
                 styles.newsCell,
                 {
@@ -539,10 +611,7 @@ export function ProfileContentTabs({
               key={reel.id}
               accessibilityRole="button"
               accessibilityLabel={reel.caption ? `Reels: ${reel.caption}` : 'Reels videosunu aç'}
-              onPress={() => {
-                haptics.tap();
-                router.push(`/reel/${reel.id}` as never);
-              }}
+              onPress={() => openReelViewer(reel)}
               style={({ pressed }) => [
                 styles.reelCell,
                 { height: reelCellHeight, opacity: pressed ? 0.82 : 1 },
@@ -636,7 +705,12 @@ export function ProfileContentTabs({
             'Henüz gönderi yok',
             isOwner ? 'İlk gönderini paylaşarak başla.' : 'Bu hesap henüz paylaşım yapmadı.',
             () => void posts.refetch(),
-            isOwner ? { onLongPressPost: (post) => setPostMenu(post) } : {},
+            {
+              ...(onOpenViewer
+                ? { onPressPost: (post: FeedPost) => openPostViewer(post, posts.data ?? []) }
+                : {}),
+              ...(isOwner ? { onLongPressPost: (post: FeedPost) => setPostMenu(post) } : {}),
+            },
           )
         : null}
 
@@ -652,7 +726,7 @@ export function ProfileContentTabs({
             () => void media.refetch(),
             {
               large: true,
-              onPressPost: openMediaViewer,
+              onPressPost: (post) => openPostViewer(post, media.data ?? []),
               ...(isOwner ? { onLongPressPost: (post: FeedPost) => setPostMenu(post) } : {}),
             },
           )
@@ -666,7 +740,12 @@ export function ProfileContentTabs({
             'Arşivde gönderi yok',
             'Arşivlediğin gönderiler burada listelenir; basılı tutarak geri alabilirsin.',
             () => void archive.refetch(),
-            { onLongPressPost: (post) => setPostMenu(post) },
+            {
+              ...(onOpenViewer
+                ? { onPressPost: (post: FeedPost) => openPostViewer(post, archive.data ?? []) }
+                : {}),
+              onLongPressPost: (post: FeedPost) => setPostMenu(post),
+            },
           )
         : null}
 
@@ -680,6 +759,9 @@ export function ProfileContentTabs({
             'Kaydedilen gönderi yok',
             'Beğendiğin gönderileri kaydederek burada topla.',
             () => void saved.refetch(),
+            onOpenViewer
+              ? { onPressPost: (post: FeedPost) => openPostViewer(post, saved.data ?? []) }
+              : {},
           )
         : null}
 
@@ -754,7 +836,7 @@ export function ProfileContentTabs({
                         {displayName}
                       </AppText>
                       {friend.is_verified ? (
-                        <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+                        <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
                       ) : null}
                     </View>
                     <AppText variant="caption" color="textSecondary" numberOfLines={1}>
@@ -1090,6 +1172,20 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  audioCell: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+  },
+  audioIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   textCell: {
     flex: 1,

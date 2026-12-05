@@ -15,6 +15,7 @@ import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import type { FriendItem, FriendRequestItem } from '@/features/profile/services/social-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 export default function FriendsScreen() {
   const { theme } = useTheme();
@@ -313,7 +314,7 @@ function RequestRow({
               {name}
             </AppText>
             {item.is_verified ? (
-              <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+              <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
             ) : null}
           </View>
           <AppText variant="caption" color="textTertiary" numberOfLines={1}>
@@ -400,7 +401,7 @@ function FriendRow({
               {name}
             </AppText>
             {item.is_verified ? (
-              <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+              <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
             ) : null}
           </View>
           <AppText variant="caption" color="textTertiary" numberOfLines={1}>

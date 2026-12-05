@@ -2,15 +2,17 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
-import Svg, { Polygon } from 'react-native-svg';
+import Svg, { Circle as SvgCircle, Polygon } from 'react-native-svg';
 
 import { AppText } from '@/components/ui';
+import { publicMediaUrl, type MediaBucket } from '@/features/media/media-service';
+import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { hasMapboxToken, staticMapUrl } from '../services/map-service';
-import type { MapCamera } from '../types';
+import type { MapCamera, MapPoint } from '../types';
 import { clamp, projectToPixels } from '../utils/geo';
-import { PREMIUM_MARKER, markerTone, toneColor } from '../utils/map-theme';
+import { PREMIUM_MARKER, initialsFor, markerTone, toneColor } from '../utils/map-theme';
 import { LivePulse } from './LivePulse';
 import { MapCanvasFallback } from './MapCanvasFallback';
 import type { MapCanvasProps } from './map-canvas-types';
@@ -27,7 +29,10 @@ export function MapCanvas({
   markers,
   route,
   polygon,
+  heat,
+  hotspots,
   userLocation,
+  selfAvatar,
   dark,
   preview = false,
   onMarkerPress,
@@ -135,6 +140,50 @@ export function MapCanvas({
         </Svg>
       ) : null}
 
+      {heat && heat.length > 0 ? (
+        <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+          {heat.map((cell, index) => {
+            const position = projectToPixels(cell, camera, size);
+            const max = Math.max(...heat.map((c) => c.intensity), 1);
+            const t = Math.min(1, cell.intensity / max);
+            const fill =
+              t < 0.3 ? '#3882F6'
+              : t < 0.55 ? '#FFD640'
+              : t < 0.8 ? '#FF8C42'
+              : '#EB4034';
+            return (
+              <SvgCircle
+                key={`heat-${index}`}
+                cx={position.x}
+                cy={position.y}
+                r={22 + 26 * t}
+                fill={fill}
+                fillOpacity={0.5}
+              />
+            );
+          })}
+        </Svg>
+      ) : null}
+
+      {hotspots && hotspots.length > 0 ? (
+        <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+          {hotspots.map((spot, index) => {
+            const position = projectToPixels(spot, camera, size);
+            const r = Math.min(48, 24 + spot.intensity * 4);
+            return (
+              <SvgCircle
+                key={`hotspot-${index}`}
+                cx={position.x}
+                cy={position.y}
+                r={r}
+                fill="#EB4034"
+                fillOpacity={0.55}
+              />
+            );
+          })}
+        </Svg>
+      ) : null}
+
       <Pressable
         accessibilityRole="link"
         accessibilityLabel="Mapbox ve OpenStreetMap telif bilgisi"
@@ -211,6 +260,7 @@ export function MapCanvas({
             accessibilityRole="button"
             accessibilityLabel={point.title}
             onPress={() => onMarkerPress(point)}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
             style={[styles.pin, { left: position.x - 15, top: position.y - 30 }]}
           >
             {point.kind === 'friend' ? (
@@ -220,6 +270,105 @@ export function MapCanvas({
                 style={styles.pinPulse}
               />
             ) : null}
+            {point.kind === 'cluster' ? (
+              (() => {
+                // Aynı-bölge kümesi: önizleme üyesinin görseli + üye sayısı.
+                const preview = (point.meta as { preview?: MapPoint } | undefined)?.preview;
+                const social =
+                  preview?.kind === 'post' ||
+                  preview?.kind === 'reel' ||
+                  preview?.kind === 'story';
+                if (social && preview) {
+                  const pmeta = (preview.meta ?? {}) as {
+                    media?: { path?: string; type?: string }[];
+                    bucket?: Exclude<MediaBucket, 'message-media'>;
+                  };
+                  const first = Array.isArray(pmeta.media) ? pmeta.media[0] : null;
+                  const thumb = first?.path
+                    ? publicMediaUrl(pmeta.bucket ?? 'posts', first.path)
+                    : null;
+                  const previewAvatar =
+                    preview.avatarUrl ?? mediaPublicUrl('avatar', preview.avatarPath);
+                  const img = thumb ?? previewAvatar;
+                  return (
+                    <View style={styles.clusterWrap}>
+                      <View
+                        style={[
+                          styles.socialRing,
+                          { borderColor: theme.colors.accent, backgroundColor: theme.colors.surface },
+                        ]}
+                      >
+                        <AppText variant="caption" style={{ color: theme.colors.primaryDeep, fontSize: 9 }}>
+                          {initialsFor(preview.title)}
+                        </AppText>
+                        {img ? (
+                          <Image source={{ uri: img }} style={styles.socialImg} contentFit="cover" />
+                        ) : null}
+                      </View>
+                      <View style={[styles.clusterBadge, { backgroundColor: theme.colors.primary }]}>
+                        <AppText variant="label" style={{ color: '#FFFFFF', fontSize: 9 }}>
+                          {point.count ?? ''}
+                        </AppText>
+                      </View>
+                    </View>
+                  );
+                }
+                return (
+                  <View
+                    style={[
+                      styles.pinBody,
+                      {
+                        backgroundColor: point.color ?? theme.colors.primary,
+                        borderColor: point.color ?? toneColor(theme, markerTone(point.kind)),
+                      },
+                    ]}
+                  >
+                    <AppText variant="caption" style={{ color: '#FFFFFF', fontSize: 9 }}>
+                      {String(point.count ?? '')}
+                    </AppText>
+                  </View>
+                );
+              })()
+            ) : point.kind === 'post' || point.kind === 'reel' || point.kind === 'story' ? (
+              (() => {
+                const meta = (point.meta ?? {}) as {
+                  media?: { path?: string; type?: string }[];
+                  bucket?: Exclude<MediaBucket, 'message-media'>;
+                  unseen?: boolean;
+                };
+                const thumb =
+                  point.kind === 'post' || point.kind === 'reel'
+                    ? (Array.isArray(meta.media) && meta.media[0]?.path
+                        ? publicMediaUrl(meta.bucket ?? 'posts', meta.media[0].path)
+                        : null) ?? (point.avatarUrl ?? mediaPublicUrl('avatar', point.avatarPath))
+                    : point.avatarUrl ?? mediaPublicUrl('avatar', point.avatarPath);
+                const ring =
+                  point.kind === 'post' || point.kind === 'reel'
+                    ? theme.colors.accent
+                    : meta.unseen
+                      ? theme.colors.info
+                      : theme.colors.border;
+                return (
+                  <View
+                    style={[
+                      styles.socialRing,
+                      { borderColor: ring, backgroundColor: theme.colors.surface },
+                    ]}
+                  >
+                    <AppText variant="caption" style={{ color: theme.colors.primaryDeep, fontSize: 9 }}>
+                      {initialsFor(point.title)}
+                    </AppText>
+                    {thumb ? (
+                      <Image
+                        source={{ uri: thumb }}
+                        style={styles.socialImg}
+                        contentFit="cover"
+                      />
+                    ) : null}
+                  </View>
+                );
+              })()
+            ) : (
             <View
               style={[
                 styles.pinBody,
@@ -238,24 +387,51 @@ export function MapCanvas({
                 }}
                 numberOfLines={1}
               >
-                {point.kind === 'cluster' ? String(point.count ?? '') : (point.label ?? '•')}
+                {point.label ?? '•'}
               </AppText>
             </View>
+            )}
           </Pressable>
         );
       })}
 
       {userLocation ? (
-        <View
-          style={[
-            styles.self,
-            {
-              left: projectToPixels(userLocation, camera, size).x - 8,
-              top: projectToPixels(userLocation, camera, size).y - 8,
-              backgroundColor: theme.colors.info,
-            },
-          ]}
-        />
+        selfAvatar ? (
+          <View
+            style={[
+              styles.selfAvatarRing,
+              {
+                left: projectToPixels(userLocation, camera, size).x - 19,
+                top: projectToPixels(userLocation, camera, size).y - 19,
+                borderColor: theme.colors.info,
+                backgroundColor: theme.colors.surface,
+              },
+            ]}
+          >
+            <AppText variant="caption" style={{ color: theme.colors.primaryDeep, fontSize: 10 }}>
+              {initialsFor(selfAvatar.label)}
+            </AppText>
+            {selfAvatar.url ? (
+              <Image
+                source={{ uri: selfAvatar.url }}
+                style={styles.selfAvatarImg}
+                contentFit="cover"
+                recyclingKey={selfAvatar.url}
+              />
+            ) : null}
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.self,
+              {
+                left: projectToPixels(userLocation, camera, size).x - 8,
+                top: projectToPixels(userLocation, camera, size).y - 8,
+                backgroundColor: theme.colors.info,
+              },
+            ]}
+          />
+        )
       ) : null}
 
       {!preview ? (
@@ -329,6 +505,42 @@ const styles = StyleSheet.create({
     borderRadius: 1.5,
   },
   self: { position: 'absolute', width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: '#FFFFFF' },
+  selfAvatarRing: {
+    position: 'absolute',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  selfAvatarImg: { position: 'absolute', width: 33, height: 33, borderRadius: 16.5 },
+  socialRing: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  socialImg: { position: 'absolute', width: 34, height: 34, borderRadius: 17 },
+  clusterWrap: { alignItems: 'center', justifyContent: 'center' },
+  clusterBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
   controls: { position: 'absolute', right: 12, top: 64, gap: 8 },
   control: {
     width: 36,

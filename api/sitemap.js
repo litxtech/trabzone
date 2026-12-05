@@ -13,7 +13,6 @@
  *   /sitemap-news.xml      -> /api/sitemap?type=news
  *   /sitemap-live-news.xml -> /api/sitemap?type=live-news
  *   /sitemap-pharmacy.xml  -> /api/sitemap?type=pharmacy
- *   /sitemap-sports.xml    -> /api/sitemap?type=sports
  */
 
 const handlers = {
@@ -23,7 +22,6 @@ const handlers = {
   news: require('../server/sitemaps/sitemap-news'),
   'live-news': require('../server/sitemaps/sitemap-live-news'),
   pharmacy: require('../server/sitemaps/sitemap-pharmacy'),
-  sports: require('../server/sitemaps/sitemap-sports'),
 };
 
 const TYPES = Object.keys(handlers);

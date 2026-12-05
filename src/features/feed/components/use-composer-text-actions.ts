@@ -74,5 +74,5 @@ export function useComposerTextActions({
     })();
   }, [body.length, copyAll, paste]);
 
-  return { selection, onSelectionChange, onLongPress };
+  return { selection, setSelection, onSelectionChange, onLongPress };
 }

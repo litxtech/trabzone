@@ -370,8 +370,9 @@ export type SwitchResult = { ok: true } | { ok: false; reason: 'no_session' | 'f
 /**
  * Kayıtlı bir hesaba geçer. Aktif oturum önce kendi anahtarına yazılır;
  * ardından hedef hesabın saklı oturumu `setSession` ile yüklenir.
- * Başarılı geçişte React Query belleği ve kalıcı önbellek temizlenir —
- * önceki hesabın akışı/profili yeni ekranda bir an bile görünmez.
+ * Başarılı geçişte tüm sorgular başlangıç durumuna döndürülüp açık
+ * olanları yeni oturumla yeniden çekilir — önceki hesabın akışı/profili
+ * yeni ekranda bir an bile görünmez.
  */
 export async function switchToAccount(
   userId: string,
@@ -408,13 +409,20 @@ export async function switchToAccount(
 
   useAccountStore.getState().markUsed(userId);
   // onAuthStateChange → syncAccountAuth hedef hesabın oturumunu da tazeler.
-  queryClient?.clear();
-  // Bellek tamamen silinir (özel veriler gider) ama diskteki önbellek
-  // yalnızca herkese açık içerik taşır (feed/haber/story listeleri —
-  // query-persistence'in shouldPersistKey süzgeci). Geri yüklenirse yeni
-  // hesapta ekranlar iskelet yerine son ortak içeriği anında gösterir ve
-  // arka planda kendi verisiyle tazeler.
   if (queryClient) {
+    queryClient.getMutationCache().clear();
+    // clear() sorgu nesnelerini yok eder ama açık ekranların observer'larına
+    // haber vermez — profil, elle yenileyene kadar eski hesabın verisiyle
+    // takılı kalıyordu. resetQueries tüm sorguları başlangıç durumuna
+    // döndürüp observer'ları uyarır ve açık sorguları yeni oturumla yeniden
+    // çeker; profil bir sonraki karede hedef hesabın önbelleğe alınmış
+    // verisiyle boyanır (useMyProfile.placeholderData).
+    void queryClient.resetQueries();
+    // Bellek sıfırlanır (özel veriler gider) ama diskteki önbellek yalnızca
+    // herkese açık içerik taşır (feed/haber/story listeleri —
+    // query-persistence'in shouldPersistKey süzgeci). Geri yüklenirse yeni
+    // hesapta ekranlar iskelet yerine son ortak içeriği anında gösterir ve
+    // arka planda kendi verisiyle tazeler.
     void restoreQueryCache(queryClient);
   }
   return { ok: true };

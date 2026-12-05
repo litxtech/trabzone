@@ -5,6 +5,8 @@ import { useCallback, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, IconButton, Screen, ScreenHeader, Skeleton } from '@/components/ui';
+import { FeatureDisabled } from '@/features/flags/components/FeatureDisabled';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { LiveElapsedText } from '@/features/live/components/LiveElapsedText';
 import { LiveRoomMedia } from '@/features/live/components/LiveRoomMedia';
 import { INITIAL_LIVE_MEDIA_STATE, type LiveMediaState } from '@/features/live/components/live-media-types';
@@ -15,6 +17,7 @@ import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 function formatViewerCount(count: number): string {
   if (count >= 1000) {
@@ -72,7 +75,7 @@ function CardFace({
           <AppText variant="label" color="#FFFFFF" numberOfLines={1} style={styles.nameText}>
             {hostName}
           </AppText>
-          {verified ? <Ionicons name="checkmark-circle" size={13} color="#7FB2FF" /> : null}
+          {verified ? <VerifiedBadge name="checkmark-circle" size={13} color="#7FB2FF" /> : null}
         </View>
         <AppText variant="caption" color="rgba(255,255,255,0.85)" numberOfLines={2}>
           {title || 'Canlı yayın'}
@@ -201,6 +204,11 @@ export default function LiveStreamsScreen() {
     ),
     [guestStreamId, router, uid],
   );
+
+  const liveOn = useFeature('module.live');
+  if (!liveOn) {
+    return <FeatureDisabled title="Canlı Yayın" />;
+  }
 
   return (
     <Screen edges={['top', 'left', 'right', 'bottom']}>

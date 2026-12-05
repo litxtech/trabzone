@@ -36,6 +36,7 @@ const ALLOWED_BUCKETS = [
   'message-media',
   'ad-media',
   'videos',
+  'sipsak',
   'splash-media',
 ];
 /** Public özel alan adından sunulmayan, yalnızca imzalı okunan kovalar. */
@@ -62,6 +63,13 @@ const ALLOWED_EXTENSIONS = [
   'mov',
   'm4v',
   'webm',
+  // ses (sesli mesaj)
+  'm4a',
+  'mp3',
+  'aac',
+  'wav',
+  'ogg',
+  'caf',
 ];
 const URL_TTL_SECONDS = 3600;
 

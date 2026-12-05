@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -16,11 +17,19 @@ import {
 } from 'react-native';
 
 import { AppText, Avatar, Button, Screen, ScreenHeader } from '@/components/ui';
-import { SelectSheet } from '@/components/ui/SelectSheet';
 import { MediaViewer } from '@/features/feed/components/MediaViewer';
+import {
+  ComposerLocationRow,
+  ComposerLocationSheet,
+  type ComposerLocation,
+} from '@/features/feed/components/ComposerLocationPicker';
 import { useComposerTextActions } from '@/features/feed/components/use-composer-text-actions';
+import { TagSuggest } from '@/features/tags/components/TagSuggest';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
+import { TopicPicker } from '@/features/tags/components/TopicPicker';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { VideoTrimEditor } from '@/features/media/components/VideoTrimEditor';
+import { VoicePostSheet } from '@/features/voice-post/VoicePostSheet';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import { publicMediaUrl, type UploadedMedia } from '@/features/media/media-service';
 import {
@@ -37,17 +46,14 @@ import type { FeedPost, PostVisibility } from '@/features/feed/services/feed-ser
 import { useDeferredExit } from '@/hooks/use-deferred-exit';
 import { useMeasuredWidth } from '@/hooks/use-measured-width';
 import { useSafetyState } from '@/features/safety/hooks/use-safety';
-import { PlaceTagPicker, PlaceTagRow } from '@/features/explore/components/PlaceTagPicker';
 import type { ExploreSearchItem } from '@/features/explore/types';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
-import { PROVINCES } from '@/features/profile/constants/regions';
-import type { FanCategory } from '@/features/sports/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
 
 const MAX_MEDIA = 10;
-const MAX_BODY = 2000;
+const MAX_BODY = 4000;
 const DRAFT_KEY = 'trabzone.compose.post.draft.v1';
 
 type DraftAsset = {
@@ -72,6 +78,8 @@ type SavedPostDraft = {
   city: string | null;
   /** Paylaşım merkezinden düzenlemeye açılan işlerde mekân etiketi korunur. */
   placeTag?: ExploreSearchItem | null;
+  /** Birleşik konum seçimi (pin / bölge / işletme). */
+  location?: ComposerLocation | null;
   assets: DraftAsset[];
   savedAt: number;
 };
@@ -148,6 +156,14 @@ function readSavedDraft(raw: string | null): SavedPostDraft | null {
       parsed.placeTag && typeof parsed.placeTag === 'object'
         ? (parsed.placeTag as ExploreSearchItem)
         : null;
+    // Eski taslaklar yalnızca `placeTag` taşır; yeni birleşik `location`
+    // alanına çevrilir.
+    const location: ComposerLocation | null =
+      parsed.location && typeof parsed.location === 'object'
+        ? (parsed.location as ComposerLocation)
+        : placeTag
+          ? { type: 'place', place: placeTag }
+          : null;
     const assets = Array.isArray(parsed.assets)
       ? parsed.assets
           .filter((item): item is DraftAsset => {
@@ -176,7 +192,7 @@ function readSavedDraft(raw: string | null): SavedPostDraft | null {
     if (!body.trim() && !city && assets.length === 0) {
       return null;
     }
-    return { version: 1, body, visibility, city, placeTag, assets, savedAt: parsed.savedAt ?? 0 };
+    return { version: 1, body, visibility, city, location, assets, savedAt: parsed.savedAt ?? 0 };
   } catch {
     return null;
   }
@@ -189,14 +205,8 @@ export default function ComposePostScreen() {
     postId?: string;
     media?: string;
     draft?: string;
-    fixture?: string;
-    fanCategory?: string;
   }>();
   const editingId = typeof params.postId === 'string' && params.postId ? params.postId : null;
-  const matchTag = useMemo(
-    () => parseMatchTag(params.fixture, params.fanCategory),
-    [params.fixture, params.fanCategory],
-  );
 
   const { data: existing, isLoading } = usePost(editingId ?? '');
   const initialAssets = useMemo(() => parseDraft(params.draft), [params.draft]);
@@ -234,42 +244,18 @@ export default function ComposePostScreen() {
       editingId={editingId}
       existing={existing ?? null}
       initialAssets={initialAssets}
-      matchTag={editingId ? null : matchTag}
     />
   );
-}
-
-type MatchTag = { fixtureId: number; category: FanCategory };
-
-const FAN_CATEGORY_LABELS: Record<FanCategory, string> = {
-  prematch: 'Maç öncesi',
-  stadium: 'Stattan',
-  video: 'Video',
-  watch_party: 'Maç izleme',
-  celebration: 'Kutlama',
-  opinion: 'Yorum',
-};
-
-function parseMatchTag(fixture: unknown, category: unknown): MatchTag | null {
-  const id = Number(fixture);
-  if (!Number.isSafeInteger(id) || id === 0) return null;
-  const cat =
-    typeof category === 'string' && category in FAN_CATEGORY_LABELS
-      ? (category as FanCategory)
-      : 'prematch';
-  return { fixtureId: id, category: cat };
 }
 
 function ComposePostForm({
   editingId,
   existing,
   initialAssets,
-  matchTag,
 }: {
   editingId: string | null;
   existing: FeedPost | null;
   initialAssets: DraftAsset[];
-  matchTag: MatchTag | null;
 }) {
   const { theme } = useTheme();
   const router = useRouter();
@@ -305,11 +291,15 @@ function ComposePostForm({
   const [visibilityInput, setVisibility] = useState<PostVisibility>(
     existing?.visibility ?? 'public',
   );
-  const [cityInput, setCity] = useState<string | null>(existing?.city ?? null);
+  const [locationInput, setLocation] = useState<ComposerLocation | null>(null);
   // Kısıtlanmış (18 yaş altı) hesapta görünürlük ve konum sunucuda zorunlu
   // olarak kapatılır; arayüz de aynı kuralı önceden uygular.
   const { data: safetyState } = useSafetyState();
   const restricted = safetyState?.is_child_protected ?? false;
+  // Topluluk Masası gönderisi: görünürlük daima herkese açık, konum etiketi yok.
+  const isCommunity = existing?.surface === 'community';
+  // `module.tags` kapalıyken konu seçici gösterilmez.
+  const tagsOn = useFeature('module.tags');
   const [assets, setAssets] = useState<DraftAsset[]>(initialAssets);
   /**
    * Video seçilir seçilmez arka planda hazırlanır. Böylece "Paylaş"a
@@ -318,13 +308,17 @@ function ComposePostForm({
   const [preparedVideos, setPreparedVideos] = useState<
     Record<string, { ratio: number; size: number | null }>
   >({});
-  const [cityOpen, setCityOpen] = useState(false);
-  const [placeTagInput, setPlaceTag] = useState<ExploreSearchItem | null>(null);
-  const [placePickerOpen, setPlacePickerOpen] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(false);
+  // Düzenleme modunda sunucudaki konularla açılır; yeni gönderide boş.
+  const [topics, setTopics] = useState<string[]>(
+    () => (existing?.topics ?? []).map((topic) => topic.id),
+  );
   /** Büyük ekranda önizlenen medya indeksi; `null` iken kapalı. */
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   /** Kırpma ekranında bekleyen video; `null` iken kapalı. */
   const [trimAsset, setTrimAsset] = useState<PickedAsset | null>(null);
+  // Sesli gönderi sayfaya gitmez; kayıt/önizleme/paylaşım sheet'te yerinde olur.
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [draftHydrated, setDraftHydrated] = useState(
     editingId !== null || initialAssets.length > 0,
   );
@@ -336,8 +330,23 @@ function ComposePostForm({
   // yerine değerler türetilerek uygulanır; böylece taslak geri yüklemesi ya da
   // güvenlik durumunun sonradan gelmesi kısıtı atlatamaz.
   const visibility: PostVisibility = restricted ? 'followers' : visibilityInput;
-  const city = restricted ? null : cityInput;
-  const placeTag = restricted ? null : placeTagInput;
+  const location = restricted ? null : locationInput;
+  // Şehir metni artık konum seçicisinden türetilir: şehir bölge etiketi
+  // hem gönderi başlığını hem de haritadaki yaklaşık işareti besler.
+  const city =
+    location?.type === 'geo' && location.kind === 'city' ? location.name : null;
+  const placeTag = location?.type === 'place' ? location.place : null;
+  const locationTag = useMemo(
+    () => (location?.type === 'geo' ? { kind: location.kind, id: location.id } : null),
+    [location],
+  );
+  const mapPin = useMemo(
+    () =>
+      location?.type === 'pin'
+        ? { lat: location.lat, lng: location.lng, label: location.label }
+        : null,
+    [location],
+  );
 
   // Yeni gönderi taslağını kullanıcıya özel olarak cihazda saklar.
   useEffect(() => {
@@ -356,9 +365,8 @@ function ComposePostForm({
         }
         setBody(saved.body);
         setVisibility(saved.visibility);
-        setCity(saved.city);
-        if (saved.placeTag) {
-          setPlaceTag(saved.placeTag);
+        if (saved.location) {
+          setLocation(saved.location);
         }
         setAssets(saved.assets);
         setDraftSavedAt(saved.savedAt || Date.now());
@@ -388,7 +396,7 @@ function ComposePostForm({
       body: trimmed,
       visibility,
       city,
-      placeTag,
+      location,
       assets: assets.map((asset) => ({
         key: asset.key,
         uri: asset.uri,
@@ -404,7 +412,7 @@ function ComposePostForm({
     };
     await AsyncStorage.setItem(draftKey, JSON.stringify(payload));
     return payload.savedAt;
-  }, [assets, body, city, draftKey, placeTag, visibility]);
+  }, [assets, body, city, draftKey, location, visibility]);
 
   useEffect(() => {
     if (editingId || !draftHydrated || !draftKey) {
@@ -557,8 +565,9 @@ function ComposePostForm({
       // Video önce kırpma ekranına düşer; "Olduğu gibi" seçilirse dosya
       // olduğu gibi eklenir. Kırpma ffmpeg ile gerçekten uygulanır —
       // iOS'un allowsEditing'i Android'de çalışmadığı için her iki
-      // platformda da aynı deneyim sunulur.
-      if (kind === 'video' && picked[0]?.mediaType === 'video') {
+      // platformda da aynı deneyim sunulur. Web'de ffmpeg yoktur; video
+      // doğrudan eklenir.
+      if (kind === 'video' && picked[0]?.mediaType === 'video' && Platform.OS !== 'web') {
         setTrimAsset(picked[0]);
         return;
       }
@@ -608,7 +617,7 @@ function ComposePostForm({
         return;
       }
       updatePost.mutate(
-        { postId: editingId, body: trimmed || null, visibility },
+        { postId: editingId, body: trimmed || null, visibility, topics },
         {
           onSuccess: () => {
             haptics.success();
@@ -651,7 +660,9 @@ function ComposePostForm({
           fileSize: asset.fileSize ?? null,
         })),
         placeTag,
-        matchTag,
+        locationTag,
+        mapPin,
+        topics: topics.length > 0 ? topics : null,
       },
       title: trimmed.split('\n')[0]?.slice(0, 80) ?? '',
       thumbnailUri: assets[0]?.thumbnailUri ?? assets[0]?.uri ?? null,
@@ -668,6 +679,7 @@ function ComposePostForm({
     setDraftSavedAt(null);
     setAssets([]);
     setBody('');
+    setTopics([]);
     setExit({ back: true });
   }, [
     assets,
@@ -676,9 +688,11 @@ function ComposePostForm({
     draftKey,
     editingId,
     existingMedia,
-    matchTag,
+    locationTag,
+    mapPin,
     placeTag,
     profile,
+    topics,
     updatePost,
     visibility,
   ]);
@@ -688,8 +702,13 @@ function ComposePostForm({
 
   /** Kaydedilmemiş bir şey var mı? Çıkışta onay istemek için kullanılır. */
   const hasChanges = editingId
-    ? body !== (existing?.body ?? '') || visibility !== (existing?.visibility ?? 'public')
-    : body.trim().length > 0 || assets.length > 0 || city !== null || placeTag !== null;
+    ? body !== (existing?.body ?? '') ||
+      visibility !== (existing?.visibility ?? 'public') ||
+      topics.join(',') !== (existing?.topics ?? []).map((topic) => topic.id).join(',')
+    : body.trim().length > 0 ||
+      assets.length > 0 ||
+      location !== null ||
+      topics.length > 0;
 
   useEffect(() => {
     if (!exit) {
@@ -886,21 +905,43 @@ function ComposePostForm({
         ) : null}
       </View>
 
-      {/* Basılı tut menüsü (yapıştır/kopyala) ayrı Pressable katmanında. */}
-      <Pressable onLongPress={textActions.onLongPress} delayLongPress={350}>
-        <TextInput
-          value={body}
-          onChangeText={(value) => setBody(value.slice(0, MAX_BODY))}
-          placeholder="Ne düşünüyorsun?"
-          placeholderTextColor={theme.colors.textTertiary}
-          multiline
-          editable={canInteract}
-          accessibilityLabel="Gönderi metni"
-          selection={textActions.selection}
-          onSelectionChange={textActions.onSelectionChange}
-          style={[styles.bodyInput, { color: theme.colors.text }]}
-        />
-      </Pressable>
+      {(() => {
+        const input = (
+          <TextInput
+            value={body}
+            onChangeText={(value) => setBody(value.slice(0, MAX_BODY))}
+            placeholder="Ne düşünüyorsun?"
+            placeholderTextColor={theme.colors.textTertiary}
+            multiline
+            editable={canInteract}
+            // Native'de basılı tut sistemin kendi menüsünü açar; web'de
+            // özel Pressable menüsü devrede kalır.
+            contextMenuHidden={Platform.OS === 'web'}
+            accessibilityLabel="Gönderi metni"
+            selection={textActions.selection}
+            onSelectionChange={textActions.onSelectionChange}
+            style={[styles.bodyInput, { color: theme.colors.text }]}
+          />
+        );
+        return Platform.OS === 'web' ? (
+          <Pressable onLongPress={textActions.onLongPress} delayLongPress={350}>
+            {input}
+          </Pressable>
+        ) : (
+          input
+        );
+      })()}
+      <TagSuggest
+        body={body}
+        cursor={textActions.selection.start}
+        onPick={({ start, text }) => {
+          const caret = textActions.selection.start;
+          const next = (body.slice(0, start) + text + body.slice(caret)).slice(0, MAX_BODY);
+          const nextCaret = Math.min(start + text.length, next.length);
+          setBody(next);
+          textActions.setSelection({ start: nextCaret, end: nextCaret });
+        }}
+      />
       <AppText variant="caption" color="textTertiary" align="right">
         {body.length}/{MAX_BODY}
       </AppText>
@@ -1030,6 +1071,14 @@ function ComposePostForm({
                 label="Video"
                 onPress={() => void addFromLibrary('video')}
               />
+              <PickerAction
+                icon="mic-outline"
+                label="Sesli"
+                onPress={() => {
+                  haptics.tap();
+                  setVoiceOpen(true);
+                }}
+              />
             </View>
           ) : (
             <AppText variant="caption" color="textTertiary">
@@ -1049,7 +1098,8 @@ function ComposePostForm({
         </>
       )}
 
-      <View style={styles.optionGroup}>
+      {!isCommunity ? (
+        <View style={styles.optionGroup}>
         <AppText variant="label" color="textSecondary">
           Görünürlük
         </AppText>
@@ -1100,58 +1150,18 @@ function ComposePostForm({
             );
           })}
         </View>
-      </View>
-
-      {!restricted ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Şehir ekle"
-          onPress={() => setCityOpen(true)}
-          style={({ pressed }) => [
-            styles.optionRow,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}
-        >
-          <Ionicons name="location-outline" size={18} color={theme.colors.textSecondary} />
-          <AppText variant="body" color={city ? 'text' : 'textTertiary'} style={styles.optionLabel}>
-            {city ?? 'Şehir ekle (isteğe bağlı)'}
-          </AppText>
-          {city ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Şehri kaldır"
-              onPress={() => setCity(null)}
-              hitSlop={8}
-            >
-              <Ionicons name="close-circle" size={18} color={theme.colors.textTertiary} />
-            </Pressable>
-          ) : (
-            <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
-          )}
-        </Pressable>
-      ) : null}
-
-      {matchTag && !restricted ? (
-        <View style={[styles.matchTag, { backgroundColor: theme.colors.primarySoft }]}>
-          <Ionicons name="football-outline" size={18} color={theme.colors.primaryDeep} />
-          <AppText variant="caption" color="primaryDeep" style={styles.optionLabel}>
-            Maç Arenası · Taraftarlar ({FAN_CATEGORY_LABELS[matchTag.category]}). Gönderi herkese
-            açık olmalı; TV veya maç yayını görüntüsü paylaşma.
-          </AppText>
         </View>
       ) : null}
 
-      {!editingId && !restricted ? (
-        <PlaceTagRow
-          value={placeTag}
-          onPress={() => setPlacePickerOpen(true)}
-          onClear={() => setPlaceTag(null)}
+      {!editingId && !restricted && !isCommunity ? (
+        <ComposerLocationRow
+          value={location}
+          onPress={() => setLocationOpen(true)}
+          onClear={() => setLocation(null)}
         />
       ) : null}
+
+      {!restricted && tagsOn ? <TopicPicker selected={topics} onChange={setTopics} /> : null}
 
       {!editingId ? (
         <Pressable
@@ -1186,24 +1196,10 @@ function ComposePostForm({
         />
       )}
 
-      <PlaceTagPicker
-        visible={placePickerOpen}
-        selectedId={placeTag ? String(placeTag.id) : null}
-        onClose={() => setPlacePickerOpen(false)}
-        onSelect={setPlaceTag}
-        onClear={() => setPlaceTag(null)}
-      />
-
-      <SelectSheet
-        visible={cityOpen}
-        title="Şehir seç"
-        options={PROVINCES}
-        value={city}
-        onClose={() => setCityOpen(false)}
-        onSelect={(value) => {
-          setCity(value);
-          setCityOpen(false);
-        }}
+      <ComposerLocationSheet
+        visible={locationOpen}
+        onClose={() => setLocationOpen(false)}
+        onSelect={setLocation}
       />
 
       <MediaViewer
@@ -1239,6 +1235,8 @@ function ComposePostForm({
           />
         ) : null}
       </Modal>
+
+      {voiceOpen ? <VoicePostSheet onClose={() => setVoiceOpen(false)} /> : null}
     </Screen>
   );
 }
@@ -1320,6 +1318,7 @@ const styles = StyleSheet.create({
     minHeight: 108,
     marginTop: 8,
     textAlignVertical: 'top',
+    includeFontPadding: false,
   },
   mediaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12 },
   mediaCell: { width: '31.5%', overflow: 'hidden', backgroundColor: '#00000010' },
@@ -1410,18 +1409,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  optionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginTop: 14,
-  },
   optionLabel: { flex: 1 },
-  matchTag: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 12 },
   progress: {
     gap: 8,
     padding: 12,

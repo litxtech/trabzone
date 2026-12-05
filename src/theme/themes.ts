@@ -54,7 +54,8 @@ export type Theme = {
   scheme: ColorScheme;
   colors: ThemeColors;
   gradients: typeof brandGradients;
-  typography: typeof typography;
+  /** Varyantlar tema setleri arasında farklılaşabilir; her biri TextStyle üretir. */
+  typography: Record<keyof typeof typography, TextStyle>;
   spacing: typeof spacing;
   radius: typeof radius;
   layout: typeof layout;

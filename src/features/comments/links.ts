@@ -67,7 +67,7 @@ function normalizeHttps(value: string): string | null {
  * değilse önizleme kartı ve mağaza bağlantıları görünür.
  */
 export function commentDeepLink(
-  contentType: 'post' | 'reel' | 'match',
+  contentType: 'post' | 'reel',
   contentKey: string,
   commentId: string,
 ): string {

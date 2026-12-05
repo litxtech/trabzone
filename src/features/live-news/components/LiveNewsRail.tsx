@@ -9,6 +9,7 @@ import { AppImage, AppText, Skeleton } from '@/components/ui';
 import { SelectSheet } from '@/components/ui/SelectSheet';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { TRABZON_BOUNDS } from '@/features/explore/utils/geo';
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useTheme } from '@/theme/ThemeProvider';
 import { supabase } from '@/services/supabase/client';
 import { postgresChannel } from '@/services/supabase/realtime';
@@ -22,6 +23,7 @@ import {
   categoryLabel,
 } from '../services/live-news-service';
 import type { LiveNewsFilter, LiveNewsItem } from '../types';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 const MAX_RAIL_ITEMS = 8;
 
@@ -48,10 +50,28 @@ export function LiveNewsRail() {
   const [locating, setLocating] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const filterRef = useRef<LiveNewsFilter>('all');
+  // Ekran arkasındayken realtime olaylar yalnızca işaretlenir; odak
+  // dönüşünde şerit ve akış tek seferde tazelenir. Görünmeyen sekmede
+  // arka arkaya refetch + render yapılmasın.
+  const screenActive = useScreenActive();
+  const activeRef = useRef(screenActive);
+  useEffect(() => {
+    activeRef.current = screenActive;
+  }, [screenActive]);
+  const missedRef = useRef(false);
 
   useEffect(() => {
     filterRef.current = filter;
   }, [filter]);
+
+  useEffect(() => {
+    if (!screenActive || !missedRef.current) {
+      return;
+    }
+    missedRef.current = false;
+    void queryClient.invalidateQueries({ queryKey: ['live-news'] });
+    void queryClient.invalidateQueries({ queryKey: ['feed'] });
+  }, [screenActive, queryClient]);
 
   const list = useLiveNewsList({
     filter,
@@ -86,6 +106,10 @@ export function LiveNewsRail() {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'live_news' },
         () => {
+          if (!activeRef.current) {
+            missedRef.current = true;
+            return;
+          }
           if (filterRef.current === 'all') {
             setPendingCount((count) => Math.min(count + 1, 20));
           }
@@ -95,6 +119,10 @@ export function LiveNewsRail() {
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'live_news' },
         (payload) => {
+          if (!activeRef.current) {
+            missedRef.current = true;
+            return;
+          }
           const next = payload.new as {
             moderation_status?: string;
             verification_status?: string;
@@ -113,6 +141,10 @@ export function LiveNewsRail() {
         'postgres_changes',
         { event: 'DELETE', schema: 'public', table: 'live_news' },
         () => {
+          if (!activeRef.current) {
+            missedRef.current = true;
+            return;
+          }
           void queryClient.invalidateQueries({ queryKey: ['live-news'] });
           void queryClient.invalidateQueries({ queryKey: ['feed'] });
         },
@@ -349,7 +381,7 @@ function LiveNewsRailCard({ item, onPress }: { item: LiveNewsItem; onPress: () =
             {meta?.district ?? 'Trabzon'} · {formatRelativeTr(item.created_at)}
           </AppText>
           {verified ? (
-            <Ionicons name="checkmark-circle" size={12} color={theme.colors.success} />
+            <VerifiedBadge name="checkmark-circle" size={12} color={theme.colors.success} />
           ) : null}
         </View>
         <AppText variant="caption" numberOfLines={2} style={styles.cardTitle}>

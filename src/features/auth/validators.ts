@@ -87,11 +87,30 @@ export const resetRequestSchema = z.object({ email: emailSchema });
 
 export const otpSchema = z.string().regex(/^\d{6}$/, '6 haneli kodu gir');
 
-export const completeProfileSchema = z.object({
-  username: usernameSchema,
-  firstName: nameSchema,
-  lastName: nameSchema,
-});
+/**
+ * Sosyal giriş sonrası profil tamamlama kartı.
+ *
+ * Ad, soyad ve kullanıcı adı zorunludur; sağlayıcıdan gelen ad-soyad önceden
+ * doldurulur ama değiştirilebilir. Şifre, doğum tarihi, cinsiyet ve il/ilçe
+ * isteğe bağlıdır — şifre alanı yalnızca hesapta e-posta kimliği yoksa
+ * gösterilir.
+ */
+export const completeProfileSchema = z
+  .object({
+    username: usernameSchema,
+    firstName: nameSchema,
+    lastName: nameSchema,
+    password: z.union([z.literal(''), passwordSchema]),
+    passwordConfirm: z.string(),
+    birthDate: birthDateSchema,
+    gender: z.enum(['female', 'male', 'other', 'undisclosed']).nullable(),
+    city: z.string().nullable(),
+    district: z.string().trim().max(60, 'En fazla 60 karakter'),
+  })
+  .refine((values) => values.password === values.passwordConfirm, {
+    message: 'Şifreler eşleşmiyor',
+    path: ['passwordConfirm'],
+  });
 
 export type CompleteProfileValues = z.infer<typeof completeProfileSchema>;
 

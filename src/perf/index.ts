@@ -18,8 +18,8 @@ export const perf = {
    * Açılış marka introsu. Android'de daha kısa tutulur: kullanıcı uygulamayı
    * daha erken kullanmaya başlar, aynı marka hissi korunur.
    */
-  splashIntroMs: isAndroid ? 280 : 360,
-  splashExitMs: isAndroid ? 140 : 180,
+  splashIntroMs: isAndroid ? 240 : 300,
+  splashExitMs: isAndroid ? 120 : 150,
 
   /**
    * Medya geçişi. `skipOnCacheHit: 'all'` sayesinde cache'ten gelen görseller

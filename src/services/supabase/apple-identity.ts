@@ -62,9 +62,14 @@ export async function revokeAppleIdentity(
   targetUserId?: string,
 ): Promise<Result<AppleIdentityReport>> {
   try {
-    const { data, error } = await supabase.functions.invoke<AppleIdentityReport>('apple-token', {
-      body: targetUserId ? { action: 'revoke', targetUserId } : { action: 'revoke' },
-    });
+    const { data, error } = await Promise.race([
+      supabase.functions.invoke<AppleIdentityReport>('apple-token', {
+        body: targetUserId ? { action: 'revoke', targetUserId } : { action: 'revoke' },
+      }),
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error('timeout')), 20_000),
+      ),
+    ]);
     if (error) {
       return fail(appError('network'));
     }

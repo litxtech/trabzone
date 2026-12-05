@@ -11,17 +11,15 @@ import { AuthScreen, InlineLink } from '@/features/auth/components/AuthScreen';
 import { SavedAccountsPicker } from '@/features/auth/components/SavedAccountsPicker';
 import { loadAccountSession, switchToAccount } from '@/features/accounts/account-sessions';
 import { safeNextPath } from '@/features/auth/next-path';
-import { finishSignUpFromMetadata } from '@/features/auth/signup-completion';
-import { rememberAccount, useSavedAccountsStore, useSavedAccounts, type SavedAccount } from '@/features/auth/saved-accounts';
+import { useSavedAccountsStore, useSavedAccounts, type SavedAccount } from '@/features/auth/saved-accounts';
 import { WebLoginPage } from '@/features/web/components/WebLoginPage';
 import { SocialAuthButtons } from '@/features/auth/components/SocialAuthButtons';
 import { socialAvailability } from '@/features/auth/social-availability';
 import { FormError } from '@/features/auth/components/FormError';
 import { loginSchema, type LoginValues } from '@/features/auth/validators';
 import { PolicyLinks } from '@/features/legal/components/RegistrationPolicies';
-import { prefetchPostLoginData } from '@/features/auth/post-login-prefetch';
-import { profileQueryKeys } from '@/features/profile/hooks/use-my-profile';
-import { signInWithPassword } from '@/services/supabase/auth';
+import { completePostLogin } from '@/features/auth/post-login-prefetch';
+import { signInWithPassword, signOut } from '@/services/supabase/auth';
 import { useAuthStatus, useSession } from '@/stores/auth-store';
 import { haptics } from '@/utils/haptics';
 
@@ -86,31 +84,19 @@ function LoginScreen() {
       return;
     }
 
-    const { profile, pending } = await prefetchPostLoginData(queryClient);
-    rememberAccount({
-      id: result.data.user.id,
-      email: result.data.user.email ?? values.email,
-      name: profile.ok
-        ? `${profile.data?.first_name ?? ''} ${profile.data?.last_name ?? ''}`.trim() || undefined
-        : undefined,
-      username: profile.ok ? profile.data?.username : undefined,
-      avatarPath: profile.ok ? profile.data?.avatar_path : undefined,
-    });
-    const completed = profile.ok && profile.data?.onboarding_completed;
-    if (!completed) {
-      // Kayıt sırasında verilen bilgiler duruyorsa profil tamamlama ekranı
-      // yeniden gösterilmez; profil doğrudan tamamlanır. Çekilen veriler
-      // tekrar sorulmaz.
-      const destination = await finishSignUpFromMetadata({ profile, pending });
-      await queryClient.invalidateQueries({ queryKey: profileQueryKeys.me });
-      router.replace(destination);
+    const outcome = await completePostLogin(
+      queryClient,
+      { id: result.data.user.id, email: result.data.user.email ?? values.email },
+      next ?? '/feed',
+    );
+    if (!outcome.ok) {
+      // Silme talebi işlenen hesap: auth kaydı işleyici tarafından kaldırılana
+      // dek giriş açık kalır; hesap siliniyor bilgisiyle geri çevrilir.
+      await signOut();
+      setFormError('Bu hesap için silme işlemi sürüyor veya tamamlandı; giriş yapılamaz.');
       return;
     }
-    if (pending.ok && pending.data.length > 0) {
-      router.replace('/legal/consent');
-      return;
-    }
-    router.replace((next ?? '/feed') as Href);
+    router.replace(outcome.destination as Href);
   });
 
   return (

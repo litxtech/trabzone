@@ -1,11 +1,21 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import { AppText, Avatar } from '@/components/ui';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
-import { ProfilePreviewSheet } from '@/features/profile/components/ProfilePreviewSheet';
+import {
+  ProfilePreviewSheet,
+  type ProfilePreviewSheetHandle,
+} from '@/features/profile/components/ProfilePreviewSheet';
 import { prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { PremiumSheet } from '@/features/overlay/PremiumSheet';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -26,7 +36,7 @@ type Props = {
    */
   embedded?: boolean;
   /** Profil gibi başka bir ekrana geçerken çağrılır (hikâye modalını kapatmak için). */
-  onNavigate?: () => void;
+  onNavigate?: (action?: () => void) => void;
 };
 
 function displayName(viewer: {
@@ -40,14 +50,21 @@ function displayName(viewer: {
   );
 }
 
+/** Modal içi katmanlara geri tuşunu iletmek için ebeveynin kullandığı kanal. */
+export type StoryViewersSheetHandle = {
+  /** En üstteki katmanı (önizleme › liste) kapatır. */
+  handleBack: () => boolean;
+};
+
 /** Hikâyeyi görüntüleyenler — yukarı kaydırmayla açılan liste (yalnızca kendi hikâyesi). */
-export function StoryViewersSheet({
+export const StoryViewersSheet = forwardRef<StoryViewersSheetHandle, Props>(
+function StoryViewersSheet({
   storyId,
   visible,
   onClose,
   embedded = false,
   onNavigate,
-}: Props) {
+}: Props, ref) {
   const { theme } = useTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -58,19 +75,41 @@ export function StoryViewersSheet({
     userId: string;
     username: string | null;
   } | null>(null);
+  const previewRef = useRef<ProfilePreviewSheetHandle>(null);
 
-  const openProfile = (viewer: { user_id: string; username: string }) => {
-    haptics.tap();
-    setPreview({ userId: viewer.user_id, username: viewer.username || null });
+  // Geri tuşu katman katman iner: önizleme açıkken önce onun iç katmanları
+  // (video/avatar görüntüleyici, sonra kart), yoksa liste kapanır.
+  const handleBack = () => {
+    if (preview) {
+      if (previewRef.current?.handleBack()) {
+        return true;
+      }
+      setPreview(null);
+      return true;
+    }
+    onClose();
+    return true;
   };
+  useImperativeHandle(ref, () => ({ handleBack }));
 
-  // "Mesaj Gönder" tam sayfaya gider: önce önizleme ve görüntüleyenler
-  // katmanları, sonra hikâye modalı kapanır.
   const closeAllAndNavigate = (navigate: () => void) => {
     setPreview(null);
     onClose();
-    onNavigate?.();
-    navigate();
+    if (onNavigate) {
+      onNavigate(navigate);
+    } else {
+      navigate();
+    }
+  };
+
+  // Satıra dokununca sayfa değiştirilmez; profil önizleme kartı listenin
+  // üstünde açılır — kapanınca liste olduğu yerde durur (akış flaşı yok).
+  const openPreview = (viewer: { user_id: string; username: string }) => {
+    if (!viewer.username) {
+      return;
+    }
+    haptics.tap();
+    setPreview({ userId: viewer.user_id, username: viewer.username });
   };
 
   const items = viewers.data ?? [];
@@ -81,16 +120,9 @@ export function StoryViewersSheet({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${name} profilini aç`}
-        onPress={() => openProfile(item)}
+        onPress={() => openPreview(item)}
         onPressIn={() => prefetchProfileView(queryClient, item.username)}
-        style={({ pressed }) => [
-          styles.row,
-          {
-            backgroundColor: theme.colors.surface,
-            borderColor: theme.colors.border,
-            opacity: pressed ? 0.85 : 1,
-          },
-        ]}
+        style={({ pressed }) => [styles.row, { opacity: pressed ? 0.6 : 1 }]}
       >
         <Avatar
           uri={mediaPublicUrl('avatar', item.avatar_path)}
@@ -99,9 +131,17 @@ export function StoryViewersSheet({
           recycleKey={item.user_id}
         />
         <View style={styles.rowText}>
-          <AppText variant="bodyStrong" numberOfLines={1}>
-            {name}
-          </AppText>
+          <View style={styles.nameRow}>
+            <AppText variant="bodyStrong" numberOfLines={1} style={styles.nameText}>
+              {name}
+            </AppText>
+            {item.liked ? (
+              <Ionicons name="heart" size={12} color="#FF4D6D" />
+            ) : null}
+            {item.replied ? (
+              <Ionicons name="chatbubble-ellipses" size={12} color={theme.colors.primary} />
+            ) : null}
+          </View>
           <AppText variant="caption" color="textSecondary" numberOfLines={1}>
             {item.username ? `@${item.username}` : ''}
           </AppText>
@@ -185,6 +225,7 @@ export function StoryViewersSheet({
 
   const previewOverlay = preview ? (
     <ProfilePreviewSheet
+      ref={previewRef}
       visible
       userId={preview.userId}
       username={preview.username}
@@ -215,13 +256,15 @@ export function StoryViewersSheet({
       statusBarTranslucent
       navigationBarTranslucent
       presentationStyle="overFullScreen"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        handleBack();
+      }}
     >
       {sheet}
       {previewOverlay}
     </Modal>
   );
-}
+});
 
 const styles = StyleSheet.create({
   header: {
@@ -239,16 +282,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  list: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 24, gap: 8 },
+  list: { paddingHorizontal: 8, paddingTop: 4, paddingBottom: 24 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
     gap: 12,
   },
   rowText: { flex: 1, minWidth: 0, gap: 1 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  nameText: { flexShrink: 1 },
   state: { alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 40 },
 });

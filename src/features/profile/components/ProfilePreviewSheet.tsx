@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useMemo, useState } from 'react';
+import { forwardRef, useImperativeHandle, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -23,6 +23,8 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
 import { useSession } from '@/stores/auth-store';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
+import { ProfileContentTabs } from './ProfileContentTabs';
 
 type Props = {
   visible: boolean;
@@ -32,16 +34,23 @@ type Props = {
   onOpenChat: (conversationId: string) => void;
 };
 
+/** Modal içi katmanlar BackHandler alamaz; ebeveyn geri tuşunu buraya yollar. */
+export type ProfilePreviewSheetHandle = {
+  /** En üstteki katmanı kapatır; her durumda olayı tüketir. */
+  handleBack: () => boolean;
+};
+
 /**
  * Yorum kartının üzerinde açılan tam genişlik profil önizlemesi.
  * Yorum kartını unmount etmez; tek native Modal içinde katman olarak yaşar.
  */
-export function ProfilePreviewSheet({
+export const ProfilePreviewSheet = forwardRef<ProfilePreviewSheetHandle, Props>(
+function ProfilePreviewSheet({
   userId,
   username,
   onClose,
   onOpenChat,
-}: Props) {
+}: Props, ref) {
   const { theme } = useTheme();
   const session = useSession();
   const me = session?.user?.id ?? null;
@@ -54,6 +63,33 @@ export function ProfilePreviewSheet({
   const [followed, setFollowed] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [avatarViewer, setAvatarViewer] = useState(false);
+  // Sekme içindeki gönderi/reel dokunuşları rota push edemez (bu kart bir
+  // native Modal katmanı içinde yaşıyor); medya aynı katmanda açılır.
+  const [postViewer, setPostViewer] = useState<{
+    items: MarketMediaViewerItem[];
+    index: number;
+  } | null>(null);
+
+  // Katman yığını: geri tuşu yalnızca en üstteki katmanı kapatır. (Modal içi
+  // katmanlar JS BackHandler alamadığı için ebeveyn onRequestClose'tan iletir.)
+  useImperativeHandle(
+    ref,
+    () => ({
+      handleBack: () => {
+        if (postViewer) {
+          setPostViewer(null);
+          return true;
+        }
+        if (avatarViewer) {
+          setAvatarViewer(false);
+          return true;
+        }
+        onClose();
+        return true;
+      },
+    }),
+    [postViewer, avatarViewer, onClose],
+  );
 
   const avatarUri = profile ? mediaPublicUrl('avatar', profile.avatar_path) : null;
   const avatarItems: MarketMediaViewerItem[] = useMemo(
@@ -186,7 +222,7 @@ export function ProfilePreviewSheet({
                   {name}
                 </AppText>
                 {profile.is_verified ? (
-                  <Ionicons name="checkmark-circle" size={19} color={theme.colors.primary} />
+                  <VerifiedBadge name="checkmark-circle" size={19} color={theme.colors.primary} />
                 ) : null}
               </View>
               <AppText variant="body" color="textSecondary">
@@ -228,20 +264,33 @@ export function ProfilePreviewSheet({
 
                 <View style={styles.actions}>
                   {!isMine ? (
-                    <Button
-                      label={isFollowing ? 'Bağlantıyı Kaldır' : 'Bağlantı Kur'}
-                      variant={isFollowing ? 'secondary' : 'primary'}
-                      leftIcon={
+                    isFollowing ? (
+                      <View style={styles.connectedRow}>
                         <Ionicons
-                          name={isFollowing ? 'checkmark' : 'person-add-outline'}
-                          size={17}
-                          color={isFollowing ? theme.colors.primaryDeep : theme.colors.onPrimary}
+                          name="checkmark-circle"
+                          size={16}
+                          color={theme.colors.success}
                         />
-                      }
-                      loading={toggleFollow.isPending}
-                      onPress={handleFollow}
-                      style={styles.actionButton}
-                    />
+                        <AppText variant="label" color="textSecondary">
+                          Bağlantılısınız
+                        </AppText>
+                      </View>
+                    ) : (
+                      <Button
+                        label="Bağlantı Kur"
+                        variant="primary"
+                        leftIcon={
+                          <Ionicons
+                            name="person-add-outline"
+                            size={17}
+                            color={theme.colors.onPrimary}
+                          />
+                        }
+                        loading={toggleFollow.isPending}
+                        onPress={handleFollow}
+                        style={styles.actionButton}
+                      />
+                    )
                   ) : null}
 
                   {!isMine && canMessage.data ? (
@@ -262,6 +311,28 @@ export function ProfilePreviewSheet({
                   ) : null}
                 </View>
 
+                {!profile.restricted ? (
+                  <View style={styles.tabsWrap}>
+                    <ProfileContentTabs
+                      username={profile.username}
+                      userId={profile.id}
+                      isOwner={isMine}
+                      onOpenViewer={(items, index) =>
+                        setPostViewer({
+                          items: items.map((item) => ({
+                            id: item.id,
+                            kind: item.media_type,
+                            uri: item.uri,
+                            thumbUri: item.thumbnailUri ?? null,
+                            width: item.width ?? null,
+                            height: item.height ?? null,
+                          })),
+                          index,
+                        })
+                      }
+                    />
+                  </View>
+                ) : null}
               </>
             )}
           </ScrollView>
@@ -269,7 +340,13 @@ export function ProfilePreviewSheet({
       </PremiumSheet>
 
       {avatarViewer && avatarItems.length > 0 ? (
-        <View style={StyleSheet.absoluteFill}>
+        <View
+          style={StyleSheet.absoluteFill}
+          // Alt katmandaki StoryViewer pan'ına sızıp tüm yığını kapatan boş
+          // bölge sürüklemeleri burada sahiplenilir; içerideki FlatList/zoom
+          // jestleri daha derinde olduğu için önce onlar sahiplenir.
+          onMoveShouldSetResponder={() => true}
+        >
           <MarketMediaViewerContent
             items={avatarItems}
             initialIndex={0}
@@ -277,9 +354,22 @@ export function ProfilePreviewSheet({
           />
         </View>
       ) : null}
+
+      {postViewer ? (
+        <View
+          style={StyleSheet.absoluteFill}
+          onMoveShouldSetResponder={() => true}
+        >
+          <MarketMediaViewerContent
+            items={postViewer.items}
+            initialIndex={postViewer.index}
+            onClose={() => setPostViewer(null)}
+          />
+        </View>
+      ) : null}
     </View>
   );
-}
+});
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
@@ -339,8 +429,18 @@ const styles = StyleSheet.create({
   stat: { flex: 1, alignItems: 'center', gap: 1 },
   statValue: { fontSize: 16 },
   statDivider: { width: StyleSheet.hairlineWidth, height: 24 },
-  actions: { flexDirection: 'row', gap: 8, alignSelf: 'stretch', marginTop: 2 },
-  actionButton: { flex: 1 },
+  actions: { flexDirection: 'row', gap: 8, alignSelf: 'stretch', marginTop: 2, flexWrap: 'wrap' },
+  actionButton: { flex: 1, minWidth: 120 },
+  connectedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    flex: 1,
+    minWidth: 120,
+    paddingVertical: 10,
+  },
+  tabsWrap: { alignSelf: 'stretch', marginTop: 12, minHeight: 300 },
   notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12, borderRadius: 12 },
   flex: { flex: 1 },
 });

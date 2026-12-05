@@ -30,7 +30,6 @@ import type {
   RideAdminOverview,
   RideAdminReservation,
   RideAdminRequest,
-  RideAdminRecurring,
   RideAdminReview,
   RideAdminSettings,
   RideAdminVehicle,
@@ -44,7 +43,6 @@ import type {
   RideMyOffer,
   RideOfferDetail,
   RidePublicConfig,
-  RideRecurring,
   RideRequest,
   RideReservation,
   RideReviewsResponse,
@@ -101,7 +99,6 @@ export const rideQueryKeys = {
   discoverRequests: (filters: Record<string, unknown>) =>
     ['ride', 'discover', 'requests', filters] as const,
   favorites: ['ride', 'favorites'] as const,
-  recurring: ['ride', 'recurring'] as const,
   contacts: ['ride', 'contacts'] as const,
   reviews: (userId: string) => ['ride', 'reviews', userId] as const,
   waitlistOffers: ['ride', 'waitlist', 'offers'] as const,
@@ -1081,7 +1078,7 @@ export const getReviews = (userId: string, limit = 10) =>
   });
 
 // ---------------------------------------------------------------------------
-// Favoriler ve düzenli yolculuklar
+// Favoriler
 // ---------------------------------------------------------------------------
 
 export const listFavorites = () =>
@@ -1122,71 +1119,6 @@ export const saveFavorite = (input: {
 
 export const removeFavorite = (id: string) =>
   call<{ ok: boolean }>('ride_favorite_remove', { p_id: id });
-
-export const listRecurring = () =>
-  call<{ items: RideRecurring[] }>('ride_recurring_list').then((result) =>
-    result.ok ? ok(result.data.items) : result,
-  );
-
-export type RecurringInput = {
-  id?: string;
-  role: 'driver' | 'passenger';
-  scope: RideScope;
-  originLabel: string;
-  originCity: string;
-  originLat?: number | null;
-  originLng?: number | null;
-  destLabel: string;
-  destCity: string;
-  destLat?: number | null;
-  destLng?: number | null;
-  weekdays: number[];
-  departTime: string;
-  returnTime?: string | null;
-  seats: number;
-  pricePerSeatCents?: number | null;
-  preferences: Record<string, unknown>;
-  vehicleId?: string | null;
-  luggage: string;
-  bookingMode: RideBookingMode;
-  visibility: RideVisibility;
-  /** Yalnızca güncellemede anlamlıdır: pasif planı yeniden başlatmak için true. */
-  isActive?: boolean | null;
-};
-
-export const saveRecurring = (input: RecurringInput) =>
-  call<{ id: string }>('ride_recurring_save', {
-    p_payload: {
-      id: input.id ?? null,
-      role: input.role,
-      scope: input.scope,
-      origin_label: input.originLabel,
-      origin_city: input.originCity,
-      origin_lat: input.originLat ?? null,
-      origin_lng: input.originLng ?? null,
-      dest_label: input.destLabel,
-      dest_city: input.destCity,
-      dest_lat: input.destLat ?? null,
-      dest_lng: input.destLng ?? null,
-      weekdays: input.weekdays,
-      depart_time: input.departTime,
-      return_time: input.returnTime ?? null,
-      seats: input.seats,
-      price_per_seat_cents: input.pricePerSeatCents ?? null,
-      preferences: input.preferences,
-      vehicle_id: input.vehicleId ?? null,
-      luggage: input.luggage,
-      booking_mode: input.bookingMode,
-      visibility: input.visibility,
-      is_active: input.isActive ?? null,
-    },
-  });
-
-export const removeRecurring = (id: string) =>
-  call<{ ok: boolean }>('ride_recurring_remove', { p_id: id });
-
-export const pauseRecurringDay = (id: string, date: string) =>
-  call<{ ok: boolean }>('ride_recurring_pause_day', { p_id: id, p_date: date });
 
 // ---------------------------------------------------------------------------
 // Yönetim paneli
@@ -1424,17 +1356,6 @@ export const adminReviewModerate = (reviewId: string, hide: boolean, reason: str
     p_review_id: reviewId,
     p_hide: hide,
     p_reason: reason,
-  });
-
-export const adminRecurring = (input: {
-  active?: boolean | null;
-  limit?: number;
-  offset?: number;
-}) =>
-  call<Paged<RideAdminRecurring>>('ride_admin_recurring', {
-    p_active: input.active ?? null,
-    p_limit: input.limit ?? 30,
-    p_offset: input.offset ?? 0,
   });
 
 export type { ReservationStatus, Verification };

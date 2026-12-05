@@ -1,7 +1,14 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import { StorageImage } from '@/features/explore/components/StorageImage';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
@@ -18,12 +25,16 @@ import type { ExploreSearchItem } from '@/features/explore/types';
 import { MarketListingCard } from '@/features/marketplace/components/MarketListingCard';
 import { useMarketSearchHub } from '@/features/marketplace/hooks/use-marketplace-catalog';
 import type { MarketListing } from '@/features/marketplace/services/marketplace-catalog-service';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
+import { useFollowingIds, useToggleFollow } from '@/features/profile/hooks/use-follow';
+import { useTagSearch, useTrendingTags } from '@/features/tags/hooks/use-tags';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
 
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -87,10 +98,39 @@ export default function SearchScreen() {
   });
   const explore = useExploreSearch(debounced);
   const market = useMarketSearchHub(debounced);
+  const tags = useTagSearch(debounced, active);
+  const trending = useTrendingTags('day');
+  // Boş sorguda "önerilen kişiler": RPC popüler profiller döndürür.
+  const suggested = useDiscoverPeople({
+    query: '',
+    city: null,
+    sort: 'popular',
+    enabled: !active,
+  });
+  // Takip durumu tek sorguda gelir; toggle iyimser günceller.
+  const { data: followingIds } = useFollowingIds();
+  const toggleFollow = useToggleFollow();
+  const followingSet = useMemo(() => new Set(followingIds ?? []), [followingIds]);
+  const isFollowing = useCallback(
+    (person: DiscoverProfile) =>
+      followingIds ? followingSet.has(person.id) : person.is_following,
+    [followingIds, followingSet],
+  );
+  const togglePersonFollow = useCallback(
+    (person: DiscoverProfile) =>
+      toggleFollow.mutate({ userId: person.id, follow: !isFollowing(person) }),
+    [toggleFollow, isFollowing],
+  );
+  const followBusyId = toggleFollow.isPending ? toggleFollow.variables?.userId : null;
 
   const peopleItems = active ? (people.data ?? []) : [];
   const exploreItems = active ? (explore.data?.items ?? []) : [];
   const listingItems = active ? (market.data?.listings ?? []) : [];
+  // `module.tags` kapalıyken etiket sonuçları ve yükselen etiketler gizlenir.
+  const tagsOn = useFeature('module.tags');
+  const tagItems = active && tagsOn ? (tags.data?.items ?? []) : [];
+  const trendingItems = !active && tagsOn ? (trending.data ?? []).slice(0, 5) : [];
+  const suggestedItems = !active ? (suggested.data ?? []).slice(0, 5) : [];
 
   // Veritabanında olmayan işletmeler için harita sağlayıcıları (Google, Apple,
   // OpenStreetMap) taranır; aynı işletme iki kez listelenmez.
@@ -105,7 +145,12 @@ export default function SearchScreen() {
   const [importingKey, setImportingKey] = useState<string | null>(null);
   const [externalError, setExternalError] = useState<string | null>(null);
 
-  const total = peopleItems.length + exploreItems.length + listingItems.length + externalItems.length;
+  const total =
+    peopleItems.length +
+    exploreItems.length +
+    listingItems.length +
+    externalItems.length +
+    tagItems.length;
   const loading =
     active &&
     (people.isLoading ||
@@ -281,6 +326,84 @@ export default function SearchScreen() {
               KEŞFET
             </AppText>
             <View style={styles.shortcutGrid}>{shortcuts}</View>
+            {suggestedItems.length > 0 ? (
+              <View style={styles.section}>
+                <AppText variant="overline" color="textTertiary">
+                  ÖNERİLEN KİŞİLER
+                </AppText>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.peopleScroller}
+                >
+                  {suggestedItems.map((person) => (
+                    <PersonCard
+                      key={person.id}
+                      person={person}
+                      following={isFollowing(person)}
+                      followBusy={followBusyId === person.id}
+                      onPress={openPerson}
+                      onToggleFollow={togglePersonFollow}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
+            {trendingItems.length > 0 ? (
+              <View style={styles.section}>
+                <View style={styles.trendHeader}>
+                  <AppText variant="overline" color="textTertiary">
+                    YÜKSELEN ETİKETLER
+                  </AppText>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Tüm etiketleri aç"
+                    onPress={() => go('/tags')}
+                    hitSlop={8}
+                  >
+                    <AppText variant="caption" color="primaryDeep">
+                      Tümü
+                    </AppText>
+                  </Pressable>
+                </View>
+                <View style={styles.rows}>
+                  {trendingItems.map((tag) => (
+                    <Pressable
+                      key={tag.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`#${tag.display} etiketini aç`}
+                      onPress={() => go(`/tag/${tag.slug}`)}
+                      style={({ pressed }) => [
+                        styles.row,
+                        {
+                          backgroundColor: theme.colors.surface,
+                          borderColor: theme.colors.border,
+                          opacity: pressed ? 0.8 : 1,
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.shortcutIcon,
+                          { backgroundColor: theme.colors.primarySoft },
+                        ]}
+                      >
+                        <Ionicons name="pricetag-outline" size={18} color={theme.colors.primaryDeep} />
+                      </View>
+                      <View style={styles.rowText}>
+                        <AppText variant="bodyStrong" numberOfLines={1}>
+                          #{tag.display}
+                        </AppText>
+                        <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                          {tag.post_count} gönderi · {tag.author_count} kişi
+                        </AppText>
+                      </View>
+                      <Ionicons name="trending-up" size={16} color={theme.colors.success} />
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
             <View style={[styles.hintCard, { backgroundColor: theme.colors.primarySoft }]}>
               <Ionicons name="search-outline" size={18} color={theme.colors.primaryDeep} />
               <AppText variant="caption" color="primaryDeep" style={styles.flex}>
@@ -368,6 +491,28 @@ export default function SearchScreen() {
               {total} sonuç
             </AppText>
 
+            {peopleItems.length > 0 ? (
+              <View style={styles.section}>
+                <SectionTitle label="Kişiler" count={peopleItems.length} />
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.peopleScroller}
+                >
+                  {peopleItems.slice(0, 8).map((person) => (
+                    <PersonCard
+                      key={person.id}
+                      person={person}
+                      following={isFollowing(person)}
+                      followBusy={followBusyId === person.id}
+                      onPress={openPerson}
+                      onToggleFollow={togglePersonFollow}
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
+
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Eczanelerde ${debounced} ara`}
@@ -394,68 +539,6 @@ export default function SearchScreen() {
               </View>
               <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
             </Pressable>
-
-            {peopleItems.length > 0 ? (
-              <View style={styles.section}>
-                <SectionTitle label="Kişiler" count={peopleItems.length} />
-                <View style={styles.rows}>
-                  {peopleItems.slice(0, 6).map((person) => {
-                    const name =
-                      `${person.first_name ?? ''} ${person.last_name ?? ''}`.trim() ||
-                      person.username;
-                    return (
-                      <Pressable
-                        key={person.id}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${name} profilini aç`}
-                        onPress={() => openPerson(person)}
-                        style={({ pressed }) => [
-                          styles.row,
-                          {
-                            backgroundColor: theme.colors.surface,
-                            borderColor: theme.colors.border,
-                            opacity: pressed ? 0.8 : 1,
-                          },
-                        ]}
-                      >
-                        <Avatar
-                          uri={mediaPublicUrl('avatar', person.avatar_path)}
-                          name={name}
-                          size={42}
-                          recycleKey={person.id}
-                        />
-                        <View style={styles.rowText}>
-                          <View style={styles.nameRow}>
-                            <AppText variant="bodyStrong" numberOfLines={1} style={styles.title}>
-                              {name}
-                            </AppText>
-                            {person.is_verified ? (
-                              <Ionicons
-                                name="checkmark-circle"
-                                size={14}
-                                color={theme.colors.primary}
-                              />
-                            ) : null}
-                            {person.is_founder ? (
-                              <FounderBadge size={14} username={person.username} />
-                            ) : null}
-                          </View>
-                          <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-                            @{person.username}
-                            {person.city ? ` · ${person.city}` : ''}
-                          </AppText>
-                        </View>
-                        <Ionicons
-                          name="chevron-forward"
-                          size={16}
-                          color={theme.colors.textTertiary}
-                        />
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
 
             {exploreItems.length > 0 ? (
               <View style={styles.section}>
@@ -593,6 +676,54 @@ export default function SearchScreen() {
               </View>
             ) : null}
 
+            {tagItems.length > 0 ? (
+              <View style={styles.section}>
+                <SectionTitle label="Etiketler" count={tagItems.length} />
+                <View style={styles.rows}>
+                  {tagItems.slice(0, 6).map((tag) => (
+                    <Pressable
+                      key={tag.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`#${tag.display} etiketini aç`}
+                      onPress={() => go(`/tag/${tag.slug}`)}
+                      style={({ pressed }) => [
+                        styles.row,
+                        {
+                          backgroundColor: theme.colors.surface,
+                          borderColor: theme.colors.border,
+                          opacity: pressed ? 0.8 : 1,
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.shortcutIcon,
+                          { backgroundColor: theme.colors.primarySoft },
+                        ]}
+                      >
+                        <AppText variant="h3" color="primaryDeep">
+                          #
+                        </AppText>
+                      </View>
+                      <View style={styles.rowText}>
+                        <AppText variant="bodyStrong" numberOfLines={1}>
+                          #{tag.display}
+                        </AppText>
+                        <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                          {tag.usage_count} içerik
+                        </AppText>
+                      </View>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={16}
+                        color={theme.colors.textTertiary}
+                      />
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
             {listingItems.length > 0 ? (
               <View style={styles.section}>
                 <SectionTitle label="Marketplace" count={listingItems.length} />
@@ -632,6 +763,97 @@ function SectionTitle({ label, count }: { label: string; count: number }) {
         </AppText>
       </View>
     </View>
+  );
+}
+
+function compactFollowers(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}K`;
+  return String(count);
+}
+
+/** Instagram "önerilenler" kartı: yuvarlak avatar + isim + takip butonu. */
+function PersonCard({
+  person,
+  following,
+  followBusy,
+  onPress,
+  onToggleFollow,
+}: {
+  person: DiscoverProfile;
+  following: boolean;
+  followBusy: boolean;
+  onPress: (person: DiscoverProfile) => void;
+  onToggleFollow: (person: DiscoverProfile) => void;
+}) {
+  const { theme } = useTheme();
+  const name =
+    `${person.first_name ?? ''} ${person.last_name ?? ''}`.trim() || person.username;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${name} profilini aç`}
+      onPress={() => onPress(person)}
+      style={({ pressed }) => [
+        styles.personCard,
+        {
+          backgroundColor: theme.colors.surface,
+          borderColor: theme.colors.border,
+          opacity: pressed ? 0.85 : 1,
+        },
+      ]}
+    >
+      <Avatar
+        uri={mediaPublicUrl('avatar', person.avatar_path)}
+        name={name}
+        size={72}
+        recycleKey={person.id}
+      />
+      <View style={styles.personCardTexts}>
+        <View style={styles.personCardNameRow}>
+          <AppText variant="bodyStrong" numberOfLines={1} align="center" style={styles.flexShrink}>
+            {name}
+          </AppText>
+          {person.is_verified ? (
+            <VerifiedBadge
+              name="checkmark-circle"
+              size={13}
+              color={theme.colors.primary}
+            />
+          ) : null}
+          {person.is_founder ? (
+            <FounderBadge size={13} username={person.username} />
+          ) : null}
+        </View>
+        <AppText variant="caption" color="textTertiary" numberOfLines={1} align="center">
+          @{person.username}
+        </AppText>
+        <AppText variant="caption" color="textSecondary" numberOfLines={1} align="center">
+          {compactFollowers(person.followers_count)} takipçi
+        </AppText>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={following ? 'Takibi bırak' : 'Takip et'}
+        disabled={followBusy}
+        onPress={() => onToggleFollow(person)}
+        style={({ pressed }) => [
+          styles.personCardFollow,
+          {
+            backgroundColor: following ? theme.colors.surfaceMuted : theme.colors.primary,
+            opacity: pressed || followBusy ? 0.7 : 1,
+          },
+        ]}
+      >
+        <AppText
+          variant="caption"
+          color={following ? 'text' : '#FFFFFF'}
+          style={styles.personCardFollowText}
+        >
+          {following ? 'Takiptesin' : 'Takip et'}
+        </AppText>
+      </Pressable>
+    </Pressable>
   );
 }
 
@@ -678,6 +900,11 @@ const styles = StyleSheet.create({
     borderRadius: 14,
   },
   section: { gap: 8 },
+  trendHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
   sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   countPill: {
     minWidth: 20,
@@ -690,6 +917,31 @@ const styles = StyleSheet.create({
   countText: { fontSize: 10.5, lineHeight: 14 },
   providerTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
   rows: { gap: 8 },
+  peopleScroller: { gap: 10, paddingRight: 20 },
+  personCard: {
+    width: 152,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 14,
+    alignItems: 'center',
+    gap: 10,
+  },
+  personCardTexts: { alignItems: 'center', gap: 2, alignSelf: 'stretch' },
+  personCardNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    maxWidth: '100%',
+  },
+  flexShrink: { flexShrink: 1 },
+  personCardFollow: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  personCardFollowText: { fontWeight: '700' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

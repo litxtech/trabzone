@@ -46,8 +46,6 @@ function shouldPersistKey(queryKey: readonly unknown[]): boolean {
       return true;
     case 'live-news':
       return sub === 'list';
-    case 'sports':
-      return sub === 'feed-card';
     default:
       return false;
   }

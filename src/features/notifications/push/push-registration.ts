@@ -65,7 +65,6 @@ const CHANNELS: ChannelDef[] = [
   { id: 'pharmacy', name: 'Nöbetçi eczane', description: 'Günlük nöbetçi eczane duyuruları', importance: 'HIGH' },
   { id: 'earthquake', name: 'Deprem bildirimleri', description: 'Trabzone Deprem Merkezi kayıt bildirimleri', importance: 'DEFAULT', sound: 'earthquake_alert.wav' },
   { id: 'earthquake-important', name: 'Önemli deprem kayıtları', description: 'Büyüklüğü 4,0 ve üzeri deprem kayıtları', importance: 'HIGH', sound: 'earthquake_alert.wav' },
-  { id: 'sports', name: 'Trabzonspor maç bildirimleri', description: 'Gol, kart, başlama ve sonuç bildirimleri', importance: 'HIGH' },
 ];
 
 /** Özel ses taşıyan kanallar — ses değişikliğinde yeniden yaratılmaları gerekir. */

@@ -13,6 +13,7 @@ import { haptics } from '@/utils/haptics';
 
 import { inviteLiveGuest } from '../services/live-stream-service';
 import type { LivePendingEntry } from '../services/live-stream-service';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 function friendName(friend: FriendItem): string {
   const full = `${friend.first_name ?? ''} ${friend.last_name ?? ''}`.trim();
@@ -113,7 +114,7 @@ export function LiveInviteSheet({
               {name}
             </AppText>
             {item.is_verified ? (
-              <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+              <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
             ) : null}
           </View>
           {item.username ? (

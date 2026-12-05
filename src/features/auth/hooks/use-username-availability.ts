@@ -26,7 +26,7 @@ const RESERVED_USERNAMES = new Set([
   'system',
 ]);
 
-export const USERNAME_DEBOUNCE_MS = 150;
+export const USERNAME_DEBOUNCE_MS = 100;
 
 export type UsernameCheckState =
   | 'empty'

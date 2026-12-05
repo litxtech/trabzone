@@ -15,7 +15,7 @@ import {
 import type { ChatMessage } from '../services/messaging-service';
 
 /**
- * WhatsApp tarzı cam (glass) sesli mesaj kartı: oynat/duraklat, ilerleme
+ * Saydam zeminli sesli mesaj kartı: oynat/duraklat, ilerleme
  * çubuğu (dokunarak sarma), süre ve hız seçici. Üstteki `VoicePlayerProvider`
  * sayesinde ardışık sesliler otomatik sırayla çalar.
  */
@@ -67,19 +67,12 @@ export function VoiceMessageCard({
 
   const fg = mine ? '#FFFFFF' : theme.colors.text;
   const fgSoft = mine ? 'rgba(255,255,255,0.72)' : theme.colors.textSecondary;
-  const trackBg = mine ? 'rgba(255,255,255,0.28)' : theme.colors.surfaceMuted;
-  const fillBg = mine ? '#FFFFFF' : theme.colors.primary;
+  const accent = mine ? '#FFFFFF' : theme.colors.primary;
+  const trackBg = mine ? 'rgba(255,255,255,0.26)' : theme.colors.surfaceMuted;
+  const fillBg = accent;
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: mine ? 'rgba(255,255,255,0.16)' : 'rgba(148,163,184,0.14)',
-          borderColor: mine ? 'rgba(255,255,255,0.26)' : theme.colors.border,
-        },
-      ]}
-    >
+    <View style={styles.card}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={playing ? 'Duraklat' : 'Sesli mesajı oynat'}
@@ -88,7 +81,8 @@ export function VoiceMessageCard({
         style={({ pressed }) => [
           styles.playButton,
           {
-            backgroundColor: mine ? 'rgba(255,255,255,0.22)' : theme.colors.primarySoft,
+            backgroundColor: mine ? 'rgba(255,255,255,0.20)' : theme.colors.primarySoft,
+            borderColor: mine ? 'rgba(255,255,255,0.35)' : theme.colors.primary + '33',
             opacity: pressed ? 0.7 : 1,
           },
         ]}
@@ -98,8 +92,8 @@ export function VoiceMessageCard({
         ) : (
           <Ionicons
             name={playing ? 'pause' : 'play'}
-            size={17}
-            color={fg}
+            size={19}
+            color={accent}
             style={playing ? undefined : { marginLeft: 2 }}
           />
         )}
@@ -118,14 +112,18 @@ export function VoiceMessageCard({
           style={styles.seekArea}
         >
           <View style={[styles.track, { backgroundColor: trackBg }]}>
-            <View style={[styles.fill, { width: `${progress * 100}%`, backgroundColor: fillBg }]} />
+            <View style={[styles.fill, { width: `${progress * 100}%`, backgroundColor: fillBg }]}>
+              {progress > 0.01 ? (
+                <View style={[styles.knob, { backgroundColor: fillBg, borderColor: trackBg }]} />
+              ) : null}
+            </View>
           </View>
         </Pressable>
         <View style={styles.timeRow}>
           <AppText variant="caption" color={mine ? 'rgba(255,255,255,0.85)' : 'textTertiary'}>
             {formatAudioDuration(positionSec)}
           </AppText>
-          <AppText variant="caption" color={fgSoft}>
+          <AppText variant="caption" color={fgSoft} style={styles.totalTime}>
             {formatAudioDuration(totalSec)}
           </AppText>
         </View>
@@ -139,7 +137,7 @@ export function VoiceMessageCard({
           style={({ pressed }) => [
             styles.rateChip,
             {
-              backgroundColor: mine ? 'rgba(255,255,255,0.18)' : theme.colors.surfaceMuted,
+              borderColor: mine ? 'rgba(255,255,255,0.35)' : theme.colors.border,
               opacity: pressed ? 0.7 : 1,
             },
           ]}
@@ -165,37 +163,50 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    width: 230,
+    gap: 12,
+    width: 236,
     maxWidth: '100%',
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
   },
   playButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  middle: { flex: 1, gap: 3 },
-  seekArea: { height: 18, justifyContent: 'center' },
-  track: { height: 4, borderRadius: 2, overflow: 'hidden' },
-  fill: { height: 4, borderRadius: 2 },
+  middle: { flex: 1, gap: 4 },
+  seekArea: { height: 20, justifyContent: 'center' },
+  track: { height: 5, borderRadius: 3 },
+  fill: {
+    height: 5,
+    borderRadius: 3,
+    justifyContent: 'center',
+  },
+  knob: {
+    position: 'absolute',
+    right: -4,
+    top: '50%',
+    width: 9,
+    height: 9,
+    marginTop: -4.5,
+    borderRadius: 5,
+    borderWidth: 2,
+  },
   timeRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  totalTime: { fontVariant: ['tabular-nums'] },
   rateChip: {
-    minWidth: 34,
+    minWidth: 36,
     height: 26,
     borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
   },
   rateText: { fontWeight: '700' },
   durationOnly: { minWidth: 30, textAlign: 'right' },

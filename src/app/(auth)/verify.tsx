@@ -36,14 +36,17 @@ export default function VerifyScreen() {
     return () => clearTimeout(timer);
   }, [cooldown]);
 
-  const verify = async () => {
-    if (code.length !== 6) {
+  const verify = async (value: string) => {
+    if (value.length !== 6) {
       setError('6 haneli kodu gir.');
+      return;
+    }
+    if (submitting) {
       return;
     }
     setSubmitting(true);
     setError(null);
-    const result = await verifySignUpOtp(email, code);
+    const result = await verifySignUpOtp(email, value);
 
     if (!result.ok) {
       setSubmitting(false);
@@ -53,7 +56,15 @@ export default function VerifyScreen() {
       return;
     }
 
-    const applied = await applyWebRegistrationMetadata();
+    // Kayıt sırasında ad, soyad ve kullanıcı adı zaten alındığı için profil
+    // burada tekrar sorulmadan tamamlanır; ekran yalnızca eksik bilgi varsa
+    // (ör. sosyal giriş) gösterilir. Sözleşme/doğum tarihi yazımları ile
+    // profil tamamlama birbirinden bağımsız: paralel çalıştırılıp kod doğru
+    // ise bekletilmeden akışa geçilir.
+    const [applied, destination] = await Promise.all([
+      applyWebRegistrationMetadata(),
+      finishSignUpFromMetadata(),
+    ]);
     if (!applied.ok) {
       setSubmitting(false);
       haptics.error();
@@ -61,13 +72,8 @@ export default function VerifyScreen() {
       return;
     }
 
-    // Kayıt sırasında ad, soyad ve kullanıcı adı zaten alındığı için profil
-    // burada tekrar sorulmadan tamamlanır; ekran yalnızca eksik bilgi varsa
-    // (ör. sosyal giriş) gösterilir.
-    const destination = await finishSignUpFromMetadata();
-    setSubmitting(false);
     haptics.success();
-    await queryClient.invalidateQueries({ queryKey: ['my-profile'] });
+    void queryClient.invalidateQueries({ queryKey: ['my-profile'] });
     router.replace(destination);
   };
 
@@ -95,10 +101,23 @@ export default function VerifyScreen() {
     >
       <FormError message={error} />
 
-      <OtpInput value={code} onChange={setCode} error={error} />
+      <OtpInput
+        value={code}
+        onChange={(value) => {
+          setCode(value);
+          if (error) {
+            setError(null);
+          }
+          // 6. hane girilir girilmez doğrula; "Doğrula" düğmesini bekletme.
+          if (value.length === 6) {
+            void verify(value);
+          }
+        }}
+        error={error}
+      />
 
       <View style={styles.actions}>
-        <Button label="Doğrula" loading={submitting} onPress={verify} />
+        <Button label="Doğrula" loading={submitting} onPress={() => void verify(code)} />
         <Button
           label={cooldown > 0 ? `Tekrar gönder (${cooldown}s)` : 'Kodu tekrar gönder'}
           variant="ghost"

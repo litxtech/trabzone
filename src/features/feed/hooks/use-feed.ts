@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
   type InfiniteData,
+  type QueryClient,
 } from '@tanstack/react-query';
 
 import {
@@ -23,6 +24,7 @@ import {
   togglePostSave,
   updatePost,
   createPost,
+  type FeedCursor,
   type FeedFilter,
   type FeedPage,
   type FeedPost,
@@ -32,7 +34,20 @@ import {
 } from '../services/feed-service';
 import { unwrap } from '@/utils/result';
 
-type InfiniteFeed = InfiniteData<FeedPage, string | null>;
+type InfiniteFeed = InfiniteData<FeedPage, FeedCursor | null>;
+
+/** Sunucu keyset imlecini tam döndüremezse (eski fonksiyon) sonsuz
+    "aynı sayfayı tekrar çek" döngüsüne girilmesin diye cursor şart. */
+function nextFeedPage(lastPage: FeedPage): FeedCursor | undefined {
+  if (!lastPage.has_more || !lastPage.next_cursor) {
+    return undefined;
+  }
+  return {
+    cursor: lastPage.next_cursor,
+    score: lastPage.next_score ?? null,
+    id: lastPage.next_id ?? null,
+  };
+}
 
 function mapPostInPages(
   data: InfiniteFeed | undefined,
@@ -121,8 +136,22 @@ export function useFeed(filter: FeedFilter, city: string | null) {
     // Sayfa başına 16 kart: 12'ye göre %33 daha az sayfalama isteği; uzun
     // kaydırmalarda "yükleniyor" boşlukları seyrekleşir.
     queryFn: ({ pageParam }) => unwrap(fetchFeed({ filter, city, cursor: pageParam, limit: 16 })),
-    initialPageParam: null as string | null,
-    getNextPageParam: (lastPage) => (lastPage.has_more ? lastPage.next_cursor : undefined),
+    initialPageParam: null as FeedCursor | null,
+    getNextPageParam: nextFeedPage,
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * Keşfet sekmesinin 'popular' akışını uygulama açılırken arka planda ısıtır
+ * (`prefetchReelsFeed` kalıbı): sekmeye ilk basışta ızgara beklemeden gelir.
+ */
+export function prefetchExploreFeed(queryClient: QueryClient) {
+  return queryClient.prefetchInfiniteQuery({
+    queryKey: feedQueryKeys.feed('popular', null),
+    queryFn: ({ pageParam }) =>
+      unwrap(fetchFeed({ filter: 'popular', city: null, cursor: pageParam, limit: 16 })),
+    initialPageParam: null as FeedCursor | null,
     staleTime: 30_000,
   });
 }
@@ -186,8 +215,13 @@ export function useUpdatePost() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (input: { postId: string; body: string | null; visibility?: PostVisibility }) =>
-      unwrap(updatePost(input)),
+    mutationFn: (input: {
+      postId: string;
+      body: string | null;
+      visibility?: PostVisibility;
+      topics?: string[];
+      location?: { kind: string; id: string } | 'clear';
+    }) => unwrap(updatePost(input)),
     onSuccess: (post) => {
       patchPostEverywhere(queryClient, post.id, () => post);
       void queryClient.invalidateQueries({ queryKey: ['feed', 'list'] });

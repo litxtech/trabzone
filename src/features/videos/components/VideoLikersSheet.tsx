@@ -11,6 +11,7 @@ import { useRouter } from '@/utils/router';
 
 import { useVideoLikers } from '../hooks/use-videos';
 import type { VideoLiker } from '../services/video-service';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type Props = {
   videoId: string;
@@ -63,11 +64,11 @@ export function VideoLikersSheet({ videoId, visible, onClose }: Props) {
         />
         <View style={styles.rowText}>
           <View style={styles.nameRow}>
-            <AppText variant="bodyStrong" numberOfLines={1} style={styles.flex}>
+            <AppText variant="bodyStrong" numberOfLines={1} style={styles.name}>
               {name}
             </AppText>
             {item.is_verified ? (
-              <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+              <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
             ) : null}
             {item.is_founder ? (
               <FounderBadge size={14} username={item.username ?? ''} displayName={name} />
@@ -193,6 +194,6 @@ const styles = StyleSheet.create({
   },
   rowText: { flex: 1, minWidth: 0, gap: 1 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  flex: { flex: 1 },
+  name: { flexShrink: 1 },
   state: { alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 40 },
 });

@@ -7,7 +7,9 @@ import { DrawerIdentity } from '@/components/navigation/DrawerIdentity';
 import { DrawerDivider, DrawerRow, DrawerSection } from '@/components/navigation/DrawerRow';
 import { DrawerStoreSection } from '@/components/navigation/DrawerStoreSection';
 import { AppText } from '@/components/ui';
-import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
+import { useFeature, useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
+import { useDrawerMenuItems } from '@/features/navigation/drawer-menu';
+import { usePollsCanManage } from '@/features/polls/hooks/use-polls';
 import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useMyRoles } from '@/features/profile/hooks/use-my-profile';
 import { useRideProfile } from '@/features/ride/hooks/use-ride';
@@ -43,11 +45,20 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
   const { data: roles } = useMyRoles();
   const isStaff = roles?.some((role) => STAFF_ROLES.includes(role)) ?? false;
   const rideModuleOn = useFeatureFlags().data?.['module.ride'] !== false;
+  // `social.mentions` kapalıysa etiket satırı gösterilmez (ayarlarla aynı kural).
+  const mentionsOn = useFeature('social.mentions');
+  const pollsManage = usePollsCanManage();
+  const canManagePolls = pollsManage.data === true;
+  // Vitrin kartları hamburger menüyle aynı `drawer.menu` yapılandırmasını
+  // paylaşır: yönetici düzenlemesi iki menüde de geçerli olur.
+  const vitrin = useDrawerMenuItems().find((group) => group.section.key === 'vitrin');
 
   const go = useCallback(
     (href: string) => {
-      onClose();
+      // Önce hedefe git, sonra paneli kapat (DrawerMenu ile aynı sıralama —
+      // kapanışta aradaki sayfa görünmesin).
       router.navigate(href as never);
+      onClose();
     },
     [onClose, router],
   );
@@ -86,12 +97,23 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
           badge={pendingRequests}
           onPress={() => go('/settings/friends')}
         />
+        {mentionsOn ? (
+          <>
+            <DrawerDivider />
+            <DrawerRow
+              icon="at-outline"
+              label="Etiketler"
+              hint="Seni etiketleyenler"
+              onPress={() => go('/settings/mentions' as never)}
+            />
+          </>
+        ) : null}
         <DrawerDivider />
         <DrawerRow
           icon="heart-outline"
-          label="Üyeliğim"
-          hint="Trabzone Destekçisi"
-          onPress={() => go('/settings/membership' as never)}
+          label="Aboneliğim"
+          hint="Abonelik"
+          onPress={() => go('/subscription' as never)}
         />
         <DrawerDivider />
         <DrawerRow
@@ -124,6 +146,20 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
           label="Hesap ve güvenlik"
           hint="Giriş yöntemleri"
           onPress={() => go('/settings/account')}
+        />
+        <DrawerDivider />
+        <DrawerRow
+          icon="time-outline"
+          label="İşlem geçmişim"
+          hint="Kullanım süresi + PDF veri"
+          onPress={() => go('/settings/activity-history' as never)}
+        />
+        <DrawerDivider />
+        <DrawerRow
+          icon="cloud-download-outline"
+          label="Veri talepleri"
+          hint="KVKK · hesap verisi"
+          onPress={() => go('/settings/data-requests' as never)}
         />
         <DrawerDivider />
         <DrawerRow
@@ -224,19 +260,38 @@ export function ProfileMenu({ onClose }: { onClose: () => void }) {
         />
       </DrawerSection>
 
-      {isStaff ? (
+      {isStaff || canManagePolls ? (
         <DrawerSection title="Yönetim">
-          <DrawerRow
-            icon="newspaper-outline"
-            label="Haber onayları"
-            hint="Onay kuyruğu"
-            onPress={() => go('/admin-news' as never)}
-          />
+          {isStaff ? (
+            <DrawerRow
+              icon="newspaper-outline"
+              label="Haber onayları"
+              hint="Onay kuyruğu"
+              onPress={() => go('/admin-news' as never)}
+            />
+          ) : null}
+          {canManagePolls ? (
+            <>
+              {isStaff ? <DrawerDivider /> : null}
+              <DrawerRow
+                icon="podium-outline"
+                label="Anket yönetimi"
+                hint="Oluştur, planla, yönet"
+                onPress={() => go('/settings/polls' as never)}
+              />
+            </>
+          ) : null}
         </DrawerSection>
       ) : null}
 
       {/* Mağaza vitrini: menünün en altındaki tanıtım alanı. */}
-      <DrawerStoreSection />
+      {vitrin ? (
+        <DrawerStoreSection
+          title={vitrin.section.title}
+          subtitle={vitrin.section.subtitle}
+          items={vitrin.items}
+        />
+      ) : null}
 
       <View style={styles.bottom}>
         <DrawerRow

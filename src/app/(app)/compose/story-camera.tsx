@@ -49,6 +49,8 @@ function StoryCameraInner({ camera }: { camera: CameraModule }) {
   const cameraRef = useRef<CameraViewInstance>(null);
   const closedRef = useRef(false);
   const recordingRef = useRef(false);
+  // Çekim async: süren çekimde ikinci komut (salla/dokun) yoksayılır.
+  const capturingRef = useRef(false);
   const recordStartedAt = useRef(0);
   const recordPromise = useRef<Promise<{ uri: string } | undefined> | null>(null);
   const recordTimer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -149,9 +151,10 @@ function StoryCameraInner({ camera }: { camera: CameraModule }) {
   }, [finishWithAsset, videoPreviewAvailable]);
 
   const takePhoto = useCallback(async () => {
-    if (!ready || recordingRef.current || !cameraRef.current) {
+    if (!ready || recordingRef.current || capturingRef.current || !cameraRef.current) {
       return;
     }
+    capturingRef.current = true;
     haptics.tap();
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.9 });
@@ -171,6 +174,8 @@ function StoryCameraInner({ camera }: { camera: CameraModule }) {
       });
     } catch {
       Alert.alert('Kamera', 'Fotoğraf çekilemedi. Tekrar dene.');
+    } finally {
+      capturingRef.current = false;
     }
   }, [finishWithAsset, ready]);
 

@@ -4,14 +4,16 @@ import { Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/ui';
+import {
+  APP_STORE_URL,
+  PLAY_STORE_URL,
+  type DrawerItem,
+} from '@/features/navigation/drawer-menu';
 import { siteBase } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
-
-const APP_STORE_URL = 'https://apps.apple.com/tr/app/trabzone/id6825082780?l=tr';
-const PLAY_STORE_URL =
-  'https://play.google.com/store/apps/details?id=com.litxtech.trabzone&pcampaignid=web_share';
+import { useRouter } from '@/utils/router';
 
 const SHARE_MESSAGE =
   'Trabzon ve Karadeniz artık cebinde!\n\n' +
@@ -21,9 +23,10 @@ const SHARE_MESSAGE =
 
 /**
  * Paylaşımda platforma uygun mağaza bağlantısı gönderilir: iOS → App Store,
- * Android → Google Play, web/diğer → site ana sayfası.
+ * Android → Google Play, web/diğer → site ana sayfası. `drawer.menu`
+ * ayarında `invite` öğesine URL girilirse o bağlantı baskın olur.
  */
-const SHARE_URL = Platform.select({
+const DEFAULT_SHARE_URL = Platform.select({
   ios: APP_STORE_URL,
   android: PLAY_STORE_URL,
   default: `${siteBase()}/`,
@@ -97,7 +100,7 @@ function ShareMark({ size = 18, color }: { size?: number; color: string }) {
 
 type StoreCardProps = {
   title: string;
-  hint: string;
+  hint?: string;
   url: string;
   logo: React.ReactNode;
   /** Logo chip zemini; marka zemininden bağımsız kalır (App Store siyah). */
@@ -143,9 +146,11 @@ function StoreCard({
         <AppText variant="bodyStrong" numberOfLines={1}>
           {title}
         </AppText>
-        <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-          {hint}
-        </AppText>
+        {hint ? (
+          <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+            {hint}
+          </AppText>
+        ) : null}
       </View>
       <View style={[styles.goChip, { backgroundColor: theme.colors.surfaceMuted }]}>
         <Ionicons name="open-outline" size={14} color={theme.colors.textSecondary} />
@@ -154,14 +159,11 @@ function StoreCard({
   );
 }
 
-/**
- * Hamburger menünün en altındaki mağaza vitrini: App Store ve Google Play
- * indirme kartları + Trabzone'u arkadaşlarla paylaş kartı.
- */
-export function DrawerStoreSection() {
+function ShareCard({ item }: { item: DrawerItem }) {
   const { theme } = useTheme();
   // Native paylaşım sayfası açıkken ikinci bir tanesinin açılmasını engeller.
   const shareOpen = useRef(false);
+  const url = item.url ?? DEFAULT_SHARE_URL;
 
   const shareApp = useCallback(() => {
     if (shareOpen.current) {
@@ -172,72 +174,169 @@ export function DrawerStoreSection() {
     void shareContent({
       title: "Trabzone'u paylaş",
       message: SHARE_MESSAGE,
-      url: SHARE_URL,
+      url,
     }).finally(() => {
       shareOpen.current = false;
     });
-  }, []);
+  }, [url]);
 
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={item.label ?? "Trabzone'u arkadaşlarınla paylaş"}
+      onPress={shareApp}
+      style={({ pressed }) => [
+        styles.card,
+        theme.shadows.xs,
+        {
+          backgroundColor: theme.colors.primarySoft,
+          borderColor: theme.colors.primary,
+          transform: [{ scale: pressed ? 0.985 : 1 }],
+          opacity: pressed ? 0.9 : 1,
+        },
+      ]}
+    >
+      <View style={[styles.logoChip, { backgroundColor: theme.colors.primary }]}>
+        <ShareMark size={18} color={theme.colors.onPrimary} />
+      </View>
+      <View style={styles.cardText}>
+        <AppText variant="bodyStrong" color="primaryDeep" numberOfLines={1}>
+          {item.label ?? 'Trabzone’u Arkadaşlarınla Paylaş'}
+        </AppText>
+        <AppText variant="caption" color="primaryDeep" numberOfLines={1} style={styles.shareHint}>
+          {item.hint ?? 'Daha fazla kişiyi Trabzone’a davet et.'}
+        </AppText>
+      </View>
+      <Ionicons name="share-social-outline" size={16} color={theme.colors.primaryDeep} />
+    </Pressable>
+  );
+}
+
+/** Vitrindeki uygulama içi bağlantı kartı (link tipi öğe). */
+function InternalCard({ item }: { item: DrawerItem }) {
+  const { theme } = useTheme();
+  const router = useRouter();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={item.label ?? item.id}
+      onPress={() => {
+        haptics.tap();
+        if (item.href) router.push(item.href as never);
+      }}
+      style={({ pressed }) => [
+        styles.card,
+        theme.shadows.card,
+        {
+          backgroundColor: theme.colors.surface,
+          borderColor: theme.colors.border,
+          transform: [{ scale: pressed ? 0.985 : 1 }],
+          opacity: pressed ? 0.92 : 1,
+        },
+      ]}
+    >
+      <View style={[styles.logoChip, { backgroundColor: theme.colors.primarySoft }]}>
+        <Ionicons
+          name={(item.icon ?? 'link-outline') as never}
+          size={18}
+          color={theme.colors.primary}
+        />
+      </View>
+      <View style={styles.cardText}>
+        <AppText variant="bodyStrong" numberOfLines={1}>
+          {item.label ?? item.id}
+        </AppText>
+        {item.hint ? (
+          <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+            {item.hint}
+          </AppText>
+        ) : null}
+      </View>
+      <View style={[styles.goChip, { backgroundColor: theme.colors.surfaceMuted }]}>
+        <Ionicons name="chevron-forward" size={14} color={theme.colors.textSecondary} />
+      </View>
+    </Pressable>
+  );
+}
+
+/**
+ * Hamburger menünün vitrin bölümü: mağaza indirme kartları ve paylaşım
+ * kartı. Öğeler `drawer.menu` ayarından gelir — yönetici bağlantıları
+ * düzenler, kartları gizler ve sıralar.
+ */
+export function DrawerStoreSection({
+  title,
+  subtitle,
+  items,
+}: {
+  title: string;
+  subtitle?: string;
+  items: DrawerItem[];
+}) {
+  if (items.length === 0) {
+    return null;
+  }
   return (
     <View style={styles.section}>
       <View style={styles.heading}>
-        <AppText variant="bodyStrong">Trabzone’u Keşfet ve Paylaş</AppText>
-        <AppText variant="caption" color="textSecondary">
-          Trabzone’u arkadaşlarınla paylaş, uygulamamızı indir.
-        </AppText>
+        <AppText variant="bodyStrong">{title}</AppText>
+        {subtitle ? (
+          <AppText variant="caption" color="textSecondary">
+            {subtitle}
+          </AppText>
+        ) : null}
       </View>
 
       <View style={styles.cards}>
-        <StoreCard
-          title="App Store"
-          hint="iPhone için indir"
-          url={APP_STORE_URL}
-          logo={<AppleMark size={21} />}
-          logoBackground="#000000"
-          accessibilityLabel="App Store'da Trabzone — iPhone için indir"
-        />
-        <StoreCard
-          title="Google Play"
-          hint="Android için indir"
-          url={PLAY_STORE_URL}
-          logo={<PlayMark size={20} />}
-          logoBackground="#FFFFFF"
-          accessibilityLabel="Google Play'de Trabzone — Android için indir"
-        />
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Trabzone'u arkadaşlarınla paylaş"
-          onPress={shareApp}
-          style={({ pressed }) => [
-            styles.card,
-            theme.shadows.xs,
-            {
-              backgroundColor: theme.colors.primarySoft,
-              borderColor: theme.colors.primary,
-              transform: [{ scale: pressed ? 0.985 : 1 }],
-              opacity: pressed ? 0.9 : 1,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.logoChip,
-              { backgroundColor: theme.colors.primary },
-            ]}
-          >
-            <ShareMark size={18} color={theme.colors.onPrimary} />
-          </View>
-          <View style={styles.cardText}>
-            <AppText variant="bodyStrong" color="primaryDeep" numberOfLines={1}>
-              Trabzone’u Arkadaşlarınla Paylaş
-            </AppText>
-            <AppText variant="caption" color="primaryDeep" numberOfLines={1} style={styles.shareHint}>
-              Daha fazla kişiyi Trabzone’a davet et.
-            </AppText>
-          </View>
-          <Ionicons name="share-social-outline" size={16} color={theme.colors.primaryDeep} />
-        </Pressable>
+        {items.map((item) => {
+          if (item.type === 'share') {
+            return <ShareCard key={item.id} item={item} />;
+          }
+          if (item.id === 'store-apple') {
+            return (
+              <StoreCard
+                key={item.id}
+                title={item.label ?? 'App Store'}
+                hint={item.hint ?? undefined}
+                url={item.url ?? APP_STORE_URL}
+                logo={<AppleMark size={21} />}
+                logoBackground="#000000"
+                accessibilityLabel="App Store'da Trabzone"
+              />
+            );
+          }
+          if (item.id === 'store-google') {
+            return (
+              <StoreCard
+                key={item.id}
+                title={item.label ?? 'Google Play'}
+                hint={item.hint ?? undefined}
+                url={item.url ?? PLAY_STORE_URL}
+                logo={<PlayMark size={20} />}
+                logoBackground="#FFFFFF"
+                accessibilityLabel="Google Play'de Trabzone"
+              />
+            );
+          }
+          if (item.type === 'link') {
+            // Yönetici vitrine iç bağlantı taşıyabilir — kart uygulama
+            // içi rotaya gider.
+            return <InternalCard key={item.id} item={item} />;
+          }
+          // Yönetici vitrine yeni bir mağaza kartı eklerse genel görünümle
+          // çizilir; simge Ionicons adından gelir.
+          return (
+            <StoreCard
+              key={item.id}
+              title={item.label ?? item.id}
+              hint={item.hint ?? ''}
+              url={item.url ?? siteBase()}
+              logo={<Ionicons name="link-outline" size={18} color="#FFFFFF" />}
+              logoBackground="#3B4C68"
+              accessibilityLabel={item.label ?? item.id}
+            />
+          );
+        })}
       </View>
     </View>
   );

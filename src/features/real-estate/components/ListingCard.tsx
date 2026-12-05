@@ -9,6 +9,7 @@ import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { listingKindLabel, ownerTypeLabel } from '@/features/real-estate/labels';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type Props = {
   listing: RealEstateListing;
@@ -198,7 +199,7 @@ export function ListingCard({ listing, width, compact = false, onPress, onToggle
             </AppText>
           </View>
           {listing.owner?.is_verified ? (
-            <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+            <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
           ) : null}
         </View>
       </View>

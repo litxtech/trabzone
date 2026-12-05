@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { env } from '@/config/env';
+import { publicMediaUrl, type MediaBucket } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import type MapboxGL from '@rnmapbox/maps';
@@ -59,7 +60,10 @@ export function MapCanvas({
   markers,
   route,
   polygon,
+  heat,
+  hotspots,
   userLocation,
+  selfAvatar,
   dark,
   interactive = true,
   preview = false,
@@ -115,6 +119,37 @@ export function MapCanvas({
       geometry: { type: 'Polygon' as const, coordinates: [ring] },
     };
   }, [polygon]);
+
+  const heatShape = useMemo(() => {
+    if (!heat || heat.length === 0) {
+      return null;
+    }
+    const max = Math.max(...heat.map((cell) => cell.intensity), 1);
+    return {
+      type: 'FeatureCollection' as const,
+      features: heat.map((cell) => ({
+        type: 'Feature' as const,
+        properties: { weight: Math.min(1, cell.intensity / max) },
+        geometry: { type: 'Point' as const, coordinates: [cell.lng, cell.lat] },
+      })),
+    };
+  }, [heat]);
+
+  // Aynı bölgede 3+ paylaşım: işaretlerin etrafında sıcak hale.
+  const hotspotShape = useMemo(() => {
+    if (!hotspots || hotspots.length === 0) {
+      return null;
+    }
+    const max = Math.max(...hotspots.map((spot) => spot.intensity), 1);
+    return {
+      type: 'FeatureCollection' as const,
+      features: hotspots.map((spot) => ({
+        type: 'Feature' as const,
+        properties: { weight: Math.min(1, spot.intensity / max) },
+        geometry: { type: 'Point' as const, coordinates: [spot.lng, spot.lat] },
+      })),
+    };
+  }, [hotspots]);
 
   if (!Mapbox) {
     return (
@@ -189,9 +224,33 @@ export function MapCanvas({
           coordinate={[userLocation.lng, userLocation.lat]}
           anchor={{ x: 0.5, y: 0.5 }}
         >
-          <View style={[styles.selfDot, { borderColor: '#FFFFFF' }]}>
-            <View style={[styles.selfDotInner, { backgroundColor: theme.colors.info }]} />
-          </View>
+          {selfAvatar ? (
+            <View
+              style={[
+                styles.selfAvatarRing,
+                {
+                  borderColor: theme.colors.info,
+                  backgroundColor: dark ? '#0B1220' : '#FFFFFF',
+                },
+              ]}
+            >
+              <AppText variant="caption" style={{ color: theme.colors.primaryDeep, fontSize: 10 }}>
+                {initialsFor(selfAvatar.label)}
+              </AppText>
+              {selfAvatar.url ? (
+                <Image
+                  source={{ uri: selfAvatar.url }}
+                  style={styles.selfAvatarImg}
+                  contentFit="cover"
+                  recyclingKey={selfAvatar.url}
+                />
+              ) : null}
+            </View>
+          ) : (
+            <View style={[styles.selfDot, { borderColor: '#FFFFFF' }]}>
+              <View style={[styles.selfDotInner, { backgroundColor: theme.colors.info }]} />
+            </View>
+          )}
         </M.MarkerView>
       ) : null}
 
@@ -229,6 +288,51 @@ export function MapCanvas({
         </M.ShapeSource>
       ) : null}
 
+      {heatShape ? (
+        <M.ShapeSource id="map-heat" shape={heatShape as never}>
+          <M.HeatmapLayer
+            id="map-heat-layer"
+            style={{
+              heatmapWeight: ['get', 'weight'],
+              heatmapRadius: 42,
+              heatmapOpacity: 0.9,
+              heatmapColor: [
+                'interpolate',
+                ['linear'],
+                ['heatmap-density'],
+                0, 'rgba(56,130,246,0)',
+                0.25, 'rgba(56,130,246,0.7)',
+                0.5, 'rgba(255,200,40,0.82)',
+                0.75, 'rgba(255,130,40,0.9)',
+                1, 'rgba(235,60,45,0.95)',
+              ],
+            }}
+          />
+        </M.ShapeSource>
+      ) : null}
+
+      {hotspotShape ? (
+        <M.ShapeSource id="map-hotspots" shape={hotspotShape as never}>
+          <M.HeatmapLayer
+            id="map-hotspots-layer"
+            style={{
+              heatmapWeight: ['get', 'weight'],
+              heatmapRadius: 30,
+              heatmapOpacity: 0.8,
+              heatmapColor: [
+                'interpolate',
+                ['linear'],
+                ['heatmap-density'],
+                0, 'rgba(255,130,40,0)',
+                0.4, 'rgba(255,130,40,0.65)',
+                0.75, 'rgba(235,60,45,0.8)',
+                1, 'rgba(235,60,45,0.92)',
+              ],
+            }}
+          />
+        </M.ShapeSource>
+      ) : null}
+
       {markers.map((point) => (
         <Marker
           key={point.id}
@@ -255,12 +359,85 @@ function Marker({
   const avatar = point.avatarUrl ?? mediaPublicUrl('avatar', point.avatarPath);
 
   if (point.kind === 'cluster') {
+    // Sosyal küme (aynı bölge gönderi/reels/hikâye): önizleme üyesinin
+    // küçük resmi + köşede üye sayısı rozeti. Karışık kümeler klasik
+    // sayı baloncuğu olarak kalır.
+    const preview = (point.meta as { preview?: MapPoint } | undefined)?.preview;
+    const social =
+      preview?.kind === 'post' ||
+      preview?.kind === 'reel' ||
+      preview?.kind === 'story';
+    if (social && preview) {
+      const previewMeta = (preview.meta ?? {}) as {
+        media?: { path?: string; type?: string }[];
+        bucket?: Exclude<MediaBucket, 'message-media'>;
+        author_name?: string;
+      };
+      const previewFirst = Array.isArray(previewMeta.media) ? previewMeta.media[0] : null;
+      const previewThumb = previewFirst?.path
+        ? publicMediaUrl(previewMeta.bucket ?? 'posts', previewFirst.path)
+        : null;
+      const previewAvatar =
+        preview.avatarUrl ?? mediaPublicUrl('avatar', preview.avatarPath);
+      const previewImage = previewThumb ?? previewAvatar;
+      return (
+        <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 1 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={point.title}
+            onPress={onPress}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            style={styles.pinWrap}
+          >
+            <View
+              style={[
+                styles.postCard,
+                {
+                  borderColor: toneColor(theme, 'accent'),
+                  backgroundColor: themeDark ? '#0B1220' : '#FFFFFF',
+                },
+              ]}
+            >
+              {previewImage ? (
+                <Image
+                  source={{ uri: previewImage }}
+                  style={styles.postThumb}
+                  contentFit="cover"
+                  recyclingKey={previewImage}
+                />
+              ) : (
+                <View style={styles.postText}>
+                  <AppText variant="caption" numberOfLines={2} style={{ color: theme.colors.primaryDeep, fontSize: 8 }}>
+                    {preview.title}
+                  </AppText>
+                </View>
+              )}
+              {previewAvatar && previewThumb ? (
+                <Image
+                  source={{ uri: previewAvatar }}
+                  style={styles.clusterAvatar}
+                  contentFit="cover"
+                  recyclingKey={previewAvatar}
+                />
+              ) : null}
+            </View>
+            <View style={[styles.clusterBadge, { backgroundColor: theme.colors.primary, borderColor: themeDark ? '#0B1220' : '#FFFFFF' }]}>
+              <AppText variant="label" style={styles.clusterBadgeText}>
+                {point.count ?? ''}
+              </AppText>
+            </View>
+            <View style={[styles.friendTip, { borderTopColor: themeDark ? '#0B1220' : '#FFFFFF' }]} />
+          </Pressable>
+        </MapboxMarker>
+      );
+    }
     return (
       <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 0.5 }}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={point.title}
           onPress={onPress}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           style={[
             styles.cluster,
             {
@@ -284,6 +461,7 @@ function Marker({
           accessibilityRole="button"
           accessibilityLabel={point.title}
           onPress={onPress}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           style={styles.friendWrap}
         >
           <LivePulse
@@ -297,15 +475,108 @@ function Marker({
               { borderColor: toneColor(theme, tone), backgroundColor: themeDark ? '#0B1220' : '#FFFFFF' },
             ]}
           >
+            {/* Baş harf her zaman altta durur; MarkerView içinde ağ görseli
+                geç/sessiz yüklense bile işaret boş görünmez. */}
+            <AppText variant="caption" style={{ color: theme.colors.primaryDeep, fontSize: 10 }}>
+              {initialsFor(point.title)}
+            </AppText>
             {avatar ? (
-              <Image source={{ uri: avatar }} style={styles.friendAvatar} contentFit="cover" />
-            ) : (
-              <AppText variant="caption" style={{ color: theme.colors.primaryDeep, fontSize: 10 }}>
-                {initialsFor(point.title)}
-              </AppText>
-            )}
+              <Image
+                source={{ uri: avatar }}
+                style={styles.friendAvatar}
+                contentFit="cover"
+                recyclingKey={avatar}
+              />
+            ) : null}
           </View>
           <View style={[styles.friendTip, { borderTopColor: themeDark ? '#0B1220' : '#FFFFFF' }]} />
+        </Pressable>
+      </MapboxMarker>
+    );
+  }
+
+  // Konumlu gönderi/reels: yuvarlatılmış medya önizlemesi + köşede avatar rozeti.
+  if (point.kind === 'post' || point.kind === 'reel') {
+    const meta = (point.meta ?? {}) as {
+      media?: { path?: string; type?: string }[];
+      bucket?: Exclude<MediaBucket, 'message-media'>;
+    };
+    const first = Array.isArray(meta.media) ? meta.media[0] : null;
+    const thumb = first?.path ? publicMediaUrl(meta.bucket ?? 'posts', first.path) : null;
+    const hasVideo =
+      point.kind === 'reel' || (meta.media?.some((m) => m.type === 'video') ?? false);
+    return (
+      <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 1 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={point.title}
+          onPress={onPress}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          style={styles.pinWrap}
+        >
+          <View
+            style={[
+              styles.postCard,
+              { borderColor: toneColor(theme, 'accent'), backgroundColor: themeDark ? '#0B1220' : '#FFFFFF' },
+            ]}
+          >
+            {thumb ? (
+              <Image
+                source={{ uri: thumb }}
+                style={styles.postThumb}
+                contentFit="cover"
+                recyclingKey={thumb}
+              />
+            ) : (
+              <View style={styles.postText}>
+                <AppText variant="caption" numberOfLines={3} style={{ color: theme.colors.primaryDeep, fontSize: 8 }}>
+                  {point.label ?? point.title}
+                </AppText>
+              </View>
+            )}
+            {hasVideo ? (
+              <View style={styles.postVideoBadge}>
+                <Ionicons name="play" size={8} color="#FFFFFF" />
+              </View>
+            ) : null}
+          </View>
+          <View style={[styles.friendTip, { borderTopColor: themeDark ? '#0B1220' : '#FFFFFF' }]} />
+        </Pressable>
+      </MapboxMarker>
+    );
+  }
+
+  // Konumlu hikâye: avatar halkası; görülmemişlerde canlı renk halkası.
+  if (point.kind === 'story') {
+    const meta = (point.meta ?? {}) as { unseen?: boolean };
+    const ring = meta.unseen ? toneColor(theme, 'info') : theme.colors.border;
+    return (
+      <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 0.5 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={point.title}
+          onPress={onPress}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          style={styles.friendWrap}
+        >
+          <View
+            style={[
+              styles.storyRing,
+              { borderColor: ring, backgroundColor: themeDark ? '#0B1220' : '#FFFFFF' },
+            ]}
+          >
+            <AppText variant="caption" style={{ color: theme.colors.primaryDeep, fontSize: 10 }}>
+              {initialsFor(point.title)}
+            </AppText>
+            {avatar ? (
+              <Image
+                source={{ uri: avatar }}
+                style={styles.friendAvatar}
+                contentFit="cover"
+                recyclingKey={avatar}
+              />
+            ) : null}
+          </View>
         </Pressable>
       </MapboxMarker>
     );
@@ -320,6 +591,7 @@ function Marker({
           accessibilityRole="button"
           accessibilityLabel={point.title}
           onPress={onPress}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           style={styles.pinWrap}
         >
           <View style={[styles.capitalPin, { borderColor: PREMIUM_MARKER.border }]}>
@@ -339,6 +611,7 @@ function Marker({
           accessibilityRole="button"
           accessibilityLabel={`${point.title}${point.label ? `, ${point.label}` : ''}`}
           onPress={onPress}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           style={styles.pinWrap}
         >
           <View
@@ -383,6 +656,7 @@ function Marker({
           accessibilityRole="button"
           accessibilityLabel={`${point.title}, ${point.label}`}
           onPress={onPress}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           style={styles.pinWrap}
         >
           <View
@@ -421,6 +695,7 @@ function Marker({
         accessibilityRole="button"
         accessibilityLabel={point.title}
         onPress={onPress}
+        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         style={styles.pinWrap}
       >
         <View
@@ -506,6 +781,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   clusterText: { color: '#FFFFFF', fontSize: 13 },
+  clusterBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -6,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  clusterBadgeText: { color: '#FFFFFF', fontSize: 10 },
+  clusterAvatar: {
+    position: 'absolute',
+    bottom: 2,
+    left: 2,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    zIndex: 1,
+  },
   friendWrap: { alignItems: 'center' },
   friendPulse: { left: '50%', top: -1, marginLeft: -22 },
   friendRing: {
@@ -517,7 +817,27 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  friendAvatar: { width: 37, height: 37, borderRadius: 18.5 },
+  friendAvatar: {
+    position: 'absolute',
+    width: 37,
+    height: 37,
+    borderRadius: 18.5,
+  },
+  selfAvatarRing: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  selfAvatarImg: {
+    position: 'absolute',
+    width: 35,
+    height: 35,
+    borderRadius: 17.5,
+  },
   friendTip: { borderTopWidth: 7, borderLeftWidth: 6, borderRightWidth: 6, borderLeftColor: 'transparent', borderRightColor: 'transparent' },
   pinWrap: { alignItems: 'center' },
   premiumPin: {
@@ -544,6 +864,37 @@ const styles = StyleSheet.create({
     marginTop: -4,
     transform: [{ rotate: '45deg' }],
     borderRadius: 1.5,
+  },
+  postCard: {
+    width: 46,
+    height: 46,
+    borderRadius: 13,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  postThumb: { position: 'absolute', width: 41, height: 41, borderRadius: 10.5 },
+  postText: { flex: 1, width: '100%', padding: 4, justifyContent: 'center' },
+  postVideoBadge: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 13,
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: 'rgba(11,18,32,0.75)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  storyRing: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   pin: {
     width: 36,

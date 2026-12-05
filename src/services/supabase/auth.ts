@@ -997,6 +997,8 @@ export type SignUpMetadata = {
   email: string | null;
   /** Apple "E-postamı Gizle" seçildi mi? O zaman gerçek adres elde edilemez. */
   emailIsAppleRelay: boolean;
+  /** Hesapta e-posta/şifre kimliği var mı? Yoksa profil kartı şifre önerebilir. */
+  hasPassword: boolean;
 };
 
 /**
@@ -1013,16 +1015,19 @@ export async function getSignUpMetadata(): Promise<SignUpMetadata> {
   // jetonuyla birlikte gelir.
   let metadata: Record<string, unknown> = {};
   let email: string | null = null;
+  let identities: { provider?: string }[] = [];
   const { data: sessionData } = await supabase.auth.getSession();
   const localUser = sessionData.session?.user;
   if (localUser) {
     metadata = (localUser.user_metadata ?? {}) as Record<string, unknown>;
     email = localUser.email ?? null;
+    identities = (localUser.identities ?? []) as { provider?: string }[];
   } else {
     const { data, error } = await supabase.auth.getUser();
     if (!error && data.user) {
       metadata = (data.user.user_metadata ?? {}) as Record<string, unknown>;
       email = data.user.email ?? null;
+      identities = (data.user.identities ?? []) as { provider?: string }[];
     }
   }
 
@@ -1050,6 +1055,9 @@ export async function getSignUpMetadata(): Promise<SignUpMetadata> {
     lastName: read('last_name') ?? read('family_name') ?? fallbackLast ?? null,
     email,
     emailIsAppleRelay: isApplePrivateRelayEmail(email),
+    // E-posta+şifre kaydında 'email' kimliği bulunur; salt sosyal hesaplarda
+    // yoktur. `updateUser({password})` çağrısı da aynı kimliği ekler.
+    hasPassword: identities.some((identity) => identity.provider === 'email'),
   };
 }
 

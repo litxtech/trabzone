@@ -218,22 +218,6 @@
       "destination": "/api/sitemap?type=live-news"
     },
     {
-      "source": "/trabzonspor/bildirimler",
-      "destination": "/index.html"
-    },
-    {
-      "source": "/trabzonspor/mac/:id",
-      "destination": "/api/match?id=:id"
-    },
-    {
-      "source": "/trabzonspor",
-      "destination": "/api/match"
-    },
-    {
-      "source": "/sitemap-sports.xml",
-      "destination": "/api/sitemap?type=sports"
-    },
-    {
       "source": "/blog/:slug",
       "destination": "/api/blog?slug=:slug"
     },

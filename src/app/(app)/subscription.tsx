@@ -5,7 +5,7 @@ import { Screen, ScreenHeader } from '@/components/ui';
 import { SubscriptionPitch } from '@/features/subscription/SubscriptionPitch';
 
 /**
- * Trabzone Destekçisi abonelik ekranı. `?expired=1` deneme bitiş varyantını açar.
+ * Abonelik ekranı. `?expired=1` bitiş varyantını açar.
  */
 export default function SubscriptionScreen() {
   const router = useRouter();
@@ -14,7 +14,7 @@ export default function SubscriptionScreen() {
   return (
     <Screen edges={['top', 'left', 'right']} scroll>
       <ScreenHeader
-        title="Trabzone Destekçisi"
+        title="Abonelik"
         onBack={() => router.back()}
       />
       <SubscriptionPitch

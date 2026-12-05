@@ -24,11 +24,6 @@
       "memory": 512,
       "maxDuration": 10
     },
-    "api/match.js": {
-      "includeFiles": "dist/index.html",
-      "memory": 1024,
-      "maxDuration": 15
-    },
     "api/live-news.js": {
       "includeFiles": "dist/index.html",
       "memory": 1024,
@@ -119,11 +114,6 @@
     { "source": "/anlik-haber/:id", "destination": "/api/live-news?id=:id" },
     { "source": "/live-news/:id", "destination": "/api/live-news?id=:id" },
     { "source": "/sitemap-live-news.xml", "destination": "/api/sitemap?type=live-news" },
-
-    { "source": "/trabzonspor/bildirimler", "destination": "/index.html" },
-    { "source": "/trabzonspor/mac/:id", "destination": "/api/match?id=:id" },
-    { "source": "/trabzonspor", "destination": "/api/match" },
-    { "source": "/sitemap-sports.xml", "destination": "/api/sitemap?type=sports" },
 
     { "source": "/blog/:slug", "destination": "/api/blog?slug=:slug" },
     { "source": "/blog", "destination": "/api/blog" },

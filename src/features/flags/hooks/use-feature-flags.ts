@@ -4,10 +4,11 @@ import { useEffect } from 'react';
 import { postgresChannel } from '@/services/supabase/realtime';
 import { unwrap } from '@/utils/result';
 
-import { fetchFeatureFlags } from '../services/feature-flag-service';
+import { fetchFeatureFlags, fetchPublicSettings } from '../services/feature-flag-service';
 
 export const featureFlagKeys = {
   all: ['feature-flags'] as const,
+  publicSettings: ['app-public-settings'] as const,
 };
 
 /**
@@ -52,4 +53,17 @@ export function useFeatureFlags() {
 export function useFeature(key: string): boolean {
   const { data } = useFeatureFlags();
   return data ? data[key] !== false : true;
+}
+
+/**
+ * `is_public` uygulama ayarları. Yönetici paneli → Uygulama Ayarları
+ * üzerinden değişen değerler kısa taze süreyle istemciye yansır.
+ */
+export function usePublicSettings() {
+  return useQuery<Record<string, unknown>, Error>({
+    queryKey: featureFlagKeys.publicSettings,
+    queryFn: async () => unwrap(await fetchPublicSettings()),
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
 }

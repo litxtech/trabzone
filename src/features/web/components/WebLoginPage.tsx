@@ -18,7 +18,7 @@ import {
 import { fetchPendingAcceptances } from '@/features/legal/services/legal-service';
 import { PolicyLinks } from '@/features/legal/components/RegistrationPolicies';
 import { fetchMyProfile } from '@/features/profile/services/profile-service';
-import { signInWithPassword } from '@/services/supabase/auth';
+import { signInWithPassword, signOut } from '@/services/supabase/auth';
 import { useAuthStatus, useSession } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from '@/utils/router';
@@ -82,6 +82,16 @@ export function WebLoginPage() {
         fetchMyProfile().catch(() => ({ ok: false }) as const),
         fetchPendingAcceptances().catch(() => ({ ok: false, data: [] }) as const),
       ]);
+      if (profile.ok && profile.data?.account_status === 'deleted') {
+        // Silme talebi işlenen hesap: auth kaydı işleyici tarafından
+        // kaldırılana dek giriş açık kalır; hesap siliniyor bilgisiyle
+        // geri çevrilir.
+        await signOut();
+        signedIn = false;
+        setSubmitting(false);
+        setError('Bu hesap için silme işlemi sürüyor veya tamamlandı; giriş yapılamaz.');
+        return;
+      }
       // Başarılı giriş cihaza yazılır: bir sonraki gelişte avatarıyla listelenir.
       rememberAccount({
         id: result.data.user.id,

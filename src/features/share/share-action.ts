@@ -2,8 +2,9 @@ import * as Clipboard from 'expo-clipboard';
 import { Alert, Platform, Share } from 'react-native';
 
 /**
- * Paylaşım sonucu. Sayaç yalnızca gerçekten paylaşılan veya panoya kopyalanan
- * içerikte artırılır; kullanıcı paylaşım penceresini kapattıysa artmaz.
+ * Paylaşım sonucu. Sayaç yalnızca paylaşım ekranı gerçekten kullanıldığında
+ * artar; kullanıcı pencereyi kapattıysa veya bağlantı yalnızca panoya
+ * kopyalandıysa artmaz.
  */
 export type ShareOutcome = 'shared' | 'copied' | 'dismissed' | 'unavailable';
 
@@ -14,7 +15,7 @@ export type ShareInput = {
 };
 
 export function didShare(outcome: ShareOutcome): boolean {
-  return outcome === 'shared' || outcome === 'copied';
+  return outcome === 'shared';
 }
 
 let toastElement: HTMLElement | null = null;

@@ -10,6 +10,7 @@ import { useRouter } from '@/utils/router';
 
 import type { ContentViewer, ViewContentType } from '../types';
 import { useContentViewers } from '../use-content-views';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type Props = {
   type: ViewContentType;
@@ -108,7 +109,7 @@ export function ContentViewersList({ type, id, limit = 60, enabled = true }: Pro
                   {item.is_self ? ' (siz)' : ''}
                 </AppText>
                 {item.is_verified ? (
-                  <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+                  <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
                 ) : null}
               </View>
               <AppText variant="caption" color="textSecondary" numberOfLines={1}>

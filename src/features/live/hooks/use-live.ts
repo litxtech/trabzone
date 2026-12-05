@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { supabase } from '@/services/supabase/client';
 import { unwrap } from '@/utils/result';
 
@@ -30,6 +31,15 @@ export const liveQueryKeys = {
 /** Aktif yayın listesi; yayın tablosundaki her değişimde tazelenir. */
 export function useActiveLiveStreams() {
   const queryClient = useQueryClient();
+  // Ekran arkasındayken gelen realtime olaylar yalnızca işaretlenir;
+  // odak dönüşünde tek invalidate ile tazelenir (görünmeyen ekranda
+  // gereksiz refetch + render çalışmasın).
+  const active = useScreenActive();
+  const activeRef = useRef(active);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+  const missedRef = useRef(false);
   const query = useQuery({
     queryKey: liveQueryKeys.active,
     queryFn: () => unwrap(listActiveLiveStreams()),
@@ -38,7 +48,19 @@ export function useActiveLiveStreams() {
   });
 
   useEffect(() => {
+    if (!active || !missedRef.current) {
+      return;
+    }
+    missedRef.current = false;
+    void queryClient.invalidateQueries({ queryKey: liveQueryKeys.active });
+  }, [active, queryClient]);
+
+  useEffect(() => {
     return subscribeLiveStreams(() => {
+      if (!activeRef.current) {
+        missedRef.current = true;
+        return;
+      }
       void queryClient.invalidateQueries({ queryKey: liveQueryKeys.active });
     });
   }, [queryClient]);

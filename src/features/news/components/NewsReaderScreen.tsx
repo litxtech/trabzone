@@ -46,6 +46,7 @@ import { useNewsRelated } from '../hooks/use-news-reader';
 import { polishNewsText } from '../news-text';
 import type { NewsDetail, NewsRelatedItem } from '../types';
 import { NewsImageFrame } from './NewsImageFrame';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 const FONT_SCALE_KEY = 'trabzone.news.reader.fontScale';
 const READER_MODE_KEY = 'trabzone.news.reader.compact';
@@ -402,7 +403,7 @@ export function NewsReaderScreen({
                 {publisherName}
               </AppText>
               {detail.publisher.is_verified ? (
-                <Ionicons name="checkmark-circle" size={13} color={theme.colors.primary} />
+                <VerifiedBadge name="checkmark-circle" size={13} color={theme.colors.primary} />
               ) : null}
             </View>
             <AppText variant="caption" color="textTertiary">

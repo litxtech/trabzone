@@ -8,7 +8,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
  * dolgu değişir). `holeColor` dolgulu ikonun iç boşluğudur — kapsül
  * zeminiyle aynı renk verilir.
  */
-export type TabIconKind = 'home' | 'pin' | 'reels' | 'user';
+export type TabIconKind = 'home' | 'pin' | 'reels' | 'user' | 'compass';
 
 type TabIconProps = {
   kind: TabIconKind;
@@ -65,6 +65,19 @@ export function TabIcon({ kind, filled, color, holeColor, size = 24 }: TabIconPr
           />
         </Svg>
       );
+    case 'compass':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Circle cx={12} cy={12} r={7.7} fill={fill} stroke={color} strokeWidth={STROKE} />
+          <Path
+            d="M15.4 8.6 13.3 13.3 8.6 15.4l2.1-4.7z"
+            fill={filled ? holeColor : 'none'}
+            stroke={filled ? holeColor : color}
+            strokeWidth={filled ? 0 : 1.6}
+            strokeLinejoin="round"
+          />
+        </Svg>
+      );
     case 'reels':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -90,20 +103,9 @@ export function TabIcon({ kind, filled, color, holeColor, size = 24 }: TabIconPr
     case 'user':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-          <Circle
-            cx={12}
-            cy={8.4}
-            r={3.5}
-            fill={fill}
-            stroke={color}
-            strokeWidth={STROKE}
-          />
+          <Circle cx={12} cy={8.4} r={3.5} fill={fill} stroke={color} strokeWidth={STROKE} />
           <Path
-            d={
-              filled
-                ? 'M5.4 19.8a6.6 6.6 0 0 1 13.2 0z'
-                : 'M5.4 19.6a6.6 6.6 0 0 1 13.2 0'
-            }
+            d={filled ? 'M5.4 19.8a6.6 6.6 0 0 1 13.2 0z' : 'M5.4 19.6a6.6 6.6 0 0 1 13.2 0'}
             fill={fill}
             stroke={color}
             strokeWidth={STROKE}
@@ -115,53 +117,6 @@ export function TabIcon({ kind, filled, color, holeColor, size = 24 }: TabIconPr
 }
 
 /**
- * Header mesaj simgesi: iki dengeli konuşma balonu. Arka balon sağ üstte
- * katman olarak durur, ön balon `bg` rengiyle örtülerek derinlik verir;
- * içinde üç mesaj noktası bulunur.
+ * Header mesaj simgesi FeedHeader'da gradyan chip içinde Ionicons
+ * paper-plane ile çiziliyor; eski çift balon ikonu kaldırıldı.
  */
-export function TrabzoneMessageIcon({
-  size = 23,
-  color,
-  bg,
-}: {
-  size?: number;
-  color: string;
-  /** Ön balonun maskeleme dolgusu (header zemin rengi). */
-  bg: string;
-}) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      {/* Arka balon: üst sağda ikinci katman */}
-      <Rect
-        x={8}
-        y={3.6}
-        width={12.6}
-        height={8.6}
-        rx={4.3}
-        stroke={color}
-        strokeWidth={1.6}
-      />
-      {/* Ön balon: kuyruklu, zemini örterek derinlik verir */}
-      <Rect
-        x={3}
-        y={7.6}
-        width={15.6}
-        height={9.8}
-        rx={4.9}
-        fill={bg}
-        stroke={color}
-        strokeWidth={1.7}
-      />
-      <Path
-        d="M7 17.4v2.6l3.4-2.6"
-        fill={bg}
-        stroke={color}
-        strokeWidth={1.7}
-        strokeLinejoin="round"
-      />
-      <Circle cx={8.2} cy={12.5} r={1.05} fill={color} />
-      <Circle cx={11.7} cy={12.5} r={1.05} fill={color} />
-      <Circle cx={15.2} cy={12.5} r={1.05} fill={color} />
-    </Svg>
-  );
-}

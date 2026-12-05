@@ -1,4 +1,10 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query';
 
 import { unwrap } from '@/utils/result';
 
@@ -123,6 +129,40 @@ export function useClearSearchHistory() {
   });
 }
 
+/**
+ * Katalog sayfasinin varsayilan parametre seti — "Tumu/Populer Ilanlar"
+ * giris noktalariyla ayni queryKey'i uretmek icin tek kaynak.
+ */
+export const DEFAULT_CATALOG_PARAMS: MarketCatalogParams = {
+  query: null,
+  kind: null,
+  category: null,
+  subcategory: null,
+  districtId: null,
+  minPrice: null,
+  maxPrice: null,
+  condition: null,
+  sort: 'new',
+  favorites: false,
+  lat: null,
+  lng: null,
+  limit: 20,
+};
+
+/** Sayfa acilmadan once katalog sorgusunu isitir (useMarketCatalog ile ayni key/fn). */
+export function prefetchMarketCatalog(
+  client: QueryClient,
+  params: MarketCatalogParams = DEFAULT_CATALOG_PARAMS,
+) {
+  return client.prefetchInfiniteQuery({
+    queryKey: marketCatalogKeys.catalog(params as Record<string, unknown>),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }: { pageParam: number }) =>
+      unwrap(fetchMarketCatalog({ ...params, offset: pageParam, limit: params.limit ?? 20 })),
+    staleTime: 60_000,
+  });
+}
+
 export function useMarketCatalog(params: MarketCatalogParams, options: { enabled?: boolean } = {}) {
   const query = useInfiniteQuery({
     queryKey: marketCatalogKeys.catalog(params as Record<string, unknown>),
@@ -131,7 +171,7 @@ export function useMarketCatalog(params: MarketCatalogParams, options: { enabled
       unwrap(fetchMarketCatalog({ ...params, offset: pageParam, limit: params.limit ?? 20 })),
     getNextPageParam: (lastPage) =>
       lastPage.has_more ? lastPage.offset + lastPage.items.length : undefined,
-    staleTime: 20_000,
+    staleTime: 60_000,
     enabled: options.enabled ?? true,
   });
 

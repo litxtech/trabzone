@@ -7,6 +7,7 @@ import { publicMediaUrl } from '@/features/media/media-service';
 import type { MediaBucket } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 export function MediaThumb({
   bucket,
@@ -99,7 +100,7 @@ export function PersonCell({
             {name ?? '—'}
           </AppText>
           {verified ? (
-            <Ionicons name="checkmark-circle" size={13} color="#3B82F6" />
+            <VerifiedBadge name="checkmark-circle" size={13} color="#3B82F6" />
           ) : null}
         </View>
         <AppText variant="caption" color="textTertiary" numberOfLines={1}>

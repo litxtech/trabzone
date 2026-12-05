@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 /** Mavi tik rengi; tema değişse de marka mavisi korunur. */
 export const VERIFIED_BLUE = '#1D9BF0';
@@ -15,7 +16,7 @@ export function VerifiedTick({
   label?: string;
 }) {
   return (
-    <Ionicons
+    <VerifiedBadge
       name="checkmark-circle"
       size={size}
       color={VERIFIED_BLUE}

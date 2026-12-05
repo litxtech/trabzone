@@ -51,6 +51,7 @@ import { AddReviewModal } from './AddReviewModal';
 import { PlaceClaimModal } from './PlaceClaimModal';
 import { PlaceCoverImage } from './PlaceCoverImage';
 import { StorageImage } from './StorageImage';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 type TabKey = 'overview' | 'photos' | 'videos' | 'reviews' | 'location';
 
@@ -123,7 +124,7 @@ export function PlaceDetailSheet({ visible, placeId, onClose, onManage }: Props)
     }
     const fromMedia: ViewerMedia[] = place.media.map((item) => ({
       id: item.id,
-      uri: publicMediaUrl('place-media', item.storage_path) ?? '',
+      uri: publicMediaUrl(item.post_id ? 'posts' : 'place-media', item.storage_path) ?? '',
       media_type: item.kind,
     }));
     const fromReels: ViewerMedia[] = place.reels.map((reel) => ({
@@ -964,7 +965,7 @@ function OverviewTab({
               >
                 <StorageImage
                   path={media.thumb_path ?? media.storage_path}
-                  bucket="place-media"
+                  bucket={media.post_id ? 'posts' : 'place-media'}
                   style={StyleSheet.absoluteFill}
                 />
                 {media.kind === 'video' ? (
@@ -1106,7 +1107,7 @@ function PhotosTab({
             >
               <StorageImage
                 path={media.thumb_path ?? media.storage_path}
-                bucket="place-media"
+                bucket={media.post_id ? 'posts' : 'place-media'}
                 style={StyleSheet.absoluteFill}
               />
               {media.status === 'pending' ? (
@@ -1176,7 +1177,7 @@ function VideosTab({
             <View style={[styles.videoThumb, { backgroundColor: theme.colors.surfaceMuted }]}>
               <StorageImage
                 path={video.thumb_path ?? video.storage_path}
-                bucket="place-media"
+                bucket={video.post_id ? 'posts' : 'place-media'}
                 style={StyleSheet.absoluteFill}
               />
               <View style={styles.videoPlay}>
@@ -1343,7 +1344,7 @@ function ReviewsTab({
                   {review.author.display_name ?? review.author.username}
                 </AppText>
                 {review.author.is_verified ? (
-                  <Ionicons name="checkmark-circle" size={13} color={theme.colors.primary} />
+                  <VerifiedBadge name="checkmark-circle" size={13} color={theme.colors.primary} />
                 ) : null}
               </View>
               <AppText variant="caption" color="textTertiary">

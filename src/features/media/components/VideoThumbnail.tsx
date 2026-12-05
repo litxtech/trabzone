@@ -16,6 +16,8 @@ type Props = {
   hideDuration?: boolean;
   /** Ortadaki oynatma rozetini gizle (önizleme zaten oynatılıyorsa). */
   hidePlay?: boolean;
+  /** Kapak görseli yüklenemezse çağrılır (bozuk içerik tespiti). */
+  onError?: () => void;
   style?: StyleProp<ViewStyle>;
   imageStyle?: StyleProp<ImageStyle>;
 };
@@ -31,6 +33,7 @@ export function VideoThumbnail({
   qualityLabel,
   hideDuration,
   hidePlay,
+  onError,
   style,
   imageStyle,
 }: Props) {
@@ -44,6 +47,7 @@ export function VideoThumbnail({
           source={{ uri: posterUri }}
           style={[styles.poster, imageStyle]}
           recycleKey={posterUri}
+          onError={onError}
         />
       ) : (
         <View style={styles.placeholder}>

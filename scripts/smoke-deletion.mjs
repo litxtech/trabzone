@@ -353,9 +353,33 @@ const main = async () => {
     p_media: { verified: true, removed: 0, legacy_removed: 1, source: 'smoke' },
     p_identity: { ok: true, revoked: true, skipped: null },
   });
-  check('self deletion completes', deleted.ok && deleted.data?.status === 'completed', deleted.text.slice(0, 200));
+  check(
+    'self deletion is accepted for processing',
+    deleted.ok && deleted.data?.status === 'processing',
+    deleted.text.slice(0, 200),
+  );
   check('deletion returns a reference code', Boolean(deleted.data?.reference_code));
-  check('deletion reports no purge failures', (deleted.data?.failures ?? []).length === 0, JSON.stringify(deleted.data?.failures));
+
+  // v3 artik yalnizca kuyruklar; agir isi pg_cron'un cagirdigi isleyici yapar.
+  await runSql('select public.account_deletion_process_due(5)');
+  const reqRow = await runSql(
+    `select status, last_error_detail from public.account_deletion_requests
+      where id = '${deleted.data?.request_id}'`,
+  );
+  check(
+    'deletion worker completes the request',
+    reqRow[0]?.status === 'completed',
+    JSON.stringify(reqRow),
+  );
+  const dbStep = await runSql(
+    `select detail -> 'failures' as failures from public.account_deletion_steps
+      where request_id = '${deleted.data?.request_id}' and step_key = 'database'`,
+  );
+  check(
+    'deletion reports no purge failures',
+    (dbStep[0]?.failures ?? []).length === 0,
+    JSON.stringify(dbStep),
+  );
 
   const reference = deleted.data?.reference_code;
   const receipt = deleted.data?.receipt_token;

@@ -94,6 +94,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: 'Aktif hikâyeler ve saklama politikası',
       },
       {
+        key: 'tags',
+        label: 'Etiket Yönetimi',
+        href: '/admin/tags',
+        icon: 'pricetags-outline',
+        permissions: ['content.view'],
+        description: 'Konu kategorileri, etiket moderasyonu ve trend kontrolü',
+      },
+      {
         key: 'messaging',
         label: 'Mesajlaşma Yönetimi',
         href: '/admin/messaging',
@@ -228,14 +236,6 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: 'AFAD/USGS kaynak sağlığı, senkron kayıtları, bölge ayarları, deprem bildirimleri ve olay incelemesi',
       },
       {
-        key: 'sports',
-        label: 'Trabzonspor Maç Merkezi',
-        href: '/admin/sports',
-        icon: 'football-outline',
-        permissions: ['sports.view'],
-        description: 'API-Football senkronu, Feed maç kartı, canlı sohbet moderasyonu, anketler, maç bildirimleri ve TEST simülatörü',
-      },
-      {
         key: 'reports',
         label: 'Şikâyet ve Moderasyon',
         href: '/admin/reports',
@@ -362,12 +362,28 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: 'Merkezi uygulama konfigürasyonu',
       },
       {
+        key: 'drawer-menu',
+        label: 'Uygulama Menüsü',
+        href: '/admin/menu',
+        icon: 'menu-outline',
+        permissions: ['settings.view'],
+        description: 'Hamburger menü sıralama, gizleme ve bağlantı düzenleme',
+      },
+      {
         key: 'splash',
         label: 'Açılış Ekranı',
         href: '/admin/splash',
         icon: 'phone-portrait-outline',
         permissions: ['settings.view'],
         description: 'Görsel, video ve Lottie açılış animasyonları; taslak, yayın ve geri alma',
+      },
+      {
+        key: 'updates',
+        label: 'Güncelleme Yönetimi',
+        href: '/admin/updates',
+        icon: 'cloud-upload-outline',
+        permissions: ['settings.view'],
+        description: 'Merkezi güncelleme kartları, zorunlu sürüm ve mağaza yönlendirmesi',
       },
       {
         key: 'features',

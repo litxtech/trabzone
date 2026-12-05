@@ -21,6 +21,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
 import { useCreateGroup, useStartDirectConversation } from '../hooks/use-chat';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 export type NewChatSheetProps = {
   visible: boolean;
@@ -279,7 +280,7 @@ function NewChatContent({ initialMode, onClose, onOpenConversation }: NewChatCon
                         {name}
                       </AppText>
                       {person.is_verified ? (
-                        <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+                        <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
                       ) : null}
                       {person.is_founder ? (
                         <FounderBadge size={14} username={person.username} displayName={name} />

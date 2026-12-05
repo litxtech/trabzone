@@ -28,7 +28,9 @@ export type DeleteAccountInput = {
  * Hesabı siler.
  *
  * Akış: doğrulama (şifre/onay) → Apple oturum jetonunun geri alınması → medya
- * temizliği (R2 + eski Storage nesneleri) → hesabın kalıcı olarak silinmesi.
+ * temizliği (R2 + eski Storage nesneleri) → silme talebinin kuyruğa alınması.
+ * Hesap hemen dondurulur; kalıcı silme dakikalık sunucu işçisi tarafından
+ * tamamlanır (PostgREST'in 8 sn'lik sorgu limiti senkron silmeye yetmez).
  * Doğrulama başarısız olursa hiçbir veri kaldırılmaz; medya temizliği
  * başarısız olursa hesap silinmez. Oturum kapatma makbuz ekranından sonra
  * yapılır.

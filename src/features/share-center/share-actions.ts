@@ -8,9 +8,14 @@ import {
   requestEdit,
   retryShare,
 } from './share-runner';
-import { stagePostDraft, stageReelDraft, stageVideoDraft } from './share-drafts';
+import {
+  stageCommunityDraft,
+  stagePostDraft,
+  stageReelDraft,
+  stageVideoDraft,
+} from './share-drafts';
 import type { ShareJob } from './share-types';
-import { SHARE_KIND_LABEL } from './share-types';
+import { shareJobLabel } from './share-types';
 
 /**
  * Paylaşım merkezi kartlarının kullanıcı eylemleri. Onay diyalogları ve
@@ -51,11 +56,15 @@ export async function editShare(job: ShareJob, router: RouterLike) {
   }
   try {
     if (payload.kind === 'post') {
+      // Topluluk paylaşımı düzenlemesi masaya geri döner; normal gönderi
+      // taslağına düşerse tekrar paylaşımda ana akışa kayardı.
+      if (payload.surface === 'community') {
+        await stageCommunityDraft(payload, job.ownerId);
+        router.push('/topluluk-masasi?fromShare=1' as never);
+        return;
+      }
       await stagePostDraft(payload, job.ownerId);
-      const matchQuery = payload.matchTag
-        ? `&fixture=${payload.matchTag.fixtureId}&fanCategory=${payload.matchTag.category}`
-        : '';
-      router.push(`/compose/post?fromShare=1${matchQuery}` as never);
+      router.push('/compose/post?fromShare=1' as never);
     } else if (payload.kind === 'reel') {
       await stageReelDraft(payload);
       router.push('/compose/reel?fromShare=1' as never);
@@ -87,11 +96,11 @@ export function viewShareResult(job: ShareJob, router: RouterLike) {
 }
 
 /** İptal/düzenleme sonrası kalan taslak kartı: düzenle veya sil. */
-export function confirmDiscardShare(job: ShareJob) {
+export function confirmDiscardShare(job: ShareJob, communityName?: string) {
   haptics.tap();
   Alert.alert(
     'Taslak silinsin mi?',
-    `${SHARE_KIND_LABEL[job.payload.kind]} taslağı ve paylaşım kaydı silinecek. Bu işlem geri alınamaz.`,
+    `${shareJobLabel(job, communityName)} taslağı ve paylaşım kaydı silinecek. Bu işlem geri alınamaz.`,
     [
       { text: 'Vazgeç', style: 'cancel' },
       { text: 'Sil', style: 'destructive', onPress: () => discardShare(job.id) },

@@ -1,6 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import type { SharePostPayload, ShareReelPayload, ShareVideoPayload } from './share-types';
+import type {
+  ShareAssetRef,
+  SharePostPayload,
+  ShareReelPayload,
+  ShareVideoPayload,
+} from './share-types';
 
 /**
  * Düzenleme aktarımı: durdurulan işin içeriği paylaşım ekranının taslak
@@ -10,6 +15,8 @@ import type { SharePostPayload, ShareReelPayload, ShareVideoPayload } from './sh
  */
 
 export const POST_DRAFT_PREFIX = 'trabzone.compose.post.draft.v1';
+/** Topluluk Masası düzenleme aktarımı `CommunityComposer` tarafından okunur. */
+export const COMMUNITY_DRAFT_PREFIX = 'trabzone.community.draft.v1';
 const REEL_EDIT_DRAFT_KEY = 'trabzone.share-center.reel-edit.v1';
 const VIDEO_EDIT_DRAFT_KEY = 'trabzone.share-center.video-edit.v1';
 
@@ -35,6 +42,44 @@ export async function stagePostDraft(payload: SharePostPayload, userId: string):
     savedAt: Date.now(),
   };
   await AsyncStorage.setItem(`${POST_DRAFT_PREFIX}:${userId}`, JSON.stringify(draft));
+}
+
+export type CommunityDraft = { body: string; assets: ShareAssetRef[] };
+
+/** Topluluk paylaşımı düzenleme aktarımını yazar (masa taslağı hesaba bağlıdır). */
+export async function stageCommunityDraft(
+  payload: SharePostPayload,
+  userId: string,
+): Promise<void> {
+  const draft: CommunityDraft & { version: number; savedAt: number } = {
+    version: 1,
+    body: payload.body,
+    assets: payload.assets,
+    savedAt: Date.now(),
+  };
+  await AsyncStorage.setItem(`${COMMUNITY_DRAFT_PREFIX}:${userId}`, JSON.stringify(draft));
+}
+
+/**
+ * Masa açılırken bekleyen düzenleme aktarımını okur (tek kullanımlık).
+ * `CommunityComposer` mount'ta çağırır.
+ */
+export async function consumeCommunityDraft(userId: string): Promise<CommunityDraft | null> {
+  const key = `${COMMUNITY_DRAFT_PREFIX}:${userId}`;
+  try {
+    const raw = await AsyncStorage.getItem(key);
+    if (!raw) {
+      return null;
+    }
+    await AsyncStorage.removeItem(key).catch(() => undefined);
+    const parsed = JSON.parse(raw) as (CommunityDraft & { version?: number }) | null;
+    if (!parsed || parsed.version !== 1) {
+      return null;
+    }
+    return { body: parsed.body ?? '', assets: parsed.assets ?? [] };
+  } catch {
+    return null;
+  }
 }
 
 /** Reels düzenleme aktarımını yazar; ekran bir kez okuyup siler. */

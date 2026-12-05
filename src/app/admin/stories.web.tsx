@@ -34,6 +34,13 @@ const modLabel = (status: string) =>
 const modTone = (status: string): 'success' | 'warning' | 'danger' =>
   status === 'visible' ? 'success' : status === 'hidden' ? 'warning' : 'danger';
 
+// Paylaşılan hikâyeler orijinal içeriğin bucket'ını taşır; yoksa kendi
+// yüklemeleri ('stories') kabul edilir.
+const storyMediaBucket = (row: ContentStory): 'stories' | 'posts' | 'reels' =>
+  row.media_bucket === 'posts' || row.media_bucket === 'reels'
+    ? row.media_bucket
+    : 'stories';
+
 export default function AdminStoriesScreen() {
   const { theme } = useTheme();
   const router = useRouter();
@@ -61,7 +68,12 @@ export default function AdminStoriesScreen() {
       width: 2.3,
       render: (row) => (
         <View style={styles.cell}>
-          <MediaThumb bucket="stories" path={row.media_path} icon="albums-outline" size={46} />
+          <MediaThumb
+            bucket={storyMediaBucket(row)}
+            path={row.media_path}
+            icon="albums-outline"
+            size={46}
+          />
           <View style={{ flex: 1, minWidth: 0 }}>
             <AppText variant="caption" numberOfLines={2}>
               {row.caption || '(açıklamasız)'}
@@ -303,7 +315,7 @@ export default function AdminStoriesScreen() {
                   </View>
                 ) : (
                   <MediaThumb
-                    bucket="stories"
+                    bucket={storyMediaBucket(selected)}
                     path={selected.media_path}
                     size={240}
                     radius={12}

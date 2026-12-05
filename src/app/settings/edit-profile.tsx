@@ -50,6 +50,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import {
   ageFromBirthDate,
   birthDateToInput,
+  formatBirthDateInput,
   inputToBirthDate,
 } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
@@ -620,8 +621,8 @@ export default function EditProfileScreen() {
             label="Doğum tarihi"
             placeholder="GG.AA.YYYY"
             value={value.birthDate}
-            onChangeText={(text) => patch({ birthDate: text })}
-            keyboardType="numbers-and-punctuation"
+            onChangeText={(text) => patch({ birthDate: formatBirthDateInput(text) })}
+            keyboardType="number-pad"
             leftIcon="calendar-outline"
             error={errors.birthDate}
             hint={

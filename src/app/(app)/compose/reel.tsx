@@ -17,8 +17,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Button, Screen } from '@/components/ui';
-import { PlaceTagPicker, PlaceTagRow } from '@/features/explore/components/PlaceTagPicker';
-import type { ExploreSearchItem } from '@/features/explore/types';
+import {
+  ComposerLocationRow,
+  ComposerLocationSheet,
+  type ComposerLocation,
+} from '@/features/feed/components/ComposerLocationPicker';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import { loadVideoThumbnails, prepareVideoForUpload } from '@/features/media/video-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
@@ -88,8 +91,8 @@ export default function ComposeReelScreen() {
   const [cover, setCover] = useState<CoverAsset | null>(null);
   const [caption, setCaption] = useState('');
   const [audioTitle, setAudioTitle] = useState('');
-  const [placeTagInput, setPlaceTag] = useState<ExploreSearchItem | null>(null);
-  const [placePickerOpen, setPlacePickerOpen] = useState(false);
+  const [locationInput, setLocation] = useState<ComposerLocation | null>(null);
+  const [locationOpen, setLocationOpen] = useState(false);
   const [muted, setMuted] = useState(true);
   const [thumbBusy, setThumbBusy] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -103,7 +106,8 @@ export default function ComposeReelScreen() {
    */
   const { data: safetyState } = useSafetyState();
   const restricted = safetyState?.is_child_protected ?? false;
-  const placeTag = restricted ? null : placeTagInput;
+  const location = restricted ? null : locationInput;
+  const placeTag = location?.type === 'place' ? location.place : null;
 
   useFocusEffect(
     useCallback(() => {
@@ -233,7 +237,17 @@ export default function ComposeReelScreen() {
       setCaption(draft.caption);
       setAudioTitle(draft.audioTitle);
       if (draft.placeTag) {
-        setPlaceTag(draft.placeTag);
+        setLocation({ type: 'place', place: draft.placeTag });
+      } else if (draft.locationTag) {
+        setLocation({
+          type: 'geo',
+          kind: draft.locationTag.kind as 'district' | 'neighborhood' | 'city',
+          id: draft.locationTag.id,
+          name: '',
+          hint: null,
+        });
+      } else if (draft.mapPin) {
+        setLocation({ type: 'pin', ...draft.mapPin });
       }
       void prepareVideoForUpload(
         {
@@ -307,6 +321,12 @@ export default function ComposeReelScreen() {
         },
         cover: cover ? { uri: cover.uri, mime: cover.mime } : null,
         placeTag,
+        locationTag:
+          location?.type === 'geo' ? { kind: location.kind, id: location.id } : null,
+        mapPin:
+          location?.type === 'pin'
+            ? { lat: location.lat, lng: location.lng, label: location.label }
+            : null,
       },
       title: trimmedCaption.split('\n')[0]?.slice(0, 80) ?? '',
       thumbnailUri: cover?.uri ?? asset.uri,
@@ -316,7 +336,7 @@ export default function ComposeReelScreen() {
       .showNotice('Reels paylaşımın kuyruğa alındı — uygulamada gezmeye devam edebilirsin.', 'info');
     haptics.success();
     setLeaving(true);
-  }, [asset, audioTitle, caption, cover, placeTag, profile]);
+  }, [asset, audioTitle, caption, cover, location, placeTag, profile]);
 
   const canPublish = Boolean(asset);
 
@@ -577,17 +597,17 @@ export default function ComposeReelScreen() {
               <View style={styles.fieldGroup}>
                 <View style={styles.labelRow}>
                   <AppText variant="caption" color={MUTED}>
-                    İŞLETME ETİKETİ
+                    KONUM
                   </AppText>
                   <AppText variant="caption" color={MUTED}>
-                    İsteğe bağlı
+                    İsteğe bağlı · haritada görünür
                   </AppText>
                 </View>
-                <PlaceTagRow
+                <ComposerLocationRow
                   dark
-                  value={placeTag}
-                  onPress={() => setPlacePickerOpen(true)}
-                  onClear={() => setPlaceTag(null)}
+                  value={location}
+                  onPress={() => setLocationOpen(true)}
+                  onClear={() => setLocation(null)}
                 />
               </View>
             )}
@@ -645,12 +665,10 @@ export default function ComposeReelScreen() {
         )}
       </ScrollView>
 
-      <PlaceTagPicker
-        visible={placePickerOpen}
-        selectedId={placeTag ? String(placeTag.id) : null}
-        onClose={() => setPlacePickerOpen(false)}
-        onSelect={setPlaceTag}
-        onClear={() => setPlaceTag(null)}
+      <ComposerLocationSheet
+        visible={locationOpen}
+        onClose={() => setLocationOpen(false)}
+        onSelect={setLocation}
       />
     </Screen>
   );

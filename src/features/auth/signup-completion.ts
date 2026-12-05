@@ -29,7 +29,12 @@ export type SignUpPrefetch = {
 export async function finishSignUpFromMetadata(
   prefetch: SignUpPrefetch = {},
 ): Promise<SignUpDestination> {
-  const profileResult = prefetch.profile ?? (await fetchMyProfile());
+  // Profil ve bekleyen onaylar birbirinden bağımsız; aynı anda çekilip tek
+  // bekleyişte toplanır — doğrulama sonrası akışa geçiş bir gidiş-dönüş kısalır.
+  const [profileResult, pendingResult] = await Promise.all([
+    prefetch.profile ?? fetchMyProfile(),
+    prefetch.pending ?? fetchPendingAcceptances(),
+  ]);
   if (profileResult.ok && profileResult.data?.onboarding_completed) {
     return '/feed';
   }
@@ -52,7 +57,6 @@ export async function finishSignUpFromMetadata(
     }
   }
 
-  const pendingResult = prefetch.pending ?? (await fetchPendingAcceptances());
   if (pendingResult.ok && pendingResult.data.length > 0) {
     return '/legal/consent';
   }

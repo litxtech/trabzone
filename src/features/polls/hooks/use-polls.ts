@@ -31,7 +31,8 @@ export function useVotePoll() {
   return useMutation<Poll, Error, { pollId: string; optionId: string }>({
     mutationFn: ({ pollId, optionId }) => unwrap(votePoll(pollId, optionId)),
     onSuccess: (poll) => {
-      queryClient.setQueryData<Poll[]>([...pollQueryKeys.active], (list) =>
+      // Aktif liste key'i ['polls','active',limit] şeklinde; prefix ile eşleşir.
+      queryClient.setQueriesData<Poll[]>({ queryKey: pollQueryKeys.active }, (list) =>
         list?.map((item) => (item.id === poll.id ? poll : item)),
       );
       void queryClient.invalidateQueries({ queryKey: pollQueryKeys.admin });

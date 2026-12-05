@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -6,6 +7,7 @@ import {
   Alert,
   ActivityIndicator,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -59,6 +61,16 @@ import { MapOnboarding } from '@/features/map/components/MapOnboarding';
 import { MapPrivacySheet, type StartShareInput } from '@/features/map/components/MapPrivacySheet';
 import { MapQuickSheet } from '@/features/map/components/MapQuickSheet';
 import { MapSearchSheet } from '@/features/map/components/MapSearchSheet';
+import {
+  MapAreaSheet,
+  MapPersonSheet,
+  MapPostSheet,
+} from '@/features/map/components/MapSocialSheets';
+import { StoryViewer } from '@/features/feed/components/StoryViewer';
+import {
+  fetchStoriesForUser,
+  type StoryGroup,
+} from '@/features/feed/services/stories-service';
 import type { MapFocus } from '@/features/map/components/map-canvas-types';
 import {
   MAP_CLUSTER_MAX_ZOOM,
@@ -78,6 +90,9 @@ import {
   useMapExplore,
   useMapFriends,
   useMapPreferences,
+  useMapSocial,
+  useMapSocialArea,
+  useMapSocialHeat,
   useRegions,
   useSaveMapPreferences,
   useSavedPlaces,
@@ -87,7 +102,16 @@ import {
   useStopLocationShare,
   useUnfollowRegion,
 } from '@/features/map/hooks/use-map';
+import { useMapUi } from '@/features/map/hooks/use-map-ui';
+import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { publicMediaUrl, type MediaBucket } from '@/features/media/media-service';
+import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
+import { useAuthStore } from '@/stores/auth-store';
 import { fetchRoute, hasMapboxToken, mapApiMessage, reverseGeocode } from '@/features/map/services/map-service';
+import {
+  readCachedMapPreferences,
+  writeCachedMapPreferences,
+} from '@/features/map/services/map-data';
 import type {
   LatLng,
   MapCamera,
@@ -97,9 +121,10 @@ import type {
   MapPoint,
   MapPreferences,
   MapSearchResult,
+  MapSocialFilter,
   MapVisibility,
 } from '@/features/map/types';
-import { boundsOf, clamp, zoomForBounds } from '@/features/map/utils/geo';
+import { boundsOf, clamp, haversineMeters, zoomForBounds } from '@/features/map/utils/geo';
 import { clusterPoints } from '@/features/map/utils/cluster';
 import { formatMinutesLeft } from '@/features/map/utils/map-theme';
 
@@ -118,7 +143,13 @@ type SheetKey =
 
 const DEFAULT_LAYERS = MAP_LAYER_LIST.reduce(
   (accumulator, layer) => {
-    accumulator[layer.key] = layer.ready && (layer.key === 'friends' || layer.key === 'rides');
+    accumulator[layer.key] =
+      layer.ready &&
+      (layer.key === 'friends' ||
+        layer.key === 'rides' ||
+        layer.key === 'posts' ||
+        layer.key === 'stories' ||
+        layer.key === 'reels');
     return accumulator;
   },
   {} as Record<MapLayerKey, boolean>,
@@ -155,6 +186,44 @@ export default function MapScreen() {
     savedAreaId?: string;
   }>();
   const prefsQuery = useMapPreferences();
+  // Önbellekteki tercihler haritayı RPC beklemeden açar; sorgu arka planda
+  // taze veriyle günceller. `cachedPrefs` JSON'dan gelen son bilinen tercihler.
+  const [cachedPrefs, setCachedPrefs] = useState<MapPreferences | null>(null);
+  const [cacheChecked, setCacheChecked] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    void readCachedMapPreferences()
+      .then((cached) => {
+        if (mounted) {
+          setCachedPrefs(cached);
+          setCacheChecked(true);
+        }
+      })
+      .catch(() => {
+        if (mounted) {
+          setCacheChecked(true);
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prefsQuery.data) {
+      writeCachedMapPreferences(prefsQuery.data);
+    }
+  }, [prefsQuery.data]);
+
+  // Önbellek cihazda saklanır; hesap değiştiyse eski kullanıcının
+  // tercihleri asla gösterilmez.
+  const sessionUserId = useAuthStore((state) => state.session?.user?.id);
+  const prefs =
+    prefsQuery.data ??
+    (cachedPrefs && (!sessionUserId || cachedPrefs.userId === sessionUserId)
+      ? cachedPrefs
+      : null);
 
   const deepLink = useMemo<MapPoint | null>(() => {
     const first = (value: string | string[] | undefined) =>
@@ -237,11 +306,11 @@ export default function MapScreen() {
     params.savedAreaId,
   ]);
 
-  if (prefsQuery.isLoading) {
+  if (!prefs && (prefsQuery.isLoading || !cacheChecked)) {
     return <MapPlaceholder onBack={() => router.back()} message="Harita tercihleri yükleniyor" loading />;
   }
 
-  if (!prefsQuery.data) {
+  if (!prefs) {
     return (
       <MapPlaceholder
         onBack={() => router.back()}
@@ -254,7 +323,7 @@ export default function MapScreen() {
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
       <MapExperience
-        prefs={prefsQuery.data}
+        prefs={prefs}
         topInset={insets.top}
         deepLink={deepLink}
         wantsDirections={wantsDirections}
@@ -345,6 +414,7 @@ function MapExperience({
 }) {
   const { theme } = useTheme();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   // Üstteki yüzen katmanın gerçek yüksekliği; harita kontrolleri bunun altına
   // yerleşir. Ölçüm yapılmadan önce makul bir varsayılan kullanılır.
@@ -433,6 +503,46 @@ function MapExperience({
   const [banner, setBanner] = useState<string | null>(null);
   const [shareError, setShareError] = useState<string | null>(null);
   const [routeBusy, setRouteBusy] = useState(false);
+  // Sosyal harita: içerik filtresi çipi, boş bölgeye dokunulan nokta,
+  // avatar/gönderi/hikâye dokunuşunda açılan kart durumları.
+  const [socialFilter, setSocialFilter] = useState<MapSocialFilter>('all');
+  const [areaTap, setAreaTap] = useState<LatLng | null>(null);
+  const [areaLabel, setAreaLabel] = useState<string | null>(null);
+  const [personPoint, setPersonPoint] = useState<MapPoint | null>(null);
+  // Aynı bölgedeki gönderi/reels işaretleri tek kartta yatay kaydırılır.
+  const [postGroup, setPostGroup] = useState<MapPoint[]>([]);
+  const [storyView, setStoryView] = useState<{
+    group: StoryGroup;
+    index: number;
+    viewers?: boolean;
+  } | null>(null);
+  // İzleyen listesinden bir profile gidilince geri dönüşte liste aynı
+  // karede açık kalsın; focus etkisi bu referanstan geri açar.
+  const resumeStoryRef = useRef<{
+    group: StoryGroup;
+    index: number;
+    viewers?: boolean;
+  } | null>(null);
+  // Harita üstü arayüz öğeleri (başlık, arama, çipler, buton sütunu, alt
+  // panel) kullanıcı tarafından tek tek gizlenebilir; `zen` tam ekran modu.
+  const {
+    chrome: uiChrome,
+    zen,
+    toggle: toggleChrome,
+    toggleZen,
+    restore: restoreChrome,
+  } = useMapUi();
+  const myProfile = useMyProfile();
+  const selfAvatar = useMemo(() => {
+    const profile = myProfile.data;
+    if (!profile) {
+      return null;
+    }
+    const name =
+      [profile.first_name, profile.last_name].filter(Boolean).join(' ').trim() ||
+      profile.username;
+    return { url: mediaPublicUrl('avatar', profile.avatar_path), label: name };
+  }, [myProfile.data]);
   // Türk Tarih Atlası katmanı: dönem filtresi ve seçili şehir kartı.
   const [historyPeriod, setHistoryPeriod] = useState<string | null>(null);
   const [historyCity, setHistoryCity] = useState<HistoryCity | null>(null);
@@ -606,6 +716,18 @@ function MapExperience({
     }, [saveLastViewOnBlur]),
   );
 
+  // İzleyen listesinden profile gidilip geri dönüldüğünde hikâyeyi aynı
+  // karede ve liste açık olarak geri açar.
+  useFocusEffect(
+    useCallback(() => {
+      const pending = resumeStoryRef.current;
+      if (pending) {
+        resumeStoryRef.current = null;
+        setStoryView(pending);
+      }
+    }, []),
+  );
+
   const activeLayers = useMemo(
     () => (Object.keys(layers) as MapLayerKey[]).filter((key) => layers[key]),
     [layers],
@@ -617,6 +739,74 @@ function MapExperience({
     radiusKm: radiusForZoom(settledCamera.zoom),
     enabled: Boolean(prefs),
   });
+
+  // Sosyal katmanlar: konumlu gönderiler + reels + hikâyeler + ısı haritası.
+  const socialOn = layers.posts === true || layers.stories === true || layers.reels === true;
+  const socialExplore = useMapSocial({
+    camera: settledCamera,
+    layers: activeLayers,
+    filter: socialFilter,
+    radiusKm:
+      socialFilter === 'nearby'
+        ? Math.min(radiusForZoom(settledCamera.zoom), 6)
+        : radiusForZoom(settledCamera.zoom),
+    enabled: Boolean(prefs) && socialOn,
+  });
+  const heatQuery = useMapSocialHeat({
+    camera: settledCamera,
+    radiusKm: radiusForZoom(settledCamera.zoom),
+    enabled: Boolean(prefs) && layers.heatmap === true,
+  });
+  const areaQuery = useMapSocialArea({
+    point: areaTap,
+    radiusKm: Math.min(Math.max(radiusForZoom(settledCamera.zoom) / 10, 0.4), 12),
+    enabled: areaTap !== null,
+  });
+
+  // MarkerView içindeki ağ görselleri ilk çizimde geç kalabilir; işaret
+  // avatarları önceden önbelleğe alınır ki halka boş görünmesin.
+  useEffect(() => {
+    const urls = [...(explore.data?.points ?? []), ...(socialExplore.data ?? [])]
+      .map((point) => {
+        if (point.kind === 'post' || point.kind === 'reel') {
+          const meta = point.meta as
+            | { media?: { path?: string }[]; bucket?: Exclude<MediaBucket, 'message-media'> }
+            | undefined;
+          const media = meta?.media;
+          const thumb = Array.isArray(media) && media[0]?.path
+            ? publicMediaUrl(meta?.bucket ?? 'posts', media[0].path)
+            : null;
+          return thumb ?? point.avatarUrl ?? mediaPublicUrl('avatar', point.avatarPath);
+        }
+        return point.avatarUrl ?? mediaPublicUrl('avatar', point.avatarPath);
+      })
+      .filter((url): url is string => Boolean(url));
+    if (urls.length > 0) {
+      void Image.prefetch(urls).catch(() => undefined);
+    }
+  }, [explore.data?.points, socialExplore.data]);
+
+  // Hikâye işareti: yazarın hikâye grubu çekilip mevcut görüntüleyici açılır.
+  const openStoryFor = useCallback((authorId: string | undefined) => {
+    if (!authorId) {
+      return;
+    }
+    void fetchStoriesForUser(authorId).then((result) => {
+      if (result.ok && result.data) {
+        setStoryView({ group: result.data, index: 0 });
+      }
+    });
+  }, []);
+
+  const openProfile = useCallback(
+    (username: string | null) => {
+      if (username) {
+        router.push(`/profile/${username}` as never);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   // Tarihî başkentler istemci tarafındaki statik atlas verisinden gelir;
   // harita kamerası/yarıçapı bunları etkilemez, kümeleme ortak çalışır.
@@ -673,17 +863,30 @@ function MapExperience({
       }));
   }, [historyOn, historyPeriod, historyQuery.data]);
 
+  // Kümeleme yalnızca zoom sakinleşince yeniden hesaplanır: yakınlaştırma/
+  // uzaklaştırma animasyonu boyunca marker listesi sabit kalır, avatarlar
+  // kaybolup geri gelmez (animasyon bitince tek seferde yeniden kümelenir).
+  const [clusterZoom, setClusterZoom] = useState(camera.zoom);
+  useEffect(() => {
+    const timer = setTimeout(() => setClusterZoom(camera.zoom), 340);
+    return () => clearTimeout(timer);
+  }, [camera.zoom]);
+
   const points = useMemo(() => {
     // Sosyal, keşif (mekân/emlak) ve tarihî katmanlar ayrı kümelenir:
     // yoğunluk limiti yalnızca sosyal+keşif noktalarını kısar; başkent
     // işaretleri listenin sonuna düşüp kesilmez.
+    const raw = [...(explore.data?.points ?? []), ...explorePoints, ...(socialExplore.data ?? [])];
+    // Canlı konum avatarları hiçbir zaman kümeye düşmez: yakınlaştırma/
+    // uzaklaştırmada avatarın kaybolup belirmesi engellenir.
+    const friends = raw.filter((point) => point.kind === 'friend');
     const social = clusterPoints(
-      [...(explore.data?.points ?? []), ...explorePoints],
-      camera.zoom,
+      raw.filter((point) => point.kind !== 'friend'),
+      clusterZoom,
     ).slice(0, MAP_DENSITY_POINT_LIMIT[density]);
-    const capitals = clusterPoints(capitalPoints, camera.zoom);
-    return [...social, ...capitals];
-  }, [camera.zoom, capitalPoints, density, explore.data?.points, explorePoints]);
+    const capitals = clusterPoints(capitalPoints, clusterZoom);
+    return [...social, ...friends, ...capitals];
+  }, [clusterZoom, capitalPoints, density, explore.data?.points, explorePoints, socialExplore.data]);
 
   const markers = useMemo(() => {
     if (searchedPin && !points.some((point) => point.id === searchedPin.id)) {
@@ -691,6 +894,38 @@ function MapExperience({
     }
     return points;
   }, [points, searchedPin]);
+
+  // Aynı bölgede 3+ sosyal paylaşım: işaretlerin etrafında sıcak hale.
+  // ~80 m'lik hücrelere gruplar; kümeleme zoom'undan bağımsız çalışır.
+  const hotspots = useMemo(() => {
+    if (!socialOn) {
+      return null;
+    }
+    const source = socialExplore.data ?? [];
+    const cell = 0.0008; // ≈ 80-90 m
+    const buckets = new Map<string, { lat: number; lng: number; n: number }>();
+    for (const point of source) {
+      const key = `${Math.floor(point.lat / cell)}:${Math.floor(point.lng / cell)}`;
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.lat += point.lat;
+        bucket.lng += point.lng;
+        bucket.n += 1;
+      } else {
+        buckets.set(key, { lat: point.lat, lng: point.lng, n: 1 });
+      }
+    }
+    const cells = [...buckets.values()].filter((bucket) => bucket.n >= 3);
+    const max = Math.max(1, ...cells.map((cell) => cell.n));
+    const out = cells.map((bucket) => ({
+      lat: bucket.lat / bucket.n,
+      lng: bucket.lng / bucket.n,
+      intensity: bucket.n,
+      // iOS çember yarıçapıyla uyumlu dokunma alanı (m).
+      radius: 70 + 90 * Math.min(1, bucket.n / max) + 30,
+    }));
+    return out.length > 0 ? out : null;
+  }, [socialOn, socialExplore.data]);
 
   const shareActive = Boolean(prefs.activeShare);
   useLocationPulse(shareActive, location.refresh);
@@ -710,6 +945,89 @@ function MapExperience({
   }, []);
 
   const showBanner = (message: string) => setBanner(message);
+
+  // İşaret dokunuşu harita dokunuşuyla karışmasın: işaret basışından hemen
+  // sonra gelen onMapPress yutulur; işaret yakınındaki boş dokunuşlar ise
+  // en yakın işarete yönlendirilir (tıklama toleransı).
+  const lastMarkerTapAt = useRef(0);
+
+  const handleMarkerPress = useCallback(
+    (point: MapPoint) => {
+      lastMarkerTapAt.current = Date.now();
+      haptics.tap();
+      // Tarihî başkent simgesi → şehir bilgi kartı.
+      if (point.kind === 'capital') {
+        const slug = point.meta?.citySlug as string | undefined;
+        const city = historyQuery.data?.cities.find((item) => item.slug === slug);
+        if (city) {
+          setHistoryCity(city);
+          return;
+        }
+      }
+      // Küme dokunuşu: yalnızca gönderi/reels içeren ve ~150 m içine
+      // sıkışmış kümeler doğrudan kaydırmalı içerik kartını açar; geniş
+      // veya karışık kümeler her zaman yakınlaşır (aynı bölgedeki konum
+      // paylaşan kullanıcılar "ısı" baloncuğu olarak toplanır;
+      // yaklaştıkça avatarlarına ayrışır).
+      if (point.kind === 'cluster') {
+        const kinds = (point.meta?.kinds as string[] | undefined) ?? [];
+        const members =
+          (point.meta?.members as { id: string; lat: number; lng: number }[] | undefined) ??
+          [];
+        const socialOnly =
+          kinds.length > 0 && kinds.every((kind) => kind === 'post' || kind === 'reel');
+        const maxDistance = members.reduce(
+          (max, member) =>
+            Math.max(max, haversineMeters({ lat: member.lat, lng: member.lng }, point)),
+          0,
+        );
+        if (socialOnly && maxDistance <= 150) {
+          const group = (socialExplore.data ?? []).filter(
+            (item) =>
+              (item.kind === 'post' || item.kind === 'reel') &&
+              haversineMeters(item, point) <= 150,
+          );
+          if (group.length > 0) {
+            setPostGroup(group);
+            return;
+          }
+        }
+        moveCamera({
+          lat: point.lat,
+          lng: point.lng,
+          zoom: Math.min(Math.max(camera.zoom + 2, 12), MAP_CLUSTER_MAX_ZOOM + 1),
+        });
+        return;
+      }
+      // Sosyal işaretler: gönderi/reels aynı bölgedeki kardeşleriyle tek
+      // kartta açılır (yatay kaydırma), hikâye görüntüleyicisi ve alttan
+      // yükselen profil kartı ayrı yüzeylerdedir.
+      if (point.kind === 'post' || point.kind === 'reel') {
+        const siblings = (socialExplore.data ?? []).filter(
+          (item) =>
+            (item.kind === 'post' || item.kind === 'reel') &&
+            haversineMeters(item, point) <= 80,
+        );
+        const group =
+          siblings.length > 0
+            ? [point, ...siblings.filter((item) => item.id !== point.id)]
+            : [point];
+        setPostGroup(group);
+        return;
+      }
+      if (point.kind === 'story') {
+        openStoryFor(point.meta?.author_id as string | undefined);
+        return;
+      }
+      if (point.kind === 'friend') {
+        setPersonPoint(point);
+        return;
+      }
+      setSelected(point);
+      setPanel((current) => (current === 'compact' ? 'half' : current));
+    },
+    [camera.zoom, historyQuery.data, moveCamera, openStoryFor, socialExplore.data],
+  );
 
   const handlePatch = useCallback(
     (patch: {
@@ -747,7 +1065,11 @@ function MapExperience({
         },
         {
           onSuccess: () => {
-            showBanner('Süreli konum paylaşımı başladı. Süre dolunca erişim kapanır.');
+            showBanner(
+              input.audience === 'everyone'
+                ? 'Konumun herkese yaklaşık olarak gösteriliyor. Süre dolunca erişim kapanır.'
+                : 'Süreli konum paylaşımı başladı. Süre dolunca erişim kapanır.',
+            );
             setSheet(null);
           },
           onError: (error) => setShareError(error.message),
@@ -1096,6 +1418,9 @@ function MapExperience({
         case 'expand':
           setPanel((current) => (current === 'expanded' ? 'compact' : 'expanded'));
           return;
+        case 'zen':
+          toggleZen();
+          return;
         case 'quick':
           setSheet('quick');
           return;
@@ -1103,7 +1428,7 @@ function MapExperience({
           return;
       }
     },
-    [handleDrawStart, handleLocate],
+    [handleDrawStart, handleLocate, toggleZen],
   );
 
   const handleMode = useCallback(
@@ -1246,7 +1571,12 @@ function MapExperience({
       ? 'Hayalet modu'
       : prefs.visibility === 'selected'
         ? 'Seçili kişiler'
-        : 'Bağlantılar';
+        : prefs.visibility === 'everyone'
+          ? 'Herkes · yaklaşık'
+          : 'Bağlantılar';
+  // map_explore sunucu tarafında yalnızca aktif paylaşım oturumu varken ve
+  // hayalet modu kapalıyken kullanıcıyı listeler — aynı koşul burada.
+  const visibleToOthers = Boolean(prefs.activeShare) && !ghost;
 
   return (
     <View style={styles.root}>
@@ -1258,42 +1588,65 @@ function MapExperience({
           markers={markers}
           route={routeLine}
           polygon={polygon}
+          heat={
+            layers.heatmap === true
+              ? (heatQuery.data ?? []).map((cell) => ({
+                  lat: cell.lat,
+                  lng: cell.lng,
+                  intensity: cell.count,
+                }))
+              : null
+          }
+          hotspots={hotspots}
           interactive={!drawing}
           userLocation={location.status === 'granted' ? location.point : null}
+          selfAvatar={selfAvatar}
           dark={theme.scheme === 'dark'}
-          onMarkerPress={(point) => {
-            haptics.tap();
-            // Tarihî başkent simgesi → şehir bilgi kartı.
-            if (point.kind === 'capital') {
-              const slug = point.meta?.citySlug as string | undefined;
-              const city = historyQuery.data?.cities.find((item) => item.slug === slug);
-              if (city) {
-                setHistoryCity(city);
-                return;
-              }
-            }
-            // Küme içinde tarihî başkent ya da keşif işareti varsa dokunuş
-            // üyeleri göstermek için yakınlaşır.
-            if (point.kind === 'cluster') {
-              const kinds = (point.meta?.kinds as string[] | undefined) ?? [];
-              if (
-                kinds.includes('capital') ||
-                kinds.includes('place') ||
-                kinds.includes('real_estate')
-              ) {
-                moveCamera({
-                  lat: point.lat,
-                  lng: point.lng,
-                  zoom: Math.min(Math.max(camera.zoom + 2, 12), MAP_CLUSTER_MAX_ZOOM + 1),
-                });
-                return;
-              }
-            }
-            setSelected(point);
-            setPanel((current) => (current === 'compact' ? 'half' : current));
-          }}
+          onMarkerPress={handleMarkerPress}
           onCameraChange={handleCameraChange}
-          onMapPress={() => setSelected(null)}
+          // Boş bölge dokunuşu: seçim kapanır ve (sosyal katman açıksa)
+          // çevredeki gönderi/hikâyeler alttan listelenir. İşaret basışının
+          // hemen ardından gelen harita dokunuşu yutulur; işaretin ~44 px
+          // yakınına düşen dokunuşlar işarete yönlendirilir (avatar/meda
+          // işaretlerinin altındaki adresin seçilmesini önler).
+          onMapPress={(point) => {
+            if (Date.now() - lastMarkerTapAt.current < 400) {
+              return;
+            }
+            const metersPerPixel =
+              (156543.03392 * Math.cos((point.lat * Math.PI) / 180)) /
+              2 ** camera.zoom;
+            const tolerance = clamp(metersPerPixel * 44, 25, 600);
+            let nearest: MapPoint | null = null;
+            let nearestDistance = tolerance;
+            for (const candidate of markers) {
+              const distance = haversineMeters(candidate, point);
+              if (distance < nearestDistance) {
+                nearest = candidate;
+                nearestDistance = distance;
+              }
+            }
+            if (nearest) {
+              handleMarkerPress(nearest);
+              return;
+            }
+            setSelected(null);
+            if (socialOn) {
+              // Isı halesi içine dokunulduysa liste hâlenin merkezinden açılır:
+              // o bölgedeki tüm paylaşımlar mesafe sırasıyla gelir.
+              const spot = hotspots?.find(
+                (candidate) => haversineMeters(candidate, point) <= (candidate.radius ?? 150),
+              );
+              const center = spot ? { lat: spot.lat, lng: spot.lng } : point;
+              setAreaTap(center);
+              setAreaLabel(null);
+              void reverseGeocode(center).then((result) => {
+                if (result.ok) {
+                  setAreaLabel(result.data);
+                }
+              });
+            }
+          }}
           // Pin bırakma bilinçli bir hareket ister: basılı tutma. Yanlışlıkla
           // dokunuşlar artık yalnızca seçimi kapatır, haritaya pin düşürmez.
           onMapLongPress={(point) => {
@@ -1332,20 +1685,104 @@ function MapExperience({
           />
         ) : null}
 
-        <MapFloatingControls
-          onAction={handleControl}
-          ghost={ghost}
-          expanded={panel === 'expanded'}
-          locating={location.requesting}
-          topOffset={headerHeight + 12}
-          controls={
-            drawing
-              ? []
-              : exploreActive
-                ? ['layers', 'locate', 'draw', 'areas', 'safety', 'expand', 'quick']
-                : undefined
-          }
-        />
+        {!zen && uiChrome.controls ? (
+          <MapFloatingControls
+            onAction={handleControl}
+            ghost={ghost}
+            expanded={panel === 'expanded'}
+            locating={location.requesting}
+            topOffset={headerHeight > 0 ? headerHeight + 12 : topInset + 12}
+            controls={
+              drawing
+                ? []
+                : exploreActive
+                  ? ['layers', 'locate', 'draw', 'areas', 'safety', 'expand', 'zen', 'quick']
+                  : undefined
+            }
+          />
+        ) : null}
+
+        {/* Tam ekran (zen) veya gizlenmiş buton sütununda geri getirme
+            kapısı; kontroller kapalıyken tek çıkış noktasıdır. */}
+        {zen || !uiChrome.controls ? (
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.restoreRow,
+              { bottom: insets.bottom + (uiChrome.panel && !zen ? 96 : 22) },
+            ]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Harita arayüzünü göster"
+              hitSlop={6}
+              onPress={() => {
+                haptics.tap();
+                restoreChrome();
+              }}
+              style={({ pressed }) => [
+                styles.restoreFab,
+                theme.shadows.sm,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="eye-outline" size={18} color={theme.colors.textSecondary} />
+              <AppText variant="caption" color="textSecondary">
+                Arayüzü göster
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {/* Zen'de üst satır da gizlidir; çıkış için küçük bir geri düğmesi
+            kalır. Konum paylaşımı açıksa yanında minik "görünüyorsun"
+            göstergesi durur. */}
+        {zen ? (
+          <View style={[styles.zenTopRow, { top: topInset + 8 }]} pointerEvents="box-none">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Geri"
+              hitSlop={8}
+              onPress={() => router.back()}
+              style={[
+                styles.iconButton,
+                theme.shadows.sm,
+                { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+              ]}
+            >
+              <Ionicons name="chevron-back" size={20} color={theme.colors.text} />
+            </Pressable>
+            {visibleToOthers && uiChrome.visibility ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Haritada görünüyorsun, ayarlar için dokun"
+                onPress={() => {
+                  haptics.tap();
+                  restoreChrome();
+                  setSheet('privacy');
+                }}
+                style={({ pressed }) => [
+                  styles.visiblePill,
+                  theme.shadows.sm,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: `${theme.colors.success}55`,
+                    opacity: pressed ? 0.88 : 1,
+                  },
+                ]}
+              >
+                <View style={[styles.visibleDot, { backgroundColor: theme.colors.success }]} />
+                <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                  Görünüyorsun
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
 
       {/* Üst kenarda okunabilirlik için yumuşak geçiş; haritayı kapatmaz. */}
@@ -1365,7 +1802,7 @@ function MapExperience({
         onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}
         style={[styles.topOverlay, { paddingTop: topInset + 6 }]}
       >
-        {drawing ? (
+        {zen ? null : drawing ? (
           <View
             style={[
               styles.drawCard,
@@ -1420,6 +1857,25 @@ function MapExperience({
           </View>
         ) : (
           <>
+        {/* Başlık gizliyken bile geri dönüş her zaman erişilebilir kalır. */}
+        {!uiChrome.header ? (
+          <View style={styles.topRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Geri"
+              hitSlop={8}
+              onPress={() => router.back()}
+              style={[
+                styles.iconButton,
+                theme.shadows.sm,
+                { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+              ]}
+            >
+              <Ionicons name="chevron-back" size={20} color={theme.colors.text} />
+            </Pressable>
+          </View>
+        ) : null}
+        {uiChrome.header ? (
         <View style={styles.topRow}>
           <Pressable
             accessibilityRole="button"
@@ -1550,7 +2006,9 @@ function MapExperience({
             </AppText>
           </Pressable>
         </View>
+        ) : null}
 
+        {uiChrome.search ? (
         <Pressable
           accessibilityRole="search"
           accessibilityLabel="Haritada ara"
@@ -1575,8 +2033,15 @@ function MapExperience({
           </AppText>
           <Ionicons name="mic-outline" size={18} color={theme.colors.textTertiary} />
         </Pressable>
+        ) : null}
 
+        {uiChrome.chips ? (
+          <>
         <MapModeChips mode={mode} onChange={handleMode} />
+
+        {socialOn ? (
+          <SocialFilterChips selected={socialFilter} onChange={setSocialFilter} />
+        ) : null}
 
         {exploreActive ? (
           <ExploreCategoryChips
@@ -1593,6 +2058,62 @@ function MapExperience({
 
         {historyOn ? (
           <HistoryPeriodBar period={historyPeriod} onChange={setHistoryPeriod} />
+        ) : null}
+          </>
+        ) : null}
+
+        {visibleToOthers && uiChrome.visibility ? (
+          <View
+            style={[
+              styles.visiblePill,
+              theme.shadows.sm,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: `${theme.colors.success}55`,
+              },
+            ]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Haritada görünüyorsun, ayarlar için dokun"
+              onPress={() => {
+                haptics.tap();
+                setSheet('privacy');
+              }}
+              style={({ pressed }) => [
+                styles.visiblePillMain,
+                { opacity: pressed ? 0.88 : 1 },
+              ]}
+            >
+              <View style={[styles.visibleDot, { backgroundColor: theme.colors.success }]} />
+              <AppText variant="caption" color="textSecondary" style={styles.flex} numberOfLines={1}>
+                Şu an haritada görünüyorsun
+              </AppText>
+              <AppText variant="caption" style={{ color: theme.colors.primaryDeep }}>
+                Kapat
+              </AppText>
+            </Pressable>
+            {/* Göstergeyi hızlıca gizleme; katmanlar panelinden geri açılır. */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Göstergeyi gizle"
+              hitSlop={6}
+              onPress={() => {
+                haptics.tap();
+                toggleChrome('visibility');
+              }}
+              style={({ pressed }) => [
+                styles.visibleHide,
+                {
+                  backgroundColor: theme.colors.surfaceMuted,
+                  borderColor: theme.colors.border,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="eye-off-outline" size={13} color={theme.colors.textSecondary} />
+            </Pressable>
+          </View>
         ) : null}
 
         {routeBusy || routeInfo ? (
@@ -1648,6 +2169,7 @@ function MapExperience({
         )}
       </View>
 
+      {!zen && uiChrome.panel ? (
       <MapDiscoveryPanel
         state={panel}
         onChangeState={setPanel}
@@ -1668,6 +2190,18 @@ function MapExperience({
           void listingsQuery.refetch();
         }}
         onSelectPoint={(point) => {
+          if (point.kind === 'post' || point.kind === 'reel') {
+            setPostGroup([point]);
+            return;
+          }
+          if (point.kind === 'story') {
+            openStoryFor(point.meta?.author_id as string | undefined);
+            return;
+          }
+          if (point.kind === 'friend') {
+            setPersonPoint(point);
+            return;
+          }
           setSelected(point);
           setSearchedPin(null);
           // Listeden/avatar şeridinden seçimde harita da işarete gider.
@@ -1693,6 +2227,7 @@ function MapExperience({
         center={settledCamera}
         showOsmAttribution={exploreActive}
       />
+      ) : null}
 
       {sheet === 'layers' ? (
         <MapLayersSheet
@@ -1701,6 +2236,8 @@ function MapExperience({
           layers={layers}
           density={density}
           onToggle={handleToggleLayer}
+          chrome={uiChrome}
+          onToggleChrome={toggleChrome}
           hiddenLayers={historyEnabled ? undefined : ['history']}
           onDensity={(next) => {
             setDensity(next);
@@ -1799,6 +2336,82 @@ function MapExperience({
           onShowOnMap={(city) =>
             moveCamera({ lat: city.lat, lng: city.lng, zoom: 9 })
           }
+        />
+      ) : null}
+
+      {/* Sosyal harita yüzeyleri: avatar → profil kartı, gönderi → önizleme,
+          boş bölge → içerik listesi, hikâye → mevcut görüntüleyici. */}
+      <MapPersonSheet
+        point={personPoint}
+        onClose={() => setPersonPoint(null)}
+        onOpenProfile={(username) => {
+          setPersonPoint(null);
+          openProfile(username);
+        }}
+      />
+
+      <MapPostSheet
+        points={postGroup}
+        onClose={() => setPostGroup([])}
+        onOpenPost={(postId) => {
+          setPostGroup([]);
+          router.push(`/post/${postId}` as never);
+        }}
+        onOpenReel={(reelId) => {
+          setPostGroup([]);
+          router.push(`/reel/${reelId}` as never);
+        }}
+        onOpenProfile={openProfile}
+        onBrowseArea={(center) => {
+          setPostGroup([]);
+          setAreaTap(center);
+          setAreaLabel(null);
+          void reverseGeocode(center).then((result) => {
+            if (result.ok) {
+              setAreaLabel(result.data);
+            }
+          });
+        }}
+      />
+
+      <MapAreaSheet
+        visible={areaTap !== null}
+        label={areaLabel}
+        items={areaQuery.data?.items ?? []}
+        loading={areaQuery.isFetching}
+        onClose={() => setAreaTap(null)}
+        onOpenPost={(postId) => {
+          setAreaTap(null);
+          router.push(`/post/${postId}` as never);
+        }}
+        onOpenStories={(authorId) => {
+          setAreaTap(null);
+          openStoryFor(authorId);
+        }}
+        onOpenReel={(reelId) => {
+          setAreaTap(null);
+          router.push(`/reel/${reelId}` as never);
+        }}
+        onOpenProfile={openProfile}
+      />
+
+      {storyView ? (
+        <StoryViewer
+          key={`${storyView.group.author_id}-${storyView.index}-${storyView.viewers ? 'v' : 'n'}`}
+          group={storyView.group}
+          groups={[storyView.group]}
+          startIndex={storyView.index}
+          initialShowViewers={storyView.viewers}
+          onOpenProfile={(group) => {
+            setStoryView(null);
+            openProfile(group.username ?? null);
+          }}
+          onViewersProfile={(group, index, action) => {
+            resumeStoryRef.current = { group, index, viewers: true };
+            setStoryView(null);
+            action();
+          }}
+          onClose={() => setStoryView(null)}
         />
       ) : null}
 
@@ -1997,4 +2610,137 @@ const styles = StyleSheet.create({
   },
   drawHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   drawActions: { flexDirection: 'row', gap: 8 },
+  restoreRow: {
+    position: 'absolute',
+    right: 12,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  restoreFab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  zenBack: { position: 'absolute', left: 16 },
+  zenTopRow: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  visiblePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignSelf: 'flex-start',
+  },
+  visiblePillMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexShrink: 1,
+    paddingLeft: 6,
+    paddingVertical: 3,
+  },
+  visibleHide: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  visibleDot: { width: 7, height: 7, borderRadius: 4 },
+});
+
+/** Sosyal katman açıkken mod çiplerinin altında görünen içerik filtresi. */
+const SOCIAL_FILTERS: { key: MapSocialFilter; label: string; icon: string }[] = [
+  { key: 'all', label: 'Tümü', icon: 'grid-outline' },
+  { key: 'posts', label: 'Gönderiler', icon: 'images-outline' },
+  { key: 'stories', label: 'Hikâyeler', icon: 'aperture-outline' },
+  { key: 'photos', label: 'Fotoğraflar', icon: 'camera-outline' },
+  { key: 'videos', label: 'Videolar', icon: 'videocam-outline' },
+  { key: 'nearby', label: 'Yakınımda', icon: 'navigate-outline' },
+  { key: 'latest', label: 'Son paylaşılanlar', icon: 'time-outline' },
+];
+
+function SocialFilterChips({
+  selected,
+  onChange,
+}: {
+  selected: MapSocialFilter;
+  onChange: (filter: MapSocialFilter) => void;
+}) {
+  const { theme } = useTheme();
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={chipStyles.row}
+      keyboardShouldPersistTaps="handled"
+    >
+      {SOCIAL_FILTERS.map((item) => {
+        const active = item.key === selected;
+        return (
+          <Pressable
+            key={item.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={`${item.label} filtresi`}
+            onPress={() => {
+              if (!active) {
+                haptics.tap();
+                onChange(item.key);
+              }
+            }}
+            style={({ pressed }) => [
+              chipStyles.chip,
+              theme.shadows.sm,
+              {
+                backgroundColor: active ? theme.colors.accent : theme.colors.surface,
+                borderColor: active ? theme.colors.accent : theme.colors.border,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name={item.icon as never}
+              size={13}
+              color={active ? '#FFFFFF' : theme.colors.textSecondary}
+            />
+            <AppText
+              variant="caption"
+              color={active ? undefined : 'textSecondary'}
+              style={active ? { color: '#FFFFFF' } : undefined}
+            >
+              {item.label}
+            </AppText>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+const chipStyles = StyleSheet.create({
+  row: { gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
 });

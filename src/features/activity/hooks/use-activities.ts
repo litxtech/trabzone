@@ -1,5 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { useScreenActive } from '@/hooks/use-screen-active';
+
 import type { ActivityEntry, ActivitySort } from '../types';
 import {
   cancelJoin,
@@ -23,6 +25,8 @@ export const activityKeys = {
 };
 
 export function useActivities(sort: ActivitySort = 'new', coords?: { lat: number; lng: number } | null) {
+  // Ekran arkasındayken dakikalık tazeleme çalışmasın.
+  const active = useScreenActive();
   return useInfiniteQuery({
     queryKey: activityKeys.list(sort),
     queryFn: async ({ pageParam }) => {
@@ -41,12 +45,14 @@ export function useActivities(sort: ActivitySort = 'new', coords?: { lat: number
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     // Aktiviteler dakikalar içinde eskir; kısa stale-time canlı tutar.
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchInterval: active ? 60_000 : false,
   });
 }
 
 /** Mekân sayfasındaki "şu an burada" bölümü: görünür aktif check-in'ler. */
 export function useVenuePeople(placeId: string | null, enabled = true) {
+  // Ekran arkasındayken dakikalık tazeleme çalışmasın.
+  const active = useScreenActive();
   return useQuery({
     queryKey: activityKeys.venue(placeId ?? 'none'),
     enabled: enabled && !!placeId,
@@ -58,7 +64,7 @@ export function useVenuePeople(placeId: string | null, enabled = true) {
       return result.data;
     },
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchInterval: active ? 60_000 : false,
   });
 }
 

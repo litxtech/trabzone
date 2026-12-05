@@ -64,7 +64,7 @@ export type UploadStage = 'preparing' | 'uploading';
 export type UploadedMedia = {
   path: string;
   publicUrl: string | null;
-  mediaType: 'image' | 'video';
+  mediaType: 'image' | 'video' | 'audio';
   mime: string;
   size: number | null;
   width: number | null;
@@ -255,10 +255,14 @@ export async function uploadMedia(input: UploadInput): Promise<Result<UploadedMe
     return fail(appError('cancelled'));
   }
 
-  if (kind === 'audio' || kind === 'file') {
-    if (input.bucket !== 'message-media') {
-      return fail(appError('invalid_input', 'Bu dosya türü yalnızca mesajlarda paylaşılabilir.'));
+  if (kind === 'audio') {
+    // Sesli mesajlar message-media'ya, sesli gönderiler posts'a gider.
+    if (input.bucket !== 'message-media' && input.bucket !== 'posts') {
+      return fail(appError('invalid_input', 'Ses dosyası yalnızca mesajlarda ve gönderilerde paylaşılabilir.'));
     }
+  }
+  if (kind === 'file' && input.bucket !== 'message-media') {
+    return fail(appError('invalid_input', 'Bu dosya türü yalnızca mesajlarda paylaşılabilir.'));
   }
 
   if (input.bucket === 'message-media' && !input.uploaderId) {
@@ -359,7 +363,7 @@ export async function uploadMedia(input: UploadInput): Promise<Result<UploadedMe
   return ok({
     path: uploaded.data.path,
     publicUrl: isPrivateBucket(input.bucket) ? null : uploaded.data.publicUrl || null,
-    mediaType: kind === 'video' ? 'video' : 'image',
+    mediaType: kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image',
     mime: contentType,
     size: kind === 'video' ? (size ?? uploaded.data.size) : uploaded.data.size,
     width,

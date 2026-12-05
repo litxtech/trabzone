@@ -11,6 +11,7 @@ import {
 
 import { AppImage, AppText } from '@/components/ui';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
+import { TagSuggest } from '@/features/tags/components/TagSuggest';
 import {
   cancelVideoPreparation,
   generateVideoPoster,
@@ -67,6 +68,7 @@ export function CommentComposer({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [cursor, setCursor] = useState(0);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -367,6 +369,18 @@ export function CommentComposer({
         </View>
       ) : null}
 
+      <TagSuggest
+        body={value}
+        cursor={cursor}
+        onPick={({ start, text }) => {
+          const next = (value.slice(0, start) + text + value.slice(cursor)).slice(
+            0,
+            MAX_LENGTH,
+          );
+          onChangeText(next);
+        }}
+      />
+
       <View
         style={[
           styles.composer,
@@ -405,6 +419,7 @@ export function CommentComposer({
               onError(null);
             }
           }}
+          onSelectionChange={(event) => setCursor(event.nativeEvent.selection.start)}
           placeholder={replyTo ? `${replyTo.username} kullanıcısına yanıt yaz...` : 'Yorum yaz...'}
           placeholderTextColor={theme.colors.textTertiary}
           style={[styles.input, { color: theme.colors.text }]}

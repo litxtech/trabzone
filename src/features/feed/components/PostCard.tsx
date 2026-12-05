@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useIsFocused } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Clipboard from 'expo-clipboard';
@@ -24,15 +25,18 @@ import {
   View,
 } from 'react-native';
 
-import { ActionSheet, AppImage, AppText, Avatar } from '@/components/ui';
+import { ActionSheet, AppImage, AppText, Avatar, StaffBadge } from '@/components/ui';
 import { openUrl } from '@/features/in-app-browser';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { publicMediaUrl, removeMedia } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { MediaTagDots } from '@/features/tags/components/MediaTagDots';
+import { MediaTagEditor } from '@/features/tags/components/MediaTagEditor';
 import { ChildProtectedBadge } from '@/features/safety/components/ChildProtectedBadge';
 import { FounderBadge } from '@/features/founder/FounderBadge';
 
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { useBlockedUserIds } from '@/features/profile/hooks/use-relations';
 import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
 import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
@@ -45,6 +49,7 @@ import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet
 import { usePauseOnBlur } from '@/hooks/use-pause-on-blur';
 import { liveNewsShareLink, postShareLink, shareSnippet } from '@/features/share/links';
 import { didShare, shareContent } from '@/features/share/share-action';
+import { openInAppShare } from '@/features/share/in-app/share-store';
 import { newsCategoryPalette, newsFormatLabel } from '@/features/news/category-theme';
 import { NewsImageFrame } from '@/features/news/components/NewsImageFrame';
 import { prefetchNews } from '@/features/news/prefetch';
@@ -67,12 +72,16 @@ import { FeedVideoOverlay } from '../video/FeedVideoOverlay';
 import { FeedVideoSurface, type FeedVideoExpandPayload } from '../video/FeedVideoSurface';
 import { useFeedVideoSuspended } from '../video/feed-video-store';
 import { PostLikersSheet } from './PostLikersSheet';
+import { VoicePostCard } from '@/features/voice-post/VoicePostCard';
+import { TaggedText } from '@/features/tags/components/TaggedText';
+
 import { previewText, resolveNewsMeta } from '../utils/post-news-meta';
 import { prefetchPostDetail } from '../utils/prefetch-post';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { formatRelativeTr } from '@/utils/date';
 import { afterSheetDismiss } from '@/utils/sheet';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 /** Gönderi kartı alt bilgisinde görünen yerel platform etiketi. */
 const PLATFORM_LABEL = Platform.OS === 'ios' ? 'iOS' : Platform.OS === 'android' ? 'Android' : null;
@@ -152,6 +161,9 @@ function aspectFor(media: PostMedia) {
   }
   return 1;
 }
+
+/** Bu uzunluktan uzun gövdeler akışta "Tümünü göster" ile katlanır. */
+const BODY_COLLAPSE_AT = 2000;
 
 const SOURCE_LINE_RE = /^(?:🔗\s*)?(?:haber\s+)?kayna[ğg][ıi]\s*:/i;
 
@@ -401,11 +413,14 @@ function PostMediaBlock({
             ) : null}
           </>
         ) : (
-          <AppImage
-            source={{ uri }}
-            style={StyleSheet.absoluteFill}
-            recycleKey={`${postId}-${item.id}`}
-          />
+          <>
+            <AppImage
+              source={{ uri }}
+              style={StyleSheet.absoluteFill}
+              recycleKey={`${postId}-${item.id}`}
+            />
+            <MediaTagDots mediaId={item.id} />
+          </>
         )}
       </Pressable>
     );
@@ -463,11 +478,14 @@ function PostMediaBlock({
                 </>
               )
             ) : (
-              <AppImage
-                source={{ uri }}
-                style={StyleSheet.absoluteFill}
-                recycleKey={`${postId}-${item.id}`}
-              />
+              <>
+                <AppImage
+                  source={{ uri }}
+                  style={StyleSheet.absoluteFill}
+                  recycleKey={`${postId}-${item.id}`}
+                />
+                <MediaTagDots mediaId={item.id} />
+              </>
             )}
             {extra > 0 && index === visible.length - 1 ? (
               <View style={styles.moreOverlay}>
@@ -632,6 +650,7 @@ function ActionButton({
   onPress,
   onPressIn,
   onLongPress,
+  accessibilityLabel,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   activeIcon?: React.ComponentProps<typeof Ionicons>['name'];
@@ -643,6 +662,8 @@ function ActionButton({
   onPressIn?: () => void;
   /** Basılı tutma — beğenenler listesi gibi ikincil aksiyonlar. */
   onLongPress?: () => void;
+  /** Simge-only düğmelerde ekran okuyucu etiketi (görünür yazı yoksa). */
+  accessibilityLabel?: string;
 }) {
   const { theme } = useTheme();
   const color =
@@ -655,7 +676,7 @@ function ActionButton({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: Boolean(active) }}
       onPress={onPress}
       onPressIn={onPressIn}
@@ -696,6 +717,10 @@ export const PostCard = memo(function PostCard({
   const { data: blockedIds } = useBlockedUserIds();
   const isAdmin = useIsAdmin();
   const canModerate = useCanModerate();
+  // Yönetici bayrakları: konu/konum çipleri `module.tags`, görsel kişi
+  // etiketi "Kişileri etiketle" aksiyonu `social.mentions` ile canlı kapanır.
+  const tagsOn = useFeature('module.tags');
+  const mentionsOn = useFeature('social.mentions');
 
   const toggleLike = useTogglePostLike();
   const toggleSave = useTogglePostSave();
@@ -709,6 +734,7 @@ export const PostCard = memo(function PostCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
+  const [tagEditorOpen, setTagEditorOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [cardOpen, setCardOpen] = useState(false);
@@ -765,7 +791,7 @@ export const PostCard = memo(function PostCard({
     post.visibility === 'public' &&
     post.moderation_status === 'visible' &&
     !post.author_is_child_protected &&
-    !post.media?.some((item) => item.media_type === 'video'),
+    !post.media?.some((item) => item.media_type === 'video' || item.media_type === 'audio'),
   );
 
   const ensureCardStudio = useCallback(() => {
@@ -841,6 +867,11 @@ export const PostCard = memo(function PostCard({
   const newsMeta = useMemo(() => resolveNewsMeta(post), [post]);
   const newsPreview = newsMeta ? previewText(newsMeta) : null;
   const isNews = !isLiveNews && newsMeta !== null;
+  // Sesli gönderi: medya listesinde 'audio' taşıyan normal gönderi.
+  const voiceMedia =
+    !isNews && !isLiveNews
+      ? (post.media.find((item) => item.media_type === 'audio') ?? null)
+      : null;
   const palette = newsCategoryPalette(newsMeta?.category_slug);
   const headlineColor = theme.scheme === 'light' ? '#000000' : theme.colors.text;
   const openReader = useCallback(() => {
@@ -874,6 +905,27 @@ export const PostCard = memo(function PostCard({
     () => (source?.url ? stripSourceLines(post.body) : post.body),
     [post.body, source?.url],
   );
+
+  // Uzun gövdeler akışta katlanır; "Tümünü göster" durumu sayfa odağı
+  // kaybolunca (başka sayfaya geçiş) sıfırlanır, kalıcı değildir.
+  const screenFocused = useIsFocused();
+  const [bodyExpanded, setBodyExpanded] = useState(false);
+  useEffect(() => {
+    if (screenFocused) {
+      return;
+    }
+    // Sayfa odağı kaybolunca (detay/başka sekme) katlama sıfırlanır;
+    // efekt gövdesinde senkron setState yerine bir sonraki tikte kapatılır.
+    const id = setTimeout(() => setBodyExpanded(false), 0);
+    return () => clearTimeout(id);
+  }, [screenFocused]);
+  const bodyCollapsible = !detail && (bodyText?.length ?? 0) > BODY_COLLAPSE_AT;
+  const displayBody = useMemo(() => {
+    if (!bodyText || detail || bodyExpanded || !bodyCollapsible) {
+      return bodyText;
+    }
+    return `${bodyText.slice(0, BODY_COLLAPSE_AT).trimEnd()}…`;
+  }, [bodyCollapsible, bodyExpanded, bodyText, detail]);
 
   const onLike = useCallback(() => {
     haptics.tap();
@@ -990,8 +1042,9 @@ export const PostCard = memo(function PostCard({
                 {authorName}
               </AppText>
               {post.author_is_verified ? (
-                <Ionicons name="checkmark-circle" size={14} color={theme.colors.primary} />
+                <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
               ) : null}
+              {post.author_is_staff ? <StaffBadge size={14} /> : null}
               {post.author_is_founder ? (
                 <FounderBadge size={14} username={post.author_username} displayName={authorName} />
               ) : null}
@@ -1059,6 +1112,8 @@ export const PostCard = memo(function PostCard({
           <Ionicons name="ellipsis-horizontal" size={18} color={theme.colors.textSecondary} />
         </Pressable>
       </View>
+
+      {post.is_repost ? <RepostEmbed repost={post} /> : null}
 
       {isLiveNews && liveNews ? (
         <Pressable
@@ -1227,14 +1282,94 @@ export const PostCard = memo(function PostCard({
           ) : null}
         </Pressable>
       ) : isLiveNews ? null : bodyText ? (
-        <AppText variant="h2" color={headlineColor}>
-          {bodyText}
-          {post.is_edited ? (
-            <AppText variant="caption" color="textTertiary">
-              {'  '}(düzenlendi)
-            </AppText>
+        <View>
+          <TaggedText variant="body" color={headlineColor} body={displayBody ?? ''}>
+            {post.is_edited ? (
+              <AppText variant="caption" color="textTertiary">
+                {'  '}(düzenlendi)
+              </AppText>
+            ) : null}
+          </TaggedText>
+          {bodyCollapsible ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={bodyExpanded ? 'Metni daralt' : 'Metnin tamamını göster'}
+              onPress={() => {
+                haptics.tap();
+                setBodyExpanded((value) => !value);
+              }}
+              style={({ pressed }) => [
+                styles.readMoreRow,
+                { opacity: pressed ? 0.6 : 1 },
+              ]}
+            >
+              <AppText variant="label" color="primary">
+                {bodyExpanded ? 'Daha az' : 'Tümünü göster'}
+              </AppText>
+              <Ionicons
+                name={bodyExpanded ? 'chevron-up' : 'chevron-down'}
+                size={15}
+                color={theme.colors.primary}
+              />
+            </Pressable>
           ) : null}
-        </AppText>
+        </View>
+      ) : null}
+
+      {tagsOn && ((post.topics?.length ?? 0) > 0 || post.location) ? (
+        <View style={styles.postTagsRow}>
+          {(post.topics ?? []).map((topic) => (
+            <Pressable
+              key={topic.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${topic.name} konusunu aç`}
+              onPress={() => {
+                haptics.tap();
+                router.push(`/category/${topic.slug}` as never);
+              }}
+              style={({ pressed }) => [
+                styles.postTagChip,
+                {
+                  backgroundColor: theme.colors.primarySoft,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name={(topic.icon ?? 'pricetag-outline') as never}
+                size={12}
+                color={theme.colors.primaryDeep}
+              />
+              <AppText variant="caption" color="primaryDeep" numberOfLines={1}>
+                {topic.name}
+              </AppText>
+            </Pressable>
+          ))}
+          {post.location?.name ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${post.location.name} konumunu aç`}
+              onPress={() => {
+                haptics.tap();
+                router.push(
+                  `/location/${post.location!.kind}/${post.location!.id}` as never,
+                );
+              }}
+              style={({ pressed }) => [
+                styles.postTagChip,
+                {
+                  backgroundColor: theme.colors.surfaceMuted,
+                  opacity: pressed ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="location-outline" size={12} color={theme.colors.textSecondary} />
+              <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                {post.location.name}
+              </AppText>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
 
       {isLiveNews ? (
@@ -1246,6 +1381,21 @@ export const PostCard = memo(function PostCard({
           preferContain={Boolean(source?.url)}
           onOpen={openViewer}
         />
+      ) : voiceMedia ? (
+        <View>
+          <View style={[styles.voiceBadge, { backgroundColor: theme.colors.primarySoft }]}>
+            <Ionicons name="mic" size={11} color={theme.colors.primaryDeep} />
+            <AppText variant="caption" color="primaryDeep">
+              Sesli gönderi
+            </AppText>
+          </View>
+          <VoicePostCard
+            mediaId={voiceMedia.id}
+            uri={publicMediaUrl('posts', voiceMedia.storage_path) ?? ''}
+            waveform={voiceMedia.waveform}
+            durationMs={voiceMedia.duration_ms}
+          />
+        </View>
       ) : (
         <PostMediaBlock
           media={post.media}
@@ -1297,7 +1447,7 @@ export const PostCard = memo(function PostCard({
                 {source.name}
               </AppText>
               {source.verified ? (
-                <Ionicons name="checkmark-circle" size={13} color={theme.colors.primary} />
+                <VerifiedBadge name="checkmark-circle" size={13} color={theme.colors.primary} />
               ) : null}
             </View>
             <AppText variant="caption" color="textTertiary" numberOfLines={1}>
@@ -1328,10 +1478,17 @@ export const PostCard = memo(function PostCard({
           onPressIn={handleCommentsPressIn}
           onPress={openComments}
         />
+        {/* Uygulama içi paylaşım: akış/hikâye/mesaj paneli.
+            Dış paylaşıım (bağlantı) 3 nokta menüsündeki "Bağlantıyı paylaş"
+            ile aynı işi yaptığı için aksiyon satırında tekrar edilmez. */}
         <ActionButton
           icon="paper-plane-outline"
-          label={post.share_count > 0 ? String(post.share_count) : 'Paylaş'}
-          onPress={() => void onShare()}
+          label={post.share_count > 0 ? String(post.share_count) : ''}
+          accessibilityLabel="Gönder"
+          onPress={() => {
+            haptics.tap();
+            openInAppShare({ kind: 'post', post });
+          }}
         />
         {/* Pasif metrik: yeni buton eklemez, beğeni/yorum/paylaşım ile aynı satırda. */}
         <ViewCount type="post" id={post.id} initial={post.view_count} />
@@ -1387,6 +1544,16 @@ export const PostCard = memo(function PostCard({
                   label: isLiveNews ? 'Anlık haberi düzenle' : 'Gönderiyi düzenle',
                   icon: 'create-outline' as const,
                 },
+                ...(mentionsOn && post.media.some((item) => item.media_type === 'image')
+                  ? [
+                      {
+                        key: 'tag-people',
+                        label: 'Kişileri etiketle',
+                        icon: 'person-add-outline' as const,
+                        description: 'Görsel üzerine dokunup kişi seç',
+                      },
+                    ]
+                  : []),
                 {
                   key: 'stats',
                   label: 'İçerik istatistikleri',
@@ -1471,6 +1638,8 @@ export const PostCard = memo(function PostCard({
             );
           } else if (key === 'stats') {
             afterSheetDismiss(() => setStatsOpen(true));
+          } else if (key === 'tag-people') {
+            afterSheetDismiss(() => setTagEditorOpen(true));
           } else if (key === 'profile') {
             openProfile();
           } else if (key === 'report') {
@@ -1494,7 +1663,9 @@ export const PostCard = memo(function PostCard({
           } else if (key === 'block') {
             confirmBlock();
           } else if (key === 'share') {
-            void onShare();
+            // Paylaşım sayfası ActionSheet kapanırken açılamaz; diğer
+            // sunumlar gibi kapanış animasyonu bitene kadar beklenir.
+            afterSheetDismiss(() => void onShare());
           } else if (key === 'card') {
             afterSheetDismiss(openShareCard);
           } else if (key === 'save') {
@@ -1520,6 +1691,14 @@ export const PostCard = memo(function PostCard({
       ) : null}
 
       <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
+
+      {tagEditorOpen && mentionsOn ? (
+        <MediaTagEditor
+          visible={tagEditorOpen}
+          media={post.media}
+          onClose={() => setTagEditorOpen(false)}
+        />
+      ) : null}
 
       {cardReady && CardStudioCmp ? (
         <CardStudioCmp
@@ -1552,8 +1731,123 @@ export const PostCard = memo(function PostCard({
   );
 });
 
+/** Yeniden paylaşımın kaynak gönderi kartı; kaynak silindiyse bilgilendirme gösterir. */
+function RepostEmbed({ repost }: { repost: FeedPost }) {
+  const { theme } = useTheme();
+  const router = useRouter();
+  const source = repost.repost_of ?? null;
+
+  if (!source) {
+    return (
+      <View
+        style={[
+          styles.repostCard,
+          { backgroundColor: theme.colors.surfaceMuted, borderColor: theme.colors.border },
+        ]}
+      >
+        <Ionicons name="repeat-outline" size={14} color={theme.colors.textTertiary} />
+        <AppText variant="caption" color="textTertiary">
+          Paylaşılan gönderi artık mevcut değil
+        </AppText>
+      </View>
+    );
+  }
+
+  const sourceName =
+    `${source.author_first_name ?? ''} ${source.author_last_name ?? ''}`.trim() ||
+    `@${source.author_username}`;
+  const thumb = source.media?.[0];
+  const thumbPath = thumb
+    ? thumb.media_type === 'video'
+      ? (thumb.thumbnail_path ?? thumb.storage_path)
+      : thumb.storage_path
+    : null;
+  const thumbUrl = publicMediaUrl('posts', thumbPath);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Orijinal gönderiyi aç"
+      onPress={() => router.push(`/post/${source.id}` as never)}
+      style={({ pressed }) => [
+        styles.repostCard,
+        {
+          backgroundColor: theme.colors.surface,
+          borderColor: theme.colors.border,
+          opacity: pressed ? 0.75 : 1,
+        },
+      ]}
+    >
+      <View style={styles.repostTagRow}>
+        <Ionicons name="repeat-outline" size={13} color={theme.colors.textSecondary} />
+        <AppText variant="caption" color="textSecondary">
+          Yeniden paylaşıldı
+        </AppText>
+      </View>
+      <View style={styles.repostInner}>
+        <View style={styles.repostHead}>
+          <Avatar
+            uri={mediaPublicUrl('avatar', source.author_avatar_path)}
+            name={sourceName}
+            size={26}
+          />
+          <View style={styles.repostHeadText}>
+            <AppText variant="caption" color="text" numberOfLines={1}>
+              {sourceName}
+            </AppText>
+            <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+              @{source.author_username}
+            </AppText>
+          </View>
+          <Ionicons name="open-outline" size={14} color={theme.colors.textTertiary} />
+        </View>
+        {source.body ? (
+          <AppText variant="caption" color="textSecondary" numberOfLines={3}>
+            {source.body}
+          </AppText>
+        ) : null}
+        {thumbUrl ? (
+          <AppImage
+            source={{ uri: thumbUrl }}
+            style={styles.repostThumb}
+            contentFit="cover"
+            transition={120}
+            recycleKey={`repost-${source.id}`}
+          />
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   card: { paddingVertical: 14, gap: 10 },
+  repostCard: {
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 10,
+    gap: 8,
+  },
+  repostTagRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  repostInner: { gap: 8 },
+  repostHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  repostHeadText: { flex: 1, gap: 0 },
+  repostThumb: {
+    width: '100%',
+    height: 140,
+    borderRadius: 10,
+    backgroundColor: 'rgba(127,127,127,0.12)',
+  },
+  postTagsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  postTagChip: {
+    alignItems: 'center',
+    borderRadius: 12,
+    flexDirection: 'row',
+    gap: 4,
+    maxWidth: '70%',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headPerson: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   headText: { flex: 1, gap: 2 },
@@ -1636,6 +1930,16 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   chipNeutral: { borderWidth: StyleSheet.hairlineWidth, backgroundColor: 'transparent' },
+  voiceBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    marginBottom: 8,
+  },
   verificationPill: {
     flexDirection: 'row',
     alignItems: 'center',

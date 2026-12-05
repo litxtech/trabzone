@@ -88,10 +88,26 @@ export const liveNewsQueryKeys = {
   detail: (postId: string) => ['live-news', 'detail', postId] as const,
   mine: ['live-news', 'mine'] as const,
   preferences: ['live-news', 'preferences'] as const,
+  canReview: ['live-news', 'can-review'] as const,
   adminStats: ['live-news', 'admin', 'stats'] as const,
   adminList: (params: AdminLiveNewsParams) => ['live-news', 'admin', 'list', params] as const,
   adminDetail: (postId: string) => ['live-news', 'admin', 'detail', postId] as const,
 };
+
+/**
+ * Ayarlardaki "Haber onayları" satırının görünürlüğü. `admin_me` RPC'si
+ * çağıranın KENDİ izinlerini döndürür — admin olmayan da çağırabilir,
+ * `is_admin=false` alır (admin özelliğini uygulama paketine sokmadan
+ * aynı izni sorgular).
+ */
+export async function newsCanReview(): Promise<Result<boolean>> {
+  const { data, error } = await supabase.rpc('admin_me');
+  if (error) {
+    return fail(rpcError(error));
+  }
+  const me = data as { is_admin?: boolean; permissions?: string[] } | null;
+  return ok(me?.is_admin === true && (me.permissions ?? []).includes('news.view'));
+}
 
 // -----------------------------------------------------------------------------
 // Oluşturma / güncelleme / silme

@@ -10,17 +10,29 @@ import {
   View,
 } from 'react-native';
 
-import { ActionSheet, AppText, Button, IconButton, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
+import {
+  ActionSheet,
+  AppImage,
+  AppText,
+  Button,
+  GlassSheet,
+  IconButton,
+  Screen,
+  Skeleton,
+  QuickRefreshControl,
+} from '@/components/ui';
 import { MarketListingCard } from '@/features/marketplace/components/MarketListingCard';
 import {
   useDeleteListingV2,
   useMyListings,
   useSetListingStatusV2,
 } from '@/features/marketplace/hooks/use-marketplace-catalog';
-import type {
-  ListingStatus,
-  MarketListing,
-  MyListingsScope,
+import { publicMediaUrl } from '@/features/media/media-service';
+import {
+  formatMarketPrice,
+  type ListingStatus,
+  type MarketListing,
+  type MyListingsScope,
 } from '@/features/marketplace/services/marketplace-catalog-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { ViewCount } from '@/features/views/components/ViewCount';
@@ -65,6 +77,7 @@ export default function MarketMyListingsScreen() {
   const router = useRouter();
   const [scope, setScope] = useState<MyListingsScope>('published');
   const [menuTarget, setMenuTarget] = useState<MarketListing | null>(null);
+  const [preview, setPreview] = useState<MarketListing | null>(null);
   const listings = useMyListings(scope);
   const setStatus = useSetListingStatusV2();
   const remove = useDeleteListingV2();
@@ -210,6 +223,7 @@ export default function MarketMyListingsScreen() {
                 layout="row"
                 showStatus
                 onPress={() => openListing(item)}
+                onPressImage={() => setPreview(item)}
               />
               <View style={styles.actionsRow}>
                 <View style={styles.stats}>
@@ -321,6 +335,116 @@ export default function MarketMyListingsScreen() {
           }
         }}
       />
+
+      {/* Ürün görseline dokununca açılan cam önizleme penceresi. */}
+      <GlassSheet
+        visible={preview != null}
+        onClose={() => setPreview(null)}
+        title={preview?.title}
+        subtitle={
+          preview
+            ? formatMarketPrice(preview.price_cents, preview.currency, preview.price_period)
+            : undefined
+        }
+      >
+        {preview ? (
+          <View style={styles.previewBody}>
+            <View style={[styles.previewMedia, { backgroundColor: theme.colors.surfaceMuted }]}>
+              {publicMediaUrl(
+                'listing-images',
+                preview.cover_path ?? preview.cover_thumb_path,
+              ) ? (
+                <AppImage
+                  source={{
+                    uri:
+                      publicMediaUrl(
+                        'listing-images',
+                        preview.cover_path ?? preview.cover_thumb_path,
+                      ) ?? undefined,
+                  }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="contain"
+                />
+              ) : (
+                <Ionicons name="image-outline" size={40} color={theme.colors.textTertiary} />
+              )}
+            </View>
+
+            {preview.media.length > 1 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.previewStrip}
+              >
+                {preview.media.map((media) => {
+                  const uri = publicMediaUrl(
+                    'listing-images',
+                    media.thumb_path ?? media.storage_path,
+                  );
+                  return (
+                    <View
+                      key={media.id}
+                      style={[
+                        styles.previewThumb,
+                        {
+                          backgroundColor: theme.colors.surfaceMuted,
+                          borderColor: theme.colors.glassBorder,
+                        },
+                      ]}
+                    >
+                      {uri ? (
+                        <AppImage source={{ uri }} style={StyleSheet.absoluteFill} />
+                      ) : (
+                        <Ionicons
+                          name={media.kind === 'video' ? 'videocam-outline' : 'image-outline'}
+                          size={16}
+                          color={theme.colors.textTertiary}
+                          style={styles.previewThumbIcon}
+                        />
+                      )}
+                      {media.is_cover ? (
+                        <View
+                          style={[
+                            styles.previewCoverBadge,
+                            { backgroundColor: theme.colors.primaryDeep },
+                          ]}
+                        >
+                          <AppText variant="caption" color="onPrimary">
+                            Kapak
+                          </AppText>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+
+            <View style={styles.previewActions}>
+              <Button
+                label="İlanı aç"
+                size="sm"
+                onPress={() => {
+                  const target = preview;
+                  setPreview(null);
+                  openListing(target);
+                }}
+              />
+              <Button
+                label="Yönet"
+                size="sm"
+                variant="secondary"
+                fullWidth={false}
+                onPress={() => {
+                  const target = preview;
+                  setPreview(null);
+                  setMenuTarget(target);
+                }}
+              />
+            </View>
+          </View>
+        ) : null}
+      </GlassSheet>
     </Screen>
   );
 }
@@ -388,4 +512,33 @@ const styles = StyleSheet.create({
   stateButton: { marginTop: 6 },
   footer: { paddingVertical: 18 },
   footerSpace: { height: 16 },
+  previewBody: { gap: 12 },
+  previewMedia: {
+    width: '100%',
+    aspectRatio: 1.25,
+    borderRadius: 18,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewStrip: { gap: 8, paddingVertical: 2 },
+  previewThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewThumbIcon: { alignSelf: 'center' },
+  previewCoverBadge: {
+    position: 'absolute',
+    left: 4,
+    bottom: 4,
+    borderRadius: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  previewActions: { flexDirection: 'row', gap: 10, alignItems: 'center' },
 });

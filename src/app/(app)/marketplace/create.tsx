@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -9,6 +10,8 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  type ImageStyle,
+  type StyleProp,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,15 +20,33 @@ import {
   ActionSheet,
   AppText,
   Button,
+  GlassSheet,
   IconButton,
   Screen,
   SelectSheet,
   TextField,
 } from '@/components/ui';
-import { useExploreBootstrap } from '@/features/explore/hooks/use-explore';
+import {
+  useExploreBootstrap,
+  useGeoCities,
+  useGeoCityDistricts,
+} from '@/features/explore/hooks/use-explore';
+import {
+  exploreKeys,
+  fetchGeoCityDistricts,
+  geoEnsureNeighborhood,
+} from '@/features/explore/services/explore-service';
+import type { District } from '@/features/explore/types';
+import {
+  matchDistrict,
+  matchGeoCity,
+  matchNeighborhood,
+} from '@/features/explore/utils/geo-match';
 import { pickMedia, type PickSource } from '@/features/media/media-picker';
 import { makeImageThumb, publicMediaUrl, uploadMedia } from '@/features/media/media-service';
 import { MapCanvas } from '@/features/map/components/MapCanvas';
+import type { MapFocus } from '@/features/map/components/map-canvas-types';
+import { reverseGeocodeDetailed, searchPlaces } from '@/features/map/services/map-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import {
   useCreateListingV2,
@@ -53,6 +74,8 @@ import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
 
 const STEPS = ['Kategori', 'Bilgiler', 'Fiyat', 'Medya', 'Konum', 'Önizleme', 'Yayınla'] as const;
+
+type MissingField = { step: number; label: string; detail: string };
 const MAX_MEDIA = 12;
 const MAX_VIDEOS = 3;
 
@@ -93,6 +116,7 @@ type FormSnapshot = {
   attributes: Record<string, string | boolean>;
   media: DraftMedia[];
   coverKey: string | null;
+  cityId: string | null;
   districtId: number | null;
   neighborhoodId: number | null;
   lat: number | null;
@@ -138,6 +162,7 @@ function initialSnapshot(initial: MarketListing | null): FormSnapshot {
         progress: 1,
       })) ?? [],
     coverKey: initial?.media.find((item) => item.is_cover)?.id ?? initial?.media[0]?.id ?? null,
+    cityId: null,
     districtId: initial?.district_id ?? null,
     neighborhoodId: initial?.neighborhood_id ?? null,
     lat: initial?.lat ?? null,
@@ -230,6 +255,7 @@ function MarketListingWizard({
   initial: MarketListing | null;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { theme, scheme } = useTheme();
   const insets = useSafeAreaInsets();
   const tree = useMarketCategories();
@@ -243,10 +269,12 @@ function MarketListingWizard({
   const [form, setForm] = useState<FormSnapshot>(snapshot);
   const [ready, setReady] = useState(!draftId);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState<MissingField[]>([]);
   const [publishing, setPublishing] = useState(false);
   const [stage, setStage] = useState<string | null>(null);
   const [accepted, setAccepted] = useState(false);
   const [mediaSourceOpen, setMediaSourceOpen] = useState(false);
+  const [cityOpen, setCityOpen] = useState(false);
   const [districtOpen, setDistrictOpen] = useState(false);
   const [neighborhoodOpen, setNeighborhoodOpen] = useState(false);
   const [attributeSheet, setAttributeSheet] = useState<MarketFormField | null>(null);
@@ -326,9 +354,51 @@ function MarketListingWizard({
   }, [root?.form_schema?.fields, selected?.form_schema?.fields]);
   const priceRequired = (root?.form_schema?.price_mode ?? 'required') === 'required';
 
+  const cities = useGeoCities();
+  const bootstrapCityId =
+    bootstrap.data?.city?.id != null ? String(bootstrap.data.city.id) : null;
+
+  // Düzenlenen ilanın şehri adından çözülür; yeni ilanda varsayılan Trabzon.
+  const defaultCityId = useMemo(() => {
+    if (initial?.city) {
+      const match = cities.data?.find((entry) => entry.name === initial.city);
+      if (match) {
+        return match.id;
+      }
+    }
+    return cities.data?.find((entry) => entry.slug === 'trabzon')?.id ?? bootstrapCityId;
+  }, [cities.data, initial, bootstrapCityId]);
+
+  const cityId = form.cityId ?? defaultCityId ?? null;
+
+  useEffect(() => {
+    if (defaultCityId) {
+      // Varsayılan şehir (Trabzon): kullanıcı seçmeden önce doldurulur.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setForm((current) => (current.cityId ? current : { ...current, cityId: defaultCityId }));
+    }
+  }, [defaultCityId]);
+
+  const city = useMemo(
+    () => cities.data?.find((entry) => entry.id === cityId) ?? null,
+    [cities.data, cityId],
+  );
+
+  // Seçili şehir bootstrap şehrinden (Trabzon) farklıysa ilçeleri RPC'den çek.
+  const otherCityDistricts = useGeoCityDistricts(
+    cityId && cityId !== bootstrapCityId ? cityId : null,
+  );
+  const districts = useMemo(
+    () =>
+      cityId && cityId !== bootstrapCityId
+        ? (otherCityDistricts.data ?? [])
+        : (bootstrap.data?.districts ?? []),
+    [cityId, bootstrapCityId, otherCityDistricts.data, bootstrap.data?.districts],
+  );
+
   const district = useMemo(
-    () => bootstrap.data?.districts.find((entry) => entry.id === form.districtId) ?? null,
-    [bootstrap.data?.districts, form.districtId],
+    () => districts.find((entry) => entry.id === form.districtId) ?? null,
+    [districts, form.districtId],
   );
   const neighborhood = useMemo(
     () => district?.neighborhoods.find((entry) => entry.id === form.neighborhoodId) ?? null,
@@ -339,7 +409,93 @@ function MarketListingWizard({
       ? { lat: form.lat, lng: form.lng }
       : district?.lat != null && district.lng != null
         ? { lat: district.lat, lng: district.lng }
-        : { lat: 41.0027, lng: 39.7168 };
+        : city?.lat != null && city.lng != null
+          ? { lat: city.lat, lng: city.lng }
+          : { lat: 41.0027, lng: 39.7168 };
+
+  /** Programatik kamera hareketleri (seçim/adres geocode sonuçları). */
+  const [mapFocus, setMapFocus] = useState<MapFocus | null>(null);
+
+  /** Metin → nokta: seçilen yer adını geocode'layıp ilan noktasını işaretler. */
+  const geocodeToPoint = async (parts: (string | null | undefined)[], zoom = 14) => {
+    const query = [
+      ...parts.filter((part): part is string => Boolean(part?.trim())),
+      'Türkiye',
+    ].join(', ');
+    const proximity =
+      district?.lat != null && district.lng != null
+        ? { lat: district.lat, lng: district.lng }
+        : city?.lat != null && city.lng != null
+          ? { lat: city.lat, lng: city.lng }
+          : null;
+    const result = await searchPlaces(query, { proximity, limit: 1 });
+    const hit = result.ok ? result.data[0] : null;
+    if (!hit) {
+      return;
+    }
+    // Sonuç seçili il/ilçeden çok uzaktaysa yanlış eşleşmedir; işaretleme.
+    if (
+      proximity &&
+      (Math.abs(hit.lat - proximity.lat) > 0.6 || Math.abs(hit.lng - proximity.lng) > 0.8)
+    ) {
+      return;
+    }
+    setForm((current) => ({ ...current, lat: hit.lat, lng: hit.lng }));
+    setMapFocus({ camera: { lat: hit.lat, lng: hit.lng, zoom }, nonce: Date.now() });
+  };
+
+  /** Nokta → alanlar: harita dokunuşunu il/ilçe/mahalle seçimlerine çevirir. */
+  const applyPointToForm = async (next: { lat: number; lng: number }) => {
+    const result = await reverseGeocodeDetailed(next);
+    if (!result.ok) {
+      return;
+    }
+    const geo = result.data;
+    const cityMatch = matchGeoCity(cities.data, geo.city);
+    const targetCityId = cityMatch?.id ?? cityId;
+    let districtList: District[];
+    if (targetCityId && targetCityId !== bootstrapCityId) {
+      const res = await fetchGeoCityDistricts(targetCityId);
+      districtList = res.ok ? res.data : [];
+    } else {
+      districtList = bootstrap.data?.districts ?? [];
+    }
+    const districtMatch = matchDistrict(districtList, geo.district ?? geo.neighborhood);
+    let nbMatch = districtMatch
+      ? matchNeighborhood(districtMatch.neighborhoods, geo.neighborhood)
+      : null;
+    // Mahalle DB'de yoksa (Trabzon dışı iller) tembel-seed edip seçili hale getir.
+    if (!nbMatch && districtMatch && geo.neighborhood) {
+      const ensured = await geoEnsureNeighborhood({
+        districtId: districtMatch.id,
+        name: geo.neighborhood,
+        lat: next.lat,
+        lng: next.lng,
+      });
+      if (ensured.ok) {
+        nbMatch = ensured.data;
+        if (targetCityId && targetCityId !== bootstrapCityId) {
+          void queryClient.invalidateQueries({
+            queryKey: exploreKeys.geoDistricts(targetCityId),
+          });
+        } else {
+          void queryClient.invalidateQueries({ queryKey: exploreKeys.bootstrap });
+        }
+      }
+    }
+    setForm((current) => {
+      const nextCityId = cityMatch?.id ?? current.cityId;
+      const cityChanged = nextCityId !== current.cityId;
+      const nextDistrictId = districtMatch?.id ?? (cityChanged ? null : current.districtId);
+      const districtChanged = nextDistrictId !== current.districtId;
+      return {
+        ...current,
+        cityId: nextCityId,
+        districtId: nextDistrictId,
+        neighborhoodId: nbMatch?.id ?? (districtChanged ? null : current.neighborhoodId),
+      };
+    });
+  };
   const coverMedia = useMemo(
     () => form.media.find((item) => item.key === form.coverKey) ?? form.media[0] ?? null,
     [form.coverKey, form.media],
@@ -518,57 +674,70 @@ function MarketListingWizard({
 
   /* --------------------------------- doğrulama --------------------------------- */
 
-  const validateStep = (index: number): string | null => {
+  /**
+   * Bir adımdaki eksik/hatalı zorunlu alanların tamamını döndürür — ilk
+   * hatada durmak yerine hepsi listelenir, kullanıcı neyi doldurmadığını
+   * görür ve satıra dokunarak ilgili adıma gider.
+   */
+  const collectMissing = (index: number): MissingField[] => {
+    const items: MissingField[] = [];
+    const add = (label: string, detail: string) => items.push({ step: index, label, detail });
     if (index === 0 && !form.categoryId) {
-      return 'Devam etmek için bir kategori seç.';
+      add('Kategori', 'Devam etmek için bir kategori seç.');
     }
     if (index === 1) {
       if (form.title.trim().length < 5) {
-        return 'Başlık en az 5 karakter olmalı.';
-      }
-      if (form.title.trim().length > 140) {
-        return 'Başlık en fazla 140 karakter olabilir.';
+        add('Başlık', 'Başlık en az 5 karakter olmalı.');
+      } else if (form.title.trim().length > 140) {
+        add('Başlık', 'Başlık en fazla 140 karakter olabilir.');
       }
     }
     if (index === 2) {
       if (priceRequired && !parsePriceCents(form.price)) {
-        return 'Geçerli bir fiyat gir.';
-      }
-      if (form.price && !parsePriceCents(form.price)) {
-        return 'Fiyat yalnızca rakamlardan oluşmalı.';
+        add('Fiyat', 'Geçerli bir fiyat gir.');
+      } else if (form.price && !parsePriceCents(form.price)) {
+        add('Fiyat', 'Fiyat yalnızca rakamlardan oluşmalı.');
       }
       for (const field of formFields) {
         if (field.required) {
           const value = form.attributes[field.key];
           if (value == null || value === '' || value === false) {
-            return `${field.label} alanı zorunlu.`;
+            add(field.label, `${field.label} alanı zorunlu.`);
           }
         }
       }
     }
     if (index === 3 && form.media.length === 0) {
-      return 'En az bir fotoğraf ekle.';
+      add('Fotoğraf', 'En az bir fotoğraf ekle.');
     }
     if (index === 4) {
+      if (!cityId) {
+        add('İl', 'İl seçmelisin.');
+      }
       if (!form.districtId) {
-        return 'İlçe seçmelisin. Trabzon dışına ilan verilemez.';
+        add('İlçe', 'İlçe seçmelisin.');
       }
       if (form.callAllowed && !form.contactPhone.trim()) {
-        return 'Arama izni için telefon numarası gir.';
-      }
-      if (form.contactPhone && form.contactPhone.replace(/[^\d]/g, '').length < 10) {
-        return 'Telefon numarası en az 10 haneli olmalı.';
+        add('Telefon numarası', 'Arama izni için telefon numarası gir.');
+      } else if (form.contactPhone && form.contactPhone.replace(/[^\d]/g, '').length < 10) {
+        add('Telefon numarası', 'Telefon numarası en az 10 haneli olmalı.');
       }
     }
-    return null;
+    return items;
+  };
+
+  const showMissing = (items: MissingField[]) => {
+    setMissing(items);
+    setError(items[0]?.detail ?? null);
   };
 
   const next = () => {
-    const message = validateStep(step);
-    if (message) {
-      setError(message);
+    const missing = collectMissing(step);
+    if (missing.length > 0) {
+      showMissing(missing);
       return;
     }
+    setMissing([]);
     setError(null);
     setStep((current) => Math.min(current + 1, STEPS.length - 1));
   };
@@ -593,14 +762,16 @@ function MarketListingWizard({
         ordered.unshift(cover);
       }
     }
-    const payloads: ListingMediaInput[] = [];
-    for (let index = 0; index < ordered.length; index += 1) {
-      const item = ordered[index];
-      if (!item) {
-        continue;
-      }
+    const payloads: (ListingMediaInput | undefined)[] = new Array(ordered.length);
+    let completed = 0;
+    const tick = () => {
+      completed += 1;
+      setStage(`Medya yükleniyor (${completed}/${ordered.length})`);
+    };
+
+    const uploadItem = async (item: DraftMedia, index: number): Promise<void> => {
       if (item.path) {
-        payloads.push({
+        payloads[index] = {
           storage_path: item.path,
           thumb_path: item.thumbPath,
           kind: item.kind,
@@ -609,10 +780,9 @@ function MarketListingWizard({
           duration_ms: item.durationMs,
           is_cover: index === 0,
           processing_status: 'ready',
-        });
-        continue;
+        };
+        return;
       }
-      setStage(`Medya yükleniyor (${index + 1}/${ordered.length})`);
       const patchMedia = (patch: Partial<DraftMedia>) => {
         setForm((current) => ({
           ...current,
@@ -666,7 +836,7 @@ function MarketListingWizard({
         status: 'done',
         progress: 1,
       });
-      payloads.push({
+      payloads[index] = {
         storage_path: uploaded.data.path,
         thumb_path: thumbPath,
         kind: item.kind,
@@ -675,9 +845,27 @@ function MarketListingWizard({
         duration_ms: uploaded.data.durationMs,
         is_cover: index === 0,
         processing_status: 'ready',
-      });
-    }
-    return payloads;
+      };
+    };
+
+    // Medyalar sırayla değil küçük bir havuzla paralel yüklenir; N fotoğrafın
+    // toplam süresi tek tek yüklemenin yaklaşık üçte birine iner.
+    const POOL = 3;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < ordered.length) {
+        const index = cursor;
+        cursor += 1;
+        const item = ordered[index];
+        if (!item) {
+          continue;
+        }
+        await uploadItem(item, index);
+        tick();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(POOL, ordered.length) }, () => worker()));
+    return payloads.filter((entry): entry is ListingMediaInput => entry != null);
   };
 
   const publish = async () => {
@@ -685,13 +873,10 @@ function MarketListingWizard({
       setError('Yayınlamak için ilan kurallarını onaylamalısın.');
       return;
     }
-    for (let index = 0; index <= 4; index += 1) {
-      const message = validateStep(index);
-      if (message) {
-        setStep(index);
-        setError(message);
-        return;
-      }
+    const missingAll = [0, 1, 2, 3, 4].flatMap((index) => collectMissing(index));
+    if (missingAll.length > 0) {
+      showMissing(missingAll);
+      return;
     }
     if (!form.categoryId) {
       setError('Kategori seçmelisin.');
@@ -738,6 +923,7 @@ function MarketListingWizard({
           calls: form.callAllowed && Boolean(form.contactPhone.trim()),
         },
         location: {
+          city_id: form.cityId,
           district_id: form.districtId,
           neighborhood_id: form.neighborhoodId,
           lat: form.lat,
@@ -884,15 +1070,19 @@ function MarketListingWizard({
             <LocationStep
               form={form}
               set={set}
+              cityName={city?.name ?? null}
               districtName={district?.name ?? null}
               neighborhoodName={neighborhood?.name ?? null}
+              onCity={() => setCityOpen(true)}
               onDistrict={() => setDistrictOpen(true)}
               onNeighborhood={() => setNeighborhoodOpen(true)}
               mapPoint={mapPoint}
+              mapFocus={mapFocus}
               dark={scheme === 'dark'}
               onMapPress={(point) => {
                 set('lat', point.lat);
                 set('lng', point.lng);
+                void applyPointToForm(point);
               }}
             />
           ) : null}
@@ -904,6 +1094,7 @@ function MarketListingWizard({
               categoryPath={selected?.path_names.join(' › ') ?? root?.name ?? ''}
               fields={formFields}
               coverMedia={coverMedia}
+              cityName={city?.name ?? null}
               districtName={district?.name ?? null}
               neighborhoodName={neighborhood?.name ?? null}
             />
@@ -916,6 +1107,7 @@ function MarketListingWizard({
               accepted={accepted}
               onAccepted={setAccepted}
               categoryName={selected?.name ?? root?.name ?? 'Kategori'}
+              cityName={city?.name ?? null}
               districtName={district?.name ?? null}
               publishing={publishing}
               stage={stage}
@@ -978,13 +1170,39 @@ function MarketListingWizard({
       />
 
       <SelectSheet
+        visible={cityOpen}
+        title="Şehir seç"
+        options={(cities.data ?? []).map((entry) => entry.name)}
+        value={city?.name ?? null}
+        onClose={() => setCityOpen(false)}
+        onSelect={(name) => {
+          const found = cities.data?.find((entry) => entry.name === name) ?? null;
+          setCityOpen(false);
+          setForm((current) => ({
+            ...current,
+            cityId: found?.id ?? null,
+            districtId: null,
+            neighborhoodId: null,
+            lat: null,
+            lng: null,
+          }));
+          if (found?.lat != null && found.lng != null) {
+            setMapFocus({
+              camera: { lat: found.lat, lng: found.lng, zoom: 9 },
+              nonce: Date.now(),
+            });
+          }
+        }}
+      />
+
+      <SelectSheet
         visible={districtOpen}
         title="İlçe seç"
-        options={(bootstrap.data?.districts ?? []).map((entry) => entry.name)}
+        options={districts.map((entry) => entry.name)}
         value={district?.name ?? null}
         onClose={() => setDistrictOpen(false)}
         onSelect={(name) => {
-          const found = bootstrap.data?.districts.find((entry) => entry.name === name) ?? null;
+          const found = districts.find((entry) => entry.name === name) ?? null;
           setDistrictOpen(false);
           setForm((current) => ({
             ...current,
@@ -993,6 +1211,12 @@ function MarketListingWizard({
             lat: found?.lat ?? current.lat,
             lng: found?.lng ?? current.lng,
           }));
+          if (found?.lat != null && found.lng != null) {
+            setMapFocus({
+              camera: { lat: found.lat, lng: found.lng, zoom: 12 },
+              nonce: Date.now(),
+            });
+          }
         }}
       />
 
@@ -1007,6 +1231,9 @@ function MarketListingWizard({
           const found = district?.neighborhoods.find((entry) => entry.name === name) ?? null;
           setNeighborhoodOpen(false);
           set('neighborhoodId', found?.id ?? null);
+          if (found) {
+            void geocodeToPoint([found.name, district?.name, city?.name]);
+          }
         }}
       />
 
@@ -1023,6 +1250,64 @@ function MarketListingWizard({
           setAttributeSheet(null);
         }}
       />
+
+      {/* Doldurulmayan zorunlu alanlar — cam pencerede liste; satıra dokunup
+          ilgili adıma gidilir. */}
+      <GlassSheet
+        visible={missing.length > 0}
+        onClose={() => setMissing([])}
+        title="Eksik alanlar var"
+        subtitle="Devam etmeden önce şu alanları tamamla:"
+      >
+        <ScrollView style={styles.missingList} keyboardShouldPersistTaps="handled">
+          {missing.map((item) => (
+            <Pressable
+              key={`${item.step}-${item.label}`}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.label} alanına git`}
+              onPress={() => {
+                setMissing([]);
+                setError(null);
+                setStep(item.step);
+              }}
+              style={({ pressed }) => [
+                styles.missingRow,
+                {
+                  backgroundColor: pressed
+                    ? theme.colors.surfaceMuted
+                    : theme.colors.glass,
+                  borderColor: theme.colors.glassBorder,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.missingDot,
+                  { backgroundColor: theme.colors.dangerSoft },
+                ]}
+              >
+                <Ionicons name="alert-circle" size={15} color={theme.colors.danger} />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="bodyStrong">{item.label}</AppText>
+                <AppText variant="caption" color="textTertiary">
+                  {item.detail}
+                </AppText>
+              </View>
+              <View
+                style={[
+                  styles.missingStep,
+                  { backgroundColor: theme.colors.surfaceMuted },
+                ]}
+              >
+                <AppText variant="caption" color="textTertiary">
+                  {STEPS[item.step]}
+                </AppText>
+              </View>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </GlassSheet>
     </Screen>
   );
 }
@@ -1514,6 +1799,33 @@ function PriceStep({
   );
 }
 
+/**
+ * Yerel medya küçük resmi. Seçilen dosya JPEG/PNG dışı bir biçimdeyse (HEIC
+ * vb.) expo-image decode edemez ve hücre boş kalır; bu durumda manipülatörle
+ * JPEG küçük resim üretip onu gösterir — yükleme zaten JPEG'e çevirdiği için
+ * yayınlanmış ilanda görünen ile aynı olur.
+ */
+function DraftThumb({ item, style }: { item: DraftMedia; style?: StyleProp<ImageStyle> }) {
+  const [uri, setUri] = useState(item.uri);
+  return (
+    <Image
+      source={{ uri }}
+      style={style}
+      contentFit="cover"
+      recyclingKey={item.key}
+      onError={() => {
+        if (uri === item.uri) {
+          void makeImageThumb(item.uri).then((thumb) => {
+            if (thumb) {
+              setUri(thumb);
+            }
+          });
+        }
+      }}
+    />
+  );
+}
+
 function setFormPatch(
   set: <K extends keyof FormSnapshot>(key: K, value: FormSnapshot[K]) => void,
   patch: Partial<FormSnapshot>,
@@ -1548,7 +1860,13 @@ function MediaStep({
       <View style={styles.mediaGrid}>
         {media.map((item, index) => (
           <View key={item.key} style={[styles.mediaCell, { borderColor: theme.colors.border }]}>
-            <Image source={{ uri: item.uri }} style={styles.mediaImage} contentFit="cover" />
+            {item.kind === 'image' ? (
+              <DraftThumb item={item} style={styles.mediaImage} />
+            ) : (
+              <View style={styles.mediaThumbVideo}>
+                <Ionicons name="videocam" size={20} color="#FFFFFF" />
+              </View>
+            )}
             <View style={styles.mediaOrder}>
               <AppText variant="caption" color="#FFFFFF">
                 {index + 1}
@@ -1653,28 +1971,56 @@ function MediaStep({
 function LocationStep({
   form,
   set,
+  cityName,
   districtName,
   neighborhoodName,
+  onCity,
   onDistrict,
   onNeighborhood,
   mapPoint,
+  mapFocus,
   dark,
   onMapPress,
 }: {
   form: FormSnapshot;
   set: <K extends keyof FormSnapshot>(key: K, value: FormSnapshot[K]) => void;
+  cityName: string | null;
   districtName: string | null;
   neighborhoodName: string | null;
+  onCity: () => void;
   onDistrict: () => void;
   onNeighborhood: () => void;
   mapPoint: { lat: number; lng: number };
+  mapFocus: MapFocus | null;
   dark: boolean;
   onMapPress: (point: { lat: number; lng: number }) => void;
 }) {
   const { theme } = useTheme();
   return (
     <View style={styles.step}>
-      <SectionTitle title="Konum" body="İlk hizmet bölgesi Trabzon. İlçe ve mahalle zorunlu." />
+      <SectionTitle
+        title="Konum"
+        body="İlan Türkiye'nin her iline verilebilir. Şehir ve ilçe zorunlu."
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Şehir seç"
+        onPress={onCity}
+        style={[
+          styles.selectRow,
+          { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+        ]}
+      >
+        <View style={styles.flex}>
+          <AppText variant="caption" color="textTertiary">
+            Şehir *
+          </AppText>
+          <AppText variant="body" color={cityName ? 'text' : 'textTertiary'}>
+            {cityName ?? 'Şehir seç'}
+          </AppText>
+        </View>
+        <Ionicons name="chevron-down" size={15} color={theme.colors.textTertiary} />
+      </Pressable>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="İlçe seç"
@@ -1718,6 +2064,7 @@ function LocationStep({
       <View style={[styles.mapWrap, { borderColor: theme.colors.border }]}>
         <MapCanvas
           initialCamera={{ ...mapPoint, zoom: 13 }}
+          focus={mapFocus}
           markers={[
             {
               id: 'picked',
@@ -1839,6 +2186,7 @@ function PreviewStep({
   categoryPath,
   fields,
   coverMedia,
+  cityName,
   districtName,
   neighborhoodName,
 }: {
@@ -1847,6 +2195,7 @@ function PreviewStep({
   categoryPath: string;
   fields: MarketFormField[];
   coverMedia: DraftMedia | null;
+  cityName: string | null;
   districtName: string | null;
   neighborhoodName: string | null;
 }) {
@@ -1871,11 +2220,11 @@ function PreviewStep({
       >
         <View style={[styles.previewCover, { backgroundColor: theme.colors.surfaceMuted }]}>
           {coverMedia ? (
-            <Image
-              source={{ uri: coverMedia.uri }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-            />
+            coverMedia.kind === 'image' ? (
+              <DraftThumb item={coverMedia} style={StyleSheet.absoluteFill} />
+            ) : (
+              <Ionicons name="videocam" size={32} color={theme.colors.textTertiary} />
+            )
           ) : (
             <Ionicons name="image-outline" size={32} color={theme.colors.textTertiary} />
           )}
@@ -1901,12 +2250,48 @@ function PreviewStep({
           <View style={styles.previewLocation}>
             <Ionicons name="location-outline" size={12} color={theme.colors.textTertiary} />
             <AppText variant="caption" color="textTertiary">
-              {[neighborhoodName, districtName, 'Trabzon'].filter(Boolean).join(', ') ||
+              {[neighborhoodName, districtName, cityName].filter(Boolean).join(', ') ||
                 'Konum seçilmedi'}
             </AppText>
           </View>
         </View>
       </View>
+
+      {form.media.length > 1 ? (
+        <View style={styles.previewSection}>
+          <AppText variant="label" color="textSecondary">
+            Medya ({form.media.length})
+          </AppText>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.previewMediaRow}
+          >
+            {form.media.map((item) => (
+              <View
+                key={item.key}
+                style={[styles.previewThumb, { borderColor: theme.colors.border }]}
+              >
+                {item.kind === 'image' ? (
+                  <DraftThumb item={item} style={StyleSheet.absoluteFill} />
+                ) : (
+                  <View style={styles.previewThumbVideo}>
+                    <Ionicons name="play" size={18} color="#FFFFFF" />
+                  </View>
+                )}
+                {item.key === form.coverKey ? (
+                  <View style={styles.previewThumbCover}>
+                    <Ionicons name="star" size={9} color="#FFFFFF" />
+                    <AppText variant="caption" color="#FFFFFF">
+                      Kapak
+                    </AppText>
+                  </View>
+                ) : null}
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
 
       {form.description.trim() ? (
         <View style={styles.previewSection}>
@@ -1954,6 +2339,7 @@ function PublishStep({
   accepted,
   onAccepted,
   categoryName,
+  cityName,
   districtName,
   publishing,
   stage,
@@ -1963,6 +2349,7 @@ function PublishStep({
   accepted: boolean;
   onAccepted: (value: boolean) => void;
   categoryName: string;
+  cityName: string | null;
   districtName: string | null;
   publishing: boolean;
   stage: string | null;
@@ -1982,7 +2369,14 @@ function PublishStep({
         ]}
       >
         <SummaryRow label="Kategori" value={categoryName} />
-        <SummaryRow label="Konum" value={districtName ? `${districtName}, Trabzon` : 'Seçilmedi'} />
+        <SummaryRow
+          label="Konum"
+          value={
+            districtName
+              ? `${districtName}${cityName ? `, ${cityName}` : ''}`
+              : 'Seçilmedi'
+          }
+        />
         <SummaryRow label="Medya" value={`${form.media.length} fotoğraf/video`} />
         <SummaryRow
           label="Fiyat"
@@ -2165,6 +2559,25 @@ const styles = StyleSheet.create({
     padding: 10,
     marginBottom: 10,
   },
+  missingList: { maxHeight: 320 },
+  missingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 7,
+  },
+  missingDot: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  missingStep: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
   kindGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   kindCard: {
     width: '48.5%',
@@ -2257,6 +2670,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#0B1020',
   },
   mediaImage: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  mediaThumbVideo: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   mediaOrder: {
     position: 'absolute',
     top: 4,
@@ -2359,6 +2773,28 @@ const styles = StyleSheet.create({
   previewBody: { padding: 12, gap: 4 },
   previewLocation: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   previewSection: { gap: 6 },
+  previewMediaRow: { gap: 8, paddingVertical: 2 },
+  previewThumb: {
+    width: 72,
+    height: 72,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    backgroundColor: '#0B1020',
+  },
+  previewThumbVideo: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  previewThumbCover: {
+    position: 'absolute',
+    left: 4,
+    bottom: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: 'rgba(4,10,22,0.62)',
+  },
   attrGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   attrCell: {
     width: '48.7%',

@@ -721,3 +721,58 @@ export function useFounderAction() {
 }
 
 export { adminKeys };
+
+// -----------------------------------------------------------------------------
+// Etiket yönetimi
+// -----------------------------------------------------------------------------
+
+export function useAdminTags(query: string) {
+  return useQuery({
+    queryKey: adminKeys.tags({ query }),
+    queryFn: async () => unwrap(await admin.fetchAdminTags({ query, limit: 60 })),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useAdminTagCategories() {
+  return useQuery({
+    queryKey: adminKeys.tagCategories,
+    queryFn: async () => unwrap(await admin.fetchAdminTagCategories()),
+    staleTime: 60_000,
+  });
+}
+
+export function useSaveTagCategory() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: Parameters<typeof admin.saveTagCategory>[0]) =>
+      unwrap(await admin.saveTagCategory(input)),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: adminKeys.tagCategories });
+      void client.invalidateQueries({ queryKey: ['tags', 'categories'] });
+    },
+  });
+}
+
+export function useSetTagState() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: {
+      tagId: string;
+      is_banned?: boolean | null;
+      is_hidden?: boolean | null;
+      reason?: string | null;
+    }) =>
+      unwrap(
+        await admin.setTagState(input.tagId, {
+          is_banned: input.is_banned,
+          is_hidden: input.is_hidden,
+          reason: input.reason,
+        }),
+      ),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['admin', 'tags'] });
+      void client.invalidateQueries({ queryKey: ['tags'] });
+    },
+  });
+}

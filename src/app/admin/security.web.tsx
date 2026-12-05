@@ -24,6 +24,7 @@ import { cancelEnrollment } from '@/features/admin/services/mfa-service';
 import type { AdminSession } from '@/features/admin/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTimeTr, formatRelativeTr } from '@/utils/date';
+import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 export default function AdminSecurityScreen() {
   const { theme } = useTheme();
@@ -328,7 +329,7 @@ export default function AdminSecurityScreen() {
           <View style={{ gap: 7 }}>
             {mfaStatus.data?.verified.map((factor) => (
               <View key={factor.id} style={[styles.mfaFactor, { borderColor: theme.colors.divider }]}>
-                <Ionicons name="checkmark-circle" size={17} color={theme.colors.success} />
+                <VerifiedBadge name="checkmark-circle" size={17} color={theme.colors.success} />
                 <View style={{ flex: 1 }}>
                   <AppText variant="caption" style={{ fontWeight: '600' }}>
                     {factor.friendlyName ?? 'Authenticator'}

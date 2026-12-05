@@ -32,7 +32,7 @@ type AnimatedSplashProps = {
 /**
  * Brand intro played once, on top of the first rendered route.
  * "TRABZONE" yazisi buyuyup oturur, sonra perde zoom ile acilarak feed'e
- * gecilir; toplam bloklama suresi kisa tutulur (~500ms).
+ * gecilir; toplam bloklama suresi kisa tutulur (~450ms).
  *
  * Android'de intro daha kisa (perf.splashIntroMs) tutulur; animasyonlari
  * kaldiran kullanicilarda hic oynatilmaz.

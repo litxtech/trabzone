@@ -5,7 +5,7 @@ import { supabase } from '@/services/supabase/client';
 import { unwrap } from '@/utils/result';
 
 import * as ride from '../services/ride-service';
-import type { OfferInput, RecurringInput, SearchFilters, VehicleInput } from '../services/ride-service';
+import type { OfferInput, SearchFilters, VehicleInput } from '../services/ride-service';
 import type {
   OfferStatus,
   RideMyOffer,
@@ -383,46 +383,6 @@ export function useRemoveFavorite() {
   });
 }
 
-export function useRecurring() {
-  return useQuery({
-    queryKey: ride.rideQueryKeys.recurring,
-    queryFn: () => unwrap(ride.listRecurring()),
-    staleTime: 30_000,
-  });
-}
-
-export function useSaveRecurring() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: RecurringInput) => unwrap(ride.saveRecurring(input)),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ride.rideQueryKeys.recurring });
-      void client.invalidateQueries({ queryKey: ['ride', 'offers'] });
-    },
-  });
-}
-
-export function useRemoveRecurring() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => unwrap(ride.removeRecurring(id)),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ride.rideQueryKeys.recurring });
-    },
-  });
-}
-
-export function usePauseRecurringDay() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { id: string; date: string }) =>
-      unwrap(ride.pauseRecurringDay(input.id, input.date)),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ride.rideQueryKeys.recurring });
-    },
-  });
-}
-
 export function useEmergencyContacts() {
   return useQuery({
     queryKey: ride.rideQueryKeys.contacts,
@@ -687,14 +647,6 @@ export function useRideAdminReviews(input: {
   return useQuery({
     queryKey: [...ride.rideQueryKeys.admin, 'reviews', input],
     queryFn: () => unwrap(ride.adminReviews({ ...input, limit: 30 })),
-    staleTime: 15_000,
-  });
-}
-
-export function useRideAdminRecurring(input: { active?: boolean | null; offset?: number }) {
-  return useQuery({
-    queryKey: [...ride.rideQueryKeys.admin, 'recurring', input],
-    queryFn: () => unwrap(ride.adminRecurring({ ...input, limit: 30 })),
     staleTime: 15_000,
   });
 }
