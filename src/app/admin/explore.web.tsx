@@ -12,6 +12,7 @@ import { CategoriesPanel } from '@/features/explore/admin/CategoriesPanel';
 import { ExploreOverviewPanel } from '@/features/explore/admin/ExploreOverviewPanel';
 import {
   ClaimsPanel,
+  ContribPanel,
   ExploreReportsPanel,
   PlaceMediaPanel,
   PlaceReviewsPanel,
@@ -21,7 +22,15 @@ import { PlacesPanel } from '@/features/explore/admin/PlacesPanel';
 import { useTheme } from '@/theme/ThemeProvider';
 
 type TabKey =
-  'overview' | 'places' | 'suggestions' | 'claims' | 'media' | 'reviews' | 'reports' | 'categories';
+  | 'overview'
+  | 'places'
+  | 'suggestions'
+  | 'claims'
+  | 'media'
+  | 'reviews'
+  | 'reports'
+  | 'categories'
+  | 'contrib';
 
 const TABS: {
   key: TabKey;
@@ -37,6 +46,7 @@ const TABS: {
   { key: 'reviews', label: 'Yorumlar', icon: 'chatbubbles-outline', permission: 'map.view' },
   { key: 'reports', label: 'Şikâyetler', icon: 'flag-outline', permission: 'map.view' },
   { key: 'categories', label: 'Kategoriler', icon: 'pricetags-outline', permission: 'map.manage' },
+  { key: 'contrib', label: 'Katkılar', icon: 'ribbon-outline', permission: 'map.view' },
 ];
 
 /** Baloncuk rotasındaki `?tab=` değerini güvenli biçimde sekmeye çevirir. */
@@ -156,6 +166,7 @@ export default function AdminExploreScreen() {
           {active?.key === 'categories' && canManage ? (
             <CategoriesPanel canManage={canManage} />
           ) : null}
+          {active?.key === 'contrib' ? <ContribPanel /> : null}
         </>
       )}
     </AdminPage>

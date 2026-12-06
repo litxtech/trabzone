@@ -649,6 +649,46 @@ function Marker({
     );
   }
 
+  // "Ben buradayım" check-in: modern squircle pin — beyaz çerçeveli
+  // yuvarlatılmış kare avatar kartı, sağ altta aktivite emojisi rozeti
+  // ve altta çentik (üçgen kuyruk). Canlı nabız halesiyle birlikte.
+  if (point.kind === 'checkin') {
+    const ringColor = toneColor(theme, 'success');
+    const surface = themeDark ? '#0B1220' : '#FFFFFF';
+    return (
+      <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 1 }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={point.title}
+          onPress={onPress}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          style={styles.pinWrap}
+        >
+          <LivePulse color={ringColor} size={50} style={styles.checkinPulse} />
+          <View style={[styles.checkinPin, { borderColor: ringColor, backgroundColor: surface }]}>
+            <AppText variant="caption" style={{ color: theme.colors.primaryDeep, fontSize: 10 }}>
+              {initialsFor(point.title)}
+            </AppText>
+            {avatar ? (
+              <Image
+                source={{ uri: avatar }}
+                style={styles.checkinAvatar}
+                contentFit="cover"
+                recyclingKey={avatar}
+              />
+            ) : null}
+          </View>
+          {point.emoji ? (
+            <View style={[styles.checkinBadge, { borderColor: surface }]}>
+              <AppText style={styles.checkinBadgeText}>{point.emoji}</AppText>
+            </View>
+          ) : null}
+          <View style={[styles.checkinTip, { borderTopColor: ringColor }]} />
+        </Pressable>
+      </MapboxMarker>
+    );
+  }
+
   if (point.label) {
     return (
       <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 1 }}>
@@ -708,7 +748,12 @@ function Marker({
           ]}
         >
           <View style={[styles.pinInner, { backgroundColor: toneSoftColor(theme, tone) }]}>
-            <IconFor kind={point.kind} icon={point.icon} color={toneColor(theme, tone)} />
+            {point.emoji ? (
+              /* Kategori emojisi: düz ikon yerine renkli/"3D" simge. */
+              <AppText style={styles.pinEmoji}>{point.emoji}</AppText>
+            ) : (
+              <IconFor kind={point.kind} icon={point.icon} color={toneColor(theme, tone)} />
+            )}
           </View>
         </View>
         <View
@@ -839,6 +884,46 @@ const styles = StyleSheet.create({
     borderRadius: 17.5,
   },
   friendTip: { borderTopWidth: 7, borderLeftWidth: 6, borderRightWidth: 6, borderLeftColor: 'transparent', borderRightColor: 'transparent' },
+  checkinPin: {
+    width: 46,
+    height: 46,
+    borderRadius: 16,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  checkinAvatar: {
+    position: 'absolute',
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+  },
+  checkinTip: {
+    width: 0,
+    height: 0,
+    marginTop: -1,
+    borderTopWidth: 9,
+    borderLeftWidth: 7,
+    borderRightWidth: 7,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+  },
+  checkinPulse: { left: '50%', top: -2, marginLeft: -25 },
+  checkinBadge: {
+    position: 'absolute',
+    bottom: 5,
+    right: -5,
+    minWidth: 21,
+    height: 21,
+    borderRadius: 10.5,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(11,18,32,0.85)',
+    zIndex: 2,
+  },
+  checkinBadgeText: { fontSize: 11, lineHeight: 14 },
   pinWrap: { alignItems: 'center' },
   premiumPin: {
     flexDirection: 'row',
@@ -905,6 +990,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pinInner: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  pinEmoji: { fontSize: 15, lineHeight: 18 },
   capitalPin: {
     width: 34,
     height: 34,

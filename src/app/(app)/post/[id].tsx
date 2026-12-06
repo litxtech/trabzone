@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Screen, ScreenHeader, Skeleton } from '@/components/ui';
+import { CheckinDetail } from '@/features/activity/components/CheckinDetail';
 import { CommentsSheet } from '@/features/comments/components/CommentsSheet';
 import { prefetchComments } from '@/features/comments/prefetch';
 import { PostCard } from '@/features/feed/components/PostCard';
@@ -58,7 +59,7 @@ export default function PostDetailScreen() {
 
   return (
     <Screen edges={['top', 'left', 'right', 'bottom']} scroll keyboardAware>
-      <ScreenHeader title="Gönderi" onBack={() => router.back()} />
+      <ScreenHeader title={post.data?.activity ? 'Check-in' : 'Gönderi'} onBack={() => router.back()} />
 
       {post.isLoading ? (
         <PostDetailSkeleton />
@@ -73,7 +74,11 @@ export default function PostDetailScreen() {
         <>
           {/* Detayda kart önizleme değil içeriğin kendisidir: "Devamını Oku"
               çağrısı gizlenir, aksi hâlde aynı gönderi üst üste açılıyordu. */}
-          <PostCard post={post.data} detail />
+          {post.data.activity ? (
+            <CheckinDetail key={postId} entry={{ post: post.data, activity: post.data.activity }} />
+          ) : (
+            <PostCard post={post.data} detail />
+          )}
 
           <Pressable
             accessibilityRole="button"
@@ -114,6 +119,7 @@ export default function PostDetailScreen() {
           contentType="post"
           contentId={post.data.id}
           commentCount={post.data.comment_count}
+          commentsLocked={Boolean(post.data.comments_locked) && !post.data.is_mine}
           onClose={() => setCommentsOpen(false)}
         />
       ) : null}

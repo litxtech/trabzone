@@ -147,9 +147,17 @@ export function UpdateCampaignHost() {
             colors={
               isDark
                 ? ['rgba(30, 41, 67, 0.85)', 'rgba(15, 23, 42, 0.92)']
-                : ['rgba(255, 255, 255, 0.94)', 'rgba(245, 248, 255, 0.90)']
+                : ['rgba(255, 255, 255, 0.96)', 'rgba(242, 246, 255, 0.93)']
             }
             style={StyleSheet.absoluteFill}
+          />
+
+          {/* Aurora aksan şeridi */}
+          <LinearGradient
+            colors={[theme.colors.primaryDeep, theme.colors.primary, theme.colors.accentBright]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={styles.accentBar}
           />
 
           {/* Kart İçeriği */}
@@ -189,9 +197,14 @@ export function UpdateCampaignHost() {
                 />
               </View>
             ) : (
-              <View style={[styles.iconPill, { backgroundColor: theme.colors.primarySoft }]}>
-                <Ionicons name="sparkles" size={26} color={theme.colors.primary} />
-              </View>
+              <LinearGradient
+                colors={[theme.colors.primaryDeep, theme.colors.primary]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.iconPill}
+              >
+                <Ionicons name="rocket" size={24} color="#FFFFFF" />
+              </LinearGradient>
             )}
 
             {/* Başlık ve Sürüm Rozeti */}
@@ -216,11 +229,11 @@ export function UpdateCampaignHost() {
                   >
                     <Ionicons name="arrow-up-circle" size={13} color={theme.colors.primary} />
                     <AppText variant="caption" color="primary" style={styles.versionText}>
-                      v{campaign.target_version}
+                      {campaign.target_version}
                     </AppText>
                   </View>
                   <AppText variant="caption" color="textTertiary">
-                    (Mevcut: v{currentVer})
+                    Mevcut: {currentVer}
                   </AppText>
                 </View>
               </View>
@@ -316,7 +329,7 @@ const styles = StyleSheet.create({
   cardWrapper: {
     width: '100%',
     maxWidth: 420,
-    borderRadius: 24,
+    borderRadius: 26,
     overflow: 'hidden',
     borderWidth: 1.5,
     shadowColor: '#000',
@@ -325,8 +338,13 @@ const styles = StyleSheet.create({
     shadowRadius: 32,
     elevation: 20,
   },
+  accentBar: {
+    height: 5,
+    width: '100%',
+  },
   cardContent: {
     padding: 24,
+    paddingTop: 20,
     gap: 16,
   },
   closeButton: {

@@ -23,6 +23,8 @@ export type ActionSheetProps = {
   onSelect: (key: string) => void;
   onClose: () => void;
   cancelLabel?: string;
+  /** Seçenek kartının üstünde yüzen önizleme (ör. caps videosu). */
+  preview?: React.ReactNode;
 };
 
 export function ActionSheet({
@@ -33,6 +35,7 @@ export function ActionSheet({
   onSelect,
   onClose,
   cancelLabel = 'Vazgeç',
+  preview,
 }: ActionSheetProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -53,6 +56,11 @@ export function ActionSheet({
           onPress={onClose}
         />
         <View style={[styles.sheetWrap, { paddingBottom: insets.bottom + 12 }]}>
+          {preview ? (
+            <View style={styles.preview} pointerEvents="none">
+              {preview}
+            </View>
+          ) : null}
           <View
             style={[
               styles.sheet,
@@ -144,6 +152,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
   sheetWrap: { paddingHorizontal: 12, gap: 8 },
+  preview: { alignSelf: 'center' },
   sheet: { borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   head: { paddingHorizontal: 16, paddingVertical: 14, gap: 4 },
   divider: { height: StyleSheet.hairlineWidth, marginHorizontal: 16 },

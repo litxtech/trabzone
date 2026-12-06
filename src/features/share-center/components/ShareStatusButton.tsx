@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { memo, useEffect } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
@@ -20,13 +20,16 @@ import { useShareCenter } from '../share-store';
 import { isActiveStatus } from '../share-types';
 
 const ACTION_SIZE = 44;
+/** Son iş güncellemesinden sonra simgenin görünür kaldığı süre. */
+const ICON_LINGER_MS = 2 * 60_000;
 
 /**
  * Header'daki paylaşım durum simgesi.
  *
- * Aktif iş yokken ve görülecek sonuç kalmadığında tamamen gizlenir; aktif
- * iş varken yumuşak bir nefes alma animasyonuyla canlı durur. Rozet süren
- * iş sayısını, kırmızı nokta ise bakılmamış hata olduğunu gösterir.
+ * Aktif iş varken yumuşak bir nefes alma animasyonuyla canlı durur; işler
+ * bittikten sonra kısa bir süre (ICON_LINGER_MS) daha görünür kalıp
+ * kendiliğinden kaybolur — bir sonraki paylaşıma kadar gizli kalır.
+ * Rozet süren iş sayısını, kırmızı nokta ise bakılmamış hata olduğunu gösterir.
  */
 export const ShareStatusButton = memo(function ShareStatusButton() {
   const { theme } = useTheme();
@@ -36,13 +39,28 @@ export const ShareStatusButton = memo(function ShareStatusButton() {
   const jobs = useShareCenter((state) => state.jobs);
   const activeCount = jobs.filter((job) => isActiveStatus(job.status)).length;
   const failedCount = jobs.filter((job) => job.status === 'failed').length;
-  // Aktif iş yoksa simge gereksiz görünmez: yalnızca son yarım saatte
-  // biten/durdurulan işler ve okunmamış hatalar simgeyi gösterir.
-  const recentFinished = jobs.some(
-    (job) =>
-      !isActiveStatus(job.status) && job.status !== 'failed' && job.updatedAt > Date.now() - 30 * 60_000,
+  // Bitmiş işlerin en son güncelleme zamanı: simge bu anın üzerine
+  // ICON_LINGER_MS kadar görünür kalır, sonra kaybolur.
+  const latestFinishedAt = jobs.reduce(
+    (acc, job) => (!isActiveStatus(job.status) ? Math.max(acc, job.updatedAt) : acc),
+    0,
   );
-  const visible = activeCount > 0 || failedCount > 0 || recentFinished;
+  const [now, setNow] = useState(() => Date.now());
+  const visible = activeCount > 0 || (latestFinishedAt > 0 && now - latestFinishedAt < ICON_LINGER_MS);
+
+  // `jobs` referansı süre dolunca değişmediği için gizlenme anını zamanlayıcı
+  // tetikler: kalan süre bitince tek seferlik re-render simgeyi söndürür.
+  useEffect(() => {
+    if (activeCount > 0 || latestFinishedAt === 0) {
+      return;
+    }
+    const remaining = latestFinishedAt + ICON_LINGER_MS - Date.now();
+    if (remaining <= 0) {
+      return;
+    }
+    const timer = setTimeout(() => setNow(Date.now()), remaining + 50);
+    return () => clearTimeout(timer);
+  }, [activeCount, latestFinishedAt]);
 
   const pulse = useSharedValue(1);
   const screenActive = useScreenActive();

@@ -33,6 +33,9 @@ const DISMISS_DISTANCE_RATIO = 0.24;
 const DISMISS_VELOCITY = -650;
 const CONTROLS_HIDE_MS = 2800;
 const FAST_FORWARD_RATE = 3;
+/** Tam ekranda otomatik tekrar hakkı: video bu tur sayısından sonra ilk
+    karede duraklı kalır (reels'le aynı kural). Manuel oynatma sayacı tazeler. */
+const MAX_OVERLAY_LOOPS = 3;
 
 function clamp(value: number, min: number, max: number) {
   'worklet';
@@ -154,9 +157,12 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* ---- Video bitişi: overlay'de reels gibi başa sarar. Sonda kalmış
+  /* ---- Video bitişi: overlay'de reels gibi sayımlı tekrar. Sonda kalmış
      bir oynatıcıyla açılırsa (önceki izleme sonuna gelmişse) sıfırlanır;
-     yoksa play() sonda takılı kalır ve video görüntülenmez. ---- */
+     yoksa play() sonda takılı kalır ve video görüntülenmez.
+     MAX_OVERLAY_LOOPS tur sonra son karede duraklar — sonsuz döngüdeki
+     trafik/decode israfını önler; dokunma veya yeniden açma baştan oynatır. ---- */
+  const overlayLoops = useRef(0);
   useEffect(() => {
     const restartIfEnded = () => {
       try {
@@ -168,10 +174,20 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
       }
     };
     restartIfEnded();
+    // Karttaki tekrar hakkı dolmuş (park edilmiş) bir video bile büyütüldüğünde
+    // kendiliğinden başlar: play() zaten oynuyorsa idempotent.
+    try {
+      player.play();
+    } catch {
+      // Oynatıcı henüz hazır değilse status dinleyicisi başlatır.
+    }
     const endSub = player.addListener('playToEnd', () => {
+      overlayLoops.current += 1;
       try {
         player.currentTime = 0;
-        player.play();
+        if (overlayLoops.current < MAX_OVERLAY_LOOPS) {
+          player.play();
+        }
       } catch {
         // Oynatıcı serbest bırakılmış olabilir.
       }
@@ -277,6 +293,8 @@ export const FeedVideoOverlay = memo(function FeedVideoOverlay({
       if (player.playing) {
         player.pause();
       } else {
+        // Tekrar hakkı dolup son karede bekliyorsa dokunma yeni hak verir.
+        overlayLoops.current = 0;
         player.play();
       }
     } catch {

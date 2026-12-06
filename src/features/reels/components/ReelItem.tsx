@@ -24,6 +24,7 @@ import type { ModerationTarget } from '@/features/moderation/types';
 import { useBlockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { reelShareLink, liveNewsShareLink, shareSnippet } from '@/features/share/links';
@@ -46,6 +47,11 @@ import { ViewCount } from '@/features/views/components/ViewCount';
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
 import { useContentViewRegistration, useViewSettings } from '@/features/views/use-content-views';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
+
+/** Aktif reel'in otomatik tekrar hakkı: bu tur sayısından sonra video
+    son karede durur (native sonsuz döngü kullanılmıyor — trafik/decode
+    israfını önler). Yeniden aktifleşme veya dokunma sayacı sıfırlar. */
+const MAX_REEL_LOOPS = 3;
 
 /** `m:ss` biçiminde süre etiketi (sürükleme önizlemesi için). */
 function formatTime(seconds: number) {
@@ -243,7 +249,9 @@ export const ReelItem = memo(function ReelItem({
   const avatarUri = mediaPublicUrl('avatar', reel.author_avatar_path);
 
   const player = useVideoPlayer(videoUri, (instance) => {
-    instance.loop = true;
+    // Native sonsuz döngü yerine elle sayımlı tekrar: trafik/decode
+    // israfını önlemek için video MAX_REEL_LOOPS tur sonra durur.
+    instance.loop = false;
     instance.muted = true;
     // Android'de ExoPlayer varsayilan 20sn ileri tampon ayirir; arka arkaya
     // acilan oynaticilarda bu bellek/bant israfidir. Kisa Reels videolari icin
@@ -256,6 +264,23 @@ export const ReelItem = memo(function ReelItem({
   });
   const status = useEvent(player, 'statusChange', { status: player.status }).status;
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
+
+  // Tekrar sayacı: video MAX_REEL_LOOPS kez oynar, sonra son karede
+  // duraklatılmış kalır — sayaç dolunca dokunma/aktifleşme baştan oynatır.
+  const loopsDone = useRef(0);
+  useEffect(() => {
+    const sub = player.addListener('playToEnd', () => {
+      loopsDone.current += 1;
+      if (loopsDone.current < MAX_REEL_LOOPS) {
+        try {
+          player.replay();
+        } catch {
+          // Oynatıcı serbest bırakılmış olabilir.
+        }
+      }
+    });
+    return () => sub.remove();
+  }, [player]);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
@@ -320,6 +345,7 @@ export const ReelItem = memo(function ReelItem({
     player.muted = !active || muted;
   }, [muted, active, player]);
 
+  // eslint-disable-next-line react-hooks/immutability
   useEffect(() => {
     if (!active) {
       player.pause();
@@ -328,6 +354,13 @@ export const ReelItem = memo(function ReelItem({
       player.playbackRate = 1;
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSpeeding(false);
+      return;
+    }
+    // Sayaç dolmuşken yeniden aktifleşme (kaydırıp dönme, dokunma)
+    // son kareden devam etmek yerine temiz baştan başlar.
+    if (loopsDone.current >= MAX_REEL_LOOPS) {
+      loopsDone.current = 0;
+      player.replay();
       return;
     }
     // Durumdan bağımsız play() çağrısı: oynatıcı hazır olur olmaz başlar,
@@ -434,11 +467,14 @@ export const ReelItem = memo(function ReelItem({
     if (!videoUri) {
       return;
     }
-    void player.replaceAsync(videoUri).then(() => {
-      if (active) {
-        player.play();
-      }
-    });
+    void player
+      .replaceAsync(videoUri)
+      .then(() => {
+        if (active) {
+          player.play();
+        }
+      })
+      .catch(() => undefined);
   }, [active, player, videoUri]);
 
   const audioLabel = reel.audio_title || `Orijinal ses · @${reel.author_username}`;
@@ -490,6 +526,11 @@ export const ReelItem = memo(function ReelItem({
           haptics.tap();
           if (isPlaying) {
             player.pause();
+          } else if (loopsDone.current >= MAX_REEL_LOOPS) {
+            // Tekrar hakkı dolmuş video son karede durur: dokunma
+            // kaldığı yerden değil baştan oynatır.
+            loopsDone.current = 0;
+            player.replay();
           } else {
             player.play();
           }
@@ -608,6 +649,7 @@ export const ReelItem = memo(function ReelItem({
                     displayName={reel.author_username}
                   />
                 ) : null}
+                {reel.author_is_supporter ? <SupporterBadge size={14} /> : null}
               </View>
               <AppText variant="caption" color="rgba(255,255,255,0.72)" numberOfLines={1}>
                 {fullName}

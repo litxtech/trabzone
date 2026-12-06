@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
@@ -924,6 +925,124 @@ function WaitlistsPanel() {
 // ---------------------------------------------------------------------------
 // Doğrulamalar
 // ---------------------------------------------------------------------------
+
+const QUICK_VERIFY_GENDER: Record<string, string> = {
+  female: 'Kadın',
+  male: 'Erkek',
+  private: 'Belirtmek istemiyorum',
+};
+
+function metaString(meta: Record<string, unknown>, key: string): string | null {
+  const value = meta?.[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
+ * Doğrulama medyası: hızlı doğrulama kartı tek `document_path` yanında
+ * meta içinde arka belge + sağ/sol selfie yolları taşır. Tümü imzalı
+ * bağlantıyla önizlenir; dokununca yakınlaştırmalı görüntüleyici açılır.
+ */
+function VerificationMedia({
+  verification,
+  open,
+}: {
+  verification: RideAdminVerification;
+  open: (path: string, title: string) => void;
+}) {
+  const meta = verification.meta ?? {};
+  const label =
+    VERIFICATION_LABEL[verification.kind as keyof typeof VERIFICATION_LABEL] ?? verification.kind;
+  const docs = [
+    { path: verification.document_path, label: `${label} · ön` },
+    { path: metaString(meta, 'doc_back_path'), label: `${label} · arka` },
+    { path: metaString(meta, 'selfie_right_path'), label: 'Selfie · sağ' },
+    { path: metaString(meta, 'selfie_left_path'), label: 'Selfie · sol' },
+  ].filter((doc): doc is { path: string; label: string } => typeof doc.path === 'string');
+
+  return (
+    <View style={styles.docGrid}>
+      {docs.map((doc) => (
+        <DocThumb key={doc.path} path={doc.path} label={doc.label} onPress={() => open(doc.path, `${doc.label} · ${verification.user.username}`)} />
+      ))}
+    </View>
+  );
+}
+
+function DocThumb({
+  path,
+  label,
+  onPress,
+}: {
+  path: string;
+  label: string;
+  onPress: () => void;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const { theme } = useTheme();
+  const isPdf = /\.pdf($|\?)/i.test(path);
+
+  useEffect(() => {
+    let live = true;
+    if (isPdf) return undefined;
+    void rideDocumentUrl(path, 300).then((result) => {
+      if (!live) return;
+      if (result.ok) setUrl(result.data.url);
+      else setFailed(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [path, isPdf]);
+
+  return (
+    <Pressable onPress={onPress} style={[styles.docThumb, { borderColor: theme.colors.divider }]}>
+      {url && !failed ? (
+        <Image source={{ uri: url }} style={StyleSheet.absoluteFill} contentFit="cover" />
+      ) : (
+        <View style={styles.docThumbFallback}>
+          <Ionicons
+            name={isPdf ? 'document-text-outline' : 'image-outline'}
+            size={22}
+            color={theme.colors.textTertiary}
+          />
+          {failed ? (
+            <AppText variant="caption" color="danger">
+              Açılamadı
+            </AppText>
+          ) : null}
+        </View>
+      )}
+      <View style={[styles.docThumbLabel, { backgroundColor: theme.colors.overlay }]}>
+        <AppText variant="caption" color="textInverse" numberOfLines={1}>
+          {label}
+        </AppText>
+      </View>
+    </Pressable>
+  );
+}
+
+function VerificationMetaLine({ meta }: { meta: Record<string, unknown> }) {
+  const parts = [
+    metaString(meta, 'full_name') ? `Ad: ${metaString(meta, 'full_name')}` : null,
+    metaString(meta, 'document_no') ? `Belge no: ${metaString(meta, 'document_no')}` : null,
+    metaString(meta, 'birth_date') ? `Doğum: ${metaString(meta, 'birth_date')}` : null,
+    metaString(meta, 'city') ? `Şehir: ${metaString(meta, 'city')}` : null,
+    metaString(meta, 'gender')
+      ? `Cinsiyet: ${QUICK_VERIFY_GENDER[metaString(meta, 'gender')!] ?? metaString(meta, 'gender')}`
+      : null,
+    metaString(meta, 'driving_years') ? `Şoförlük: ${metaString(meta, 'driving_years')}` : null,
+    metaString(meta, 'license_no') ? `Ehliyet no: ${metaString(meta, 'license_no')}` : null,
+    metaString(meta, 'document_name') ? metaString(meta, 'document_name') : null,
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return (
+    <AppText variant="caption" color="textSecondary" numberOfLines={2}>
+      {parts.join(' · ')}
+    </AppText>
+  );
+}
+
 function VerificationsPanel() {
   const [status, setStatus] = useState('pending');
   const [offset, setOffset] = useState(0);
@@ -1046,6 +1165,15 @@ function VerificationsPanel() {
                   <Badge label={`${verification.user.completed_trips} yolculuk`} tone="neutral" />
                 ) : null}
               </View>
+              <VerificationMetaLine meta={verification.meta ?? {}} />
+              <VerificationMedia
+                verification={verification}
+                open={(path, title) =>
+                  void openDoc(path, title).then((failure) => {
+                    if (failure) setNotice(failure);
+                  })
+                }
+              />
               {verification.reject_reason ? (
                 <AppText variant="caption" color="danger">
                   Ret nedeni: {verification.reject_reason}
@@ -2463,6 +2591,24 @@ function Locked({ message }: { message: string }) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   stack: { gap: 10 },
+  docGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  docThumb: {
+    width: 96,
+    height: 96,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    justifyContent: 'center',
+  },
+  docThumbFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  docThumbLabel: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
   gap: { gap: 12 },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   tab: {

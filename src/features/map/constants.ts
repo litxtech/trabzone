@@ -35,9 +35,9 @@ export const MAP_MODE_LIST: {
   icon: IconName;
   layers: MapLayerKey[];
 }[] = [
-  { key: 'social', label: 'Sosyal', icon: 'people-outline', layers: ['friends', 'posts', 'stories', 'events'] },
+  { key: 'social', label: 'Sosyal', icon: 'people-outline', layers: ['friends', 'posts', 'stories', 'events', 'checkins'] },
   { key: 'ride', label: 'Yolculuk', icon: 'car-sport-outline', layers: ['rides'] },
-  { key: 'explore', label: 'Keşfet', icon: 'compass-outline', layers: ['places', 'realestate', 'events', 'reels', 'live'] },
+  { key: 'explore', label: 'Keşfet', icon: 'compass-outline', layers: ['places', 'realestate', 'events', 'reels', 'live', 'checkins'] },
   { key: 'support', label: 'Destek', icon: 'help-buoy-outline', layers: ['help'] },
 ];
 
@@ -131,6 +131,14 @@ export const MAP_LAYER_LIST: {
     ready: true,
   },
   {
+    key: 'checkins',
+    label: 'Ben Buradayım',
+    hint: 'Aktif check-in paylaşımları',
+    icon: 'pin-outline',
+    tone: 'success',
+    ready: true,
+  },
+  {
     key: 'help',
     label: 'Yardım ve kayıp eşya',
     hint: 'Topluluk yardım modülü henüz bağlı değil',
@@ -181,6 +189,7 @@ export const MAP_KIND_LABEL: Record<MapPointKind, string> = {
   post: 'Gönderi',
   help: 'Yardım',
   capital: 'Tarihî başkent',
+  checkin: 'Check-in',
   cluster: 'Bölge',
 };
 
@@ -313,6 +322,7 @@ export const MAP_KIND_TONE: Record<Exclude<MapPointKind, 'cluster'>, 'primary' |
   post: 'accent',
   help: 'warning',
   capital: 'warning',
+  checkin: 'success',
 };
 
 export const MAP_KIND_ICON: Record<Exclude<MapPointKind, 'cluster'>, IconName> = {
@@ -328,4 +338,5 @@ export const MAP_KIND_ICON: Record<Exclude<MapPointKind, 'cluster'>, IconName> =
   post: 'image',
   help: 'help-buoy',
   capital: 'business',
+  checkin: 'location',
 };

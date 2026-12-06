@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Badge, Card, Screen, ScreenHeader } from '@/components/ui';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { useMyProfile, useMyRoles } from '@/features/profile/hooks/use-my-profile';
 import { useMyPrivacySettings, useUpdatePrivacySettings } from '@/features/profile/hooks/use-profile-mutations';
 import { useSubscriptionStore } from '@/features/subscription/subscription-store';
@@ -46,7 +47,9 @@ export default function BadgesScreen() {
     ['moderator', 'admin', 'super_admin'].includes(role),
   );
   const isFounder = Boolean(profile?.is_founder_member);
-  const isSupporter = Boolean(subStatus?.is_supporter);
+  // Abonelik sistemi kapalıyken Destekçi rozeti bu ekranda da listelenmez.
+  const subscriptionOn = useFeature('subscription.enabled');
+  const isSupporter = subscriptionOn && Boolean(subStatus?.is_supporter);
   const isVerified = Boolean(profile?.has_verified ?? profile?.is_verified);
 
   // Kullanıcının sistemdeki tüm rozetleri

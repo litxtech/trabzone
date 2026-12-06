@@ -1,5 +1,4 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -108,11 +107,10 @@ export default function MarketplaceScreen() {
   const popular = useMemo(() => data?.popular.slice(0, 4) ?? [], [data]);
   const vehicles = useMemo(() => data?.vehicles.slice(0, 6) ?? [], [data]);
   const realEstate = useMemo(() => data?.real_estate.slice(0, 6) ?? [], [data]);
-  const nearbyPlaces = useMemo(() => data?.places.slice(0, 8) ?? [], [data]);
   const personal = useMemo(() => data?.recommendations.slice(0, 4) ?? [], [data]);
   const homeAds = useAdPlacement(
     'marketplace_home',
-    newListings.length + realEstate.length + nearbyPlaces.length + vehicles.length + popular.length,
+    newListings.length + realEstate.length + vehicles.length + popular.length,
     { maxSlots: 1, enabled: tab === 'all' },
   );
   const homeAdAfter = homeAds.positions[0];
@@ -154,6 +152,13 @@ export default function MarketplaceScreen() {
             </View>
           </View>
           <View style={styles.headerActions}>
+            <IconButton
+              name="albums-outline"
+              accessibilityLabel="İlanlarım"
+              size={19}
+              variant="surface"
+              onPress={() => router.push('/marketplace/my-listings' as never)}
+            />
             <IconButton
               name="heart-outline"
               accessibilityLabel="Favori ilanlarım"
@@ -316,33 +321,6 @@ export default function MarketplaceScreen() {
                   onHide={homeAds.hide}
                   style={styles.homeAd}
                 />
-              ) : null}
-
-              {nearbyPlaces.length > 0 ? (
-                <View style={styles.section}>
-                  <SectionHeader
-                    title="Öne Çıkan İşletmeler"
-                    subtitle="Trabzon'da puanı yüksek yerler"
-                    actionLabel="Tümü"
-                    onAction={() =>
-                      router.push('/marketplace/catalog?kind=place&title=İşletmeler' as never)
-                    }
-                  />
-                  <ScrollView
-                    keyboardShouldPersistTaps="handled"
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.horizontal}
-                  >
-                    {nearbyPlaces.map((place) => (
-                      <PlaceCard
-                        key={place.id}
-                        place={place}
-                        onPress={() => router.push(`/marketplace/place/${place.id}` as never)}
-                      />
-                    ))}
-                  </ScrollView>
-                </View>
               ) : null}
 
               {vehicles.length > 0 ? (
@@ -691,64 +669,6 @@ function ListingSection({
   );
 }
 
-function PlaceCard({ place, onPress }: { place: PlaceSummary; onPress: () => void }) {
-  const { theme } = useTheme();
-  const cover = publicMediaUrl('place-media', place.cover_path);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={place.name}
-      onPress={() => {
-        haptics.tap();
-        onPress();
-      }}
-      style={({ pressed }) => [
-        styles.placeCard,
-        {
-          backgroundColor: theme.colors.surface,
-          borderColor: theme.colors.border,
-          opacity: pressed ? 0.9 : 1,
-        },
-      ]}
-    >
-      <View style={[styles.placeMedia, { backgroundColor: theme.colors.surfaceMuted }]}>
-        {cover ? (
-          <AppImage source={{ uri: cover }} style={StyleSheet.absoluteFill} recycleKey={place.id} />
-        ) : (
-          <View style={styles.placeFallback}>
-            <Ionicons name="storefront-outline" size={24} color={theme.colors.textTertiary} />
-          </View>
-        )}
-        <LinearGradient
-          colors={['rgba(4,10,22,0)', 'rgba(4,10,22,0.82)']}
-          style={StyleSheet.absoluteFill}
-          pointerEvents="none"
-        />
-        {place.rating != null ? (
-          <View style={styles.ratingPill}>
-            <Ionicons name="star" size={10} color="#FFD166" />
-            <AppText variant="caption" color="#FFFFFF">
-              {place.rating.toFixed(1)}
-            </AppText>
-            <AppText variant="caption" color="rgba(255,255,255,0.65)">
-              ({place.review_count})
-            </AppText>
-          </View>
-        ) : null}
-        <View style={styles.placeCopy}>
-          <AppText variant="bodyStrong" color="#FFFFFF" numberOfLines={1}>
-            {place.name}
-          </AppText>
-          <AppText variant="caption" color="rgba(255,255,255,0.72)" numberOfLines={1}>
-            {place.category_name ?? 'İşletme'} ·{' '}
-            {[place.district, place.neighborhood].filter(Boolean).join(', ') || 'Trabzon'}
-          </AppText>
-        </View>
-      </View>
-    </Pressable>
-  );
-}
-
 function PlaceRow({ place, onPress }: { place: PlaceSummary; onPress: () => void }) {
   const { theme } = useTheme();
   const cover = publicMediaUrl('place-media', place.cover_path);
@@ -931,35 +851,6 @@ const styles = StyleSheet.create({
   horizontal: { gap: 10, paddingHorizontal: 18, paddingBottom: 4 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 13 },
   gridCell: { width: '50%', paddingHorizontal: 5, marginBottom: 10 },
-  placeCard: {
-    width: 204,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-  },
-  placeMedia: { height: 136, justifyContent: 'flex-end' },
-  placeFallback: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeCopy: { padding: 11, gap: 2 },
-  ratingPill: {
-    position: 'absolute',
-    right: 8,
-    top: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(8,14,26,0.58)',
-  },
   placeRow: {
     flexDirection: 'row',
     alignItems: 'center',

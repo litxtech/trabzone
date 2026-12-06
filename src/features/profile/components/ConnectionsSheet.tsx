@@ -10,6 +10,7 @@ import { useConnections } from '../hooks/use-profile-view';
 import { mediaPublicUrl } from '../services/media-service';
 import type { ConnectionKind } from '../services/social-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 
@@ -21,8 +22,8 @@ type Props = {
 };
 
 const TITLES: Record<ConnectionKind, string> = {
-  followers: 'Takipçiler',
-  following: 'Takip edilenler',
+  followers: 'Bağlantılar',
+  following: 'Bağlantı kurulanlar',
 };
 
 export function ConnectionsSheet({ visible, userId, kind, onClose }: Props) {
@@ -101,7 +102,7 @@ export function ConnectionsSheet({ visible, userId, kind, onClose }: Props) {
                 <View style={styles.center}>
                   <Ionicons name="people-outline" size={26} color={theme.colors.textTertiary} />
                   <AppText variant="caption" color="textTertiary" align="center">
-                    {kind === 'followers' ? 'Henüz takipçi yok.' : 'Henüz kimse takip edilmiyor.'}
+                    {kind === 'followers' ? 'Henüz bağlantı yok.' : 'Henüz kimseyle bağlantı kurulmadı.'}
                   </AppText>
                 </View>
               }
@@ -140,6 +141,7 @@ export function ConnectionsSheet({ visible, userId, kind, onClose }: Props) {
                         {item.is_founder ? (
                           <FounderBadge size={14} username={item.username} displayName={name} />
                         ) : null}
+                        {item.is_supporter ? <SupporterBadge size={14} /> : null}
                       </View>
                       <AppText variant="caption" color="textTertiary" numberOfLines={1}>
                         @{item.username}

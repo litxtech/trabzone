@@ -8,11 +8,14 @@ export function CommentsSheet({
   visible,
   postId,
   commentCount,
+  commentsLocked,
   onClose,
 }: {
   visible: boolean;
   postId: string;
   commentCount: number;
+  /** Gönderi sahibi yorumları kapattıysa ve izleyen sahip değilse true. */
+  commentsLocked?: boolean;
   onClose: () => void;
 }) {
   return (
@@ -22,6 +25,7 @@ export function CommentsSheet({
       contentType="post"
       contentId={postId}
       commentCount={commentCount}
+      commentsLocked={commentsLocked}
       onClose={onClose}
     />
   );

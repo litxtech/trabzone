@@ -1,14 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from 'react-native-reanimated';
+import { useCallback, useMemo, useState } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar, Screen, ScreenHeader } from '@/components/ui';
 import { FeatureDisabled } from '@/features/flags/components/FeatureDisabled';
@@ -28,92 +22,12 @@ import {
   setKonseyDeafened,
 } from '@/features/konsey/session/konsey-session';
 import { konseyDisplayName, type KonseyMember } from '@/features/konsey/types';
-import { useScreenActive } from '@/hooks/use-screen-active';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
-
-/** Konuşan üyenin avatarı etrafında nabız atan halka. */
-function SpeakingRing({ color, size }: { color: string; size: number }) {
-  const active = useScreenActive();
-  const pulse = useSharedValue(0);
-  useEffect(() => {
-    pulse.value = active
-      ? withRepeat(withTiming(1, { duration: 1500, easing: Easing.ease }), -1, false)
-      : 0;
-    return () => {
-      pulse.value = 0;
-    };
-  }, [pulse, active]);
-  const style = useAnimatedStyle(() => ({
-    opacity: 0.75 - pulse.value * 0.7,
-    transform: [{ scale: 1 + pulse.value * 0.14 }],
-  }));
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[
-        styles.ring,
-        { width: size, height: size, borderRadius: size / 2, borderColor: color },
-        style,
-      ]}
-    />
-  );
-}
-
-/** "Şu an konuşuyor" şeridindeki büyük kart. */
-function SpeakerCard({
-  member,
-  onPress,
-}: {
-  member: KonseyMember;
-  onPress: (member: KonseyMember) => void;
-}) {
-  const { theme } = useTheme();
-  const name = konseyDisplayName(member);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${name} profili, konuşuyor`}
-      onPress={() => {
-        haptics.tap();
-        onPress(member);
-      }}
-      style={({ pressed }) => [
-        styles.speakerCard,
-        {
-          backgroundColor: theme.colors.surfaceElevated,
-          borderColor: theme.colors.border,
-          opacity: pressed ? 0.8 : 1,
-        },
-      ]}
-    >
-      <View style={styles.speakerAvatarWrap}>
-        <SpeakingRing color={theme.colors.success} size={66} />
-        <Avatar
-          uri={mediaPublicUrl('avatar', member.avatar_path)}
-          name={name}
-          size={56}
-          recycleKey={member.user_id}
-          ring
-          borderColor={theme.colors.success}
-        />
-      </View>
-      <AppText variant="caption" numberOfLines={1} style={styles.speakerName}>
-        {name}
-      </AppText>
-      <View style={[styles.livePill, { backgroundColor: theme.colors.successSoft }]}>
-        <KonseyEqualizer color={theme.colors.success} />
-        <AppText variant="caption" color="success">
-          Canlı
-        </AppText>
-      </View>
-    </Pressable>
-  );
-}
 
 function MemberCard({
   member,
@@ -166,34 +80,17 @@ function MemberCard({
       />
       <View style={styles.memberText}>
         <View style={styles.nameLine}>
-          <AppText variant="bodyStrong" numberOfLines={1} style={styles.memberName}>
+          <AppText variant="caption" numberOfLines={1} style={styles.memberName}>
             {name}
           </AppText>
           {member.is_verified ? (
             <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
           ) : null}
-          {isSelf ? (
-            <View style={[styles.selfChip, { backgroundColor: theme.colors.primarySoft }]}>
-              <AppText variant="caption" color="primaryDeep">
-                sen
-              </AppText>
-            </View>
-          ) : null}
         </View>
-        <AppText variant="caption" color="textSecondary">
-          {away ? 'Bağlantısı koptu' : hint || `@${member.username}`}
+        <AppText variant="caption" align="center" numberOfLines={1} color={member.speaking ? 'success' : 'textSecondary'}>
+          {away ? 'Bağlantı yok' : hint || (member.speaking ? 'Konuşuyor' : isSelf ? 'Sen' : `@${member.username}`)}
         </AppText>
       </View>
-      {member.speaking ? (
-        <View style={[styles.livePill, { backgroundColor: theme.colors.successSoft }]}>
-          <KonseyEqualizer color={theme.colors.success} />
-          <AppText variant="caption" color="success">
-            Konuşuyor
-          </AppText>
-        </View>
-      ) : (
-        <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
-      )}
     </Pressable>
   );
 }
@@ -251,6 +148,9 @@ const TABS: { key: KonseyTab; label: string }[] = [
  */
 export default function KonseyScreen() {
   const { theme } = useTheme();
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const columns = width - insets.left - insets.right >= 410 ? 5 : 4;
   const router = useRouter();
   const members = useKonseyMembers();
   const uid = useAuthStore((state) => state.session?.user?.id);
@@ -313,7 +213,7 @@ export default function KonseyScreen() {
   }
 
   return (
-    <Screen padded={false}>
+    <Screen padded={false} edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.headerPad}>
         <ScreenHeader
           title={konseyUpper}
@@ -371,69 +271,54 @@ export default function KonseyScreen() {
       </View>
 
       <FlatList
+        key={columns}
+        numColumns={columns}
         data={visible}
         keyExtractor={(member) => member.user_id}
         renderItem={({ item }) => {
           const stat = stats.get(item.user_id);
           return (
-            <MemberCard
-              member={item}
-              selfId={uid}
-              hint={
-                tab === 'top' && stat
-                  ? `${stat.turns} kez söz aldı`
-                  : tab === 'recent' && stat
-                    ? 'Bu oturumda konuştu'
-                    : null
-              }
-              onPress={openProfile}
-              onLongPress={setSelected}
-            />
+            <View style={{ width: columns === 5 ? '20%' : '25%', paddingHorizontal: 3 }}>
+              <MemberCard
+                member={item}
+                selfId={uid}
+                hint={
+                  tab === 'top' && stat
+                    ? `${stat.turns} kez`
+                    : tab === 'recent' && stat
+                      ? 'Söz aldı'
+                      : null
+                }
+                onPress={openProfile}
+                onLongPress={setSelected}
+              />
+            </View>
           );
         }}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={
           <View style={styles.headerBlock}>
-            <View style={styles.sectionRow}>
-              <AppText variant="label" color="textSecondary">
-                Şu an konuşuyor
-              </AppText>
-              {speakers.length > 0 ? (
-                <View style={[styles.countChip, { backgroundColor: theme.colors.successSoft }]}>
-                  <AppText variant="caption" color="success">
-                    {speakers.length}
-                  </AppText>
-                </View>
-              ) : null}
-            </View>
-            {speakers.length > 0 ? (
-              <FlatList
-                horizontal
-                data={speakers}
-                keyExtractor={(member) => member.user_id}
-                renderItem={({ item }) => <SpeakerCard member={item} onPress={openProfile} />}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.speakerRow}
-              />
-            ) : (
-              <View
-                style={[
-                  styles.quietCard,
-                  {
-                    backgroundColor: theme.colors.surfaceElevated,
-                    borderColor: theme.colors.border,
-                  },
-                ]}
-              >
-                <Ionicons name="mic-off-outline" size={16} color={theme.colors.textTertiary} />
-                <AppText variant="caption" color="textTertiary" style={styles.quietText}>
-                  {joined
-                    ? 'Kimse konuşmuyor — söz almak için mikrofona basılı tut'
-                    : 'Kimse konuşmuyor — katılıp ilk sözü sen al'}
-                </AppText>
+            <LinearGradient
+              colors={[theme.colors.primarySoft, theme.colors.surface]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={[styles.stage, { borderColor: theme.colors.border }]}
+            >
+              <View style={styles.sectionRow}>
+                <Ionicons name="radio-outline" size={16} color={theme.colors.primary} />
+                <AppText variant="label" color="primary">Ses sahnesi</AppText>
+                {speakers.length > 0 ? <KonseyEqualizer color={theme.colors.success} /> : null}
               </View>
-            )}
+              <AppText variant="h3" numberOfLines={2}>
+                {speakers.length ? speakers.map(konseyDisplayName).join(' · ') : 'İlk sözü sen al'}
+              </AppText>
+              <AppText variant="caption" color="textSecondary">
+                {speakers.length ? `Şu an ${speakers.length} kişi konuşuyor` : joined
+                  ? 'Söz almak için mikrofona basılı tut.'
+                  : 'Konuşmak veya dinlemek için odaya katıl.'}
+              </AppText>
+            </LinearGradient>
             {list.length > 0 ? (
               <View style={styles.membersBlock}>
                 <AppText variant="label" color="textSecondary" style={styles.membersTitle}>
@@ -586,55 +471,10 @@ const styles = StyleSheet.create({
   headerPad: { paddingHorizontal: 20 },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   headerButton: { padding: 6 },
-  list: { paddingHorizontal: 20, paddingBottom: 24, gap: 8 },
+  list: { paddingHorizontal: 12, paddingBottom: 24, gap: 8 },
   headerBlock: { gap: 10, paddingTop: 2, paddingBottom: 4 },
   sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  countChip: {
-    minWidth: 22,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 11,
-    alignItems: 'center',
-  },
-  speakerRow: { gap: 10, paddingVertical: 2, paddingRight: 8 },
-  speakerCard: {
-    width: 96,
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  speakerAvatarWrap: {
-    width: 66,
-    height: 66,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  speakerName: { maxWidth: 80 },
-  ring: {
-    position: 'absolute',
-    borderWidth: 2,
-  },
-  livePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 11,
-  },
-  quietCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  quietText: { flex: 1 },
+  stage: { padding: 18, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, gap: 6 },
   membersTitle: { paddingTop: 6 },
   membersBlock: { gap: 8 },
   tabRow: { gap: 8, paddingVertical: 2, paddingRight: 8 },
@@ -652,22 +492,16 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
   },
   memberCard: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 3,
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  memberText: { flex: 1, gap: 2, minWidth: 0 },
-  nameLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  memberName: { flexShrink: 1 },
-  selfChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
+  memberText: { alignSelf: 'stretch', gap: 2 },
+  nameLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  memberName: { flexShrink: 1, fontWeight: '700' },
   empty: { alignItems: 'center', gap: 12, paddingTop: 60, paddingHorizontal: 30 },
   emptyIcon: {
     width: 58,

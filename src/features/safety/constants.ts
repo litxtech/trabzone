@@ -152,6 +152,8 @@ export const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
   room: 'Sesli oda',
   story: 'Hikâye',
   listing: 'Marketplace ilanı',
+  caps: 'Caps',
+  help_request: 'Yardım çağrısı',
   other: 'İçerik',
 };
 
@@ -169,6 +171,8 @@ export const REPORT_TARGET_ICON: Record<ReportTargetType, IoniconName> = {
   room: 'mic-outline',
   story: 'albums-outline',
   listing: 'pricetag-outline',
+  caps: 'happy-outline',
+  help_request: 'heart-half-outline',
   other: 'flag-outline',
 };
 

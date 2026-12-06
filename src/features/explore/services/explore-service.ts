@@ -17,6 +17,8 @@ import type {
   AdminSuggestionRow,
   AdminVerificationRow,
   AreaSearchResult,
+  CheckinHistory,
+  ContribOverview,
   ExploreBootstrap,
   ExploreHealth,
   ExploreLibrary,
@@ -25,7 +27,9 @@ import type {
   GeoCity,
   District,
   MarkerResponse,
+  MySuggestionRow,
   Neighborhood,
+  PlaceContributors,
   PlaceDetail,
   PlaceReviewReply,
   PlaceSuggestionInput,
@@ -71,6 +75,13 @@ export const exploreKeys = {
   adminPlaceReviews: (status: string) => ['explore', 'admin', 'place-reviews', status] as const,
   adminReMedia: (status: string) => ['explore', 'admin', 're-media', status] as const,
   adminReports: (status: string) => ['explore', 'admin', 'reports', status] as const,
+  adminContribOverview: ['explore', 'admin', 'contrib-overview'] as const,
+  adminContribLedger: ['explore', 'admin', 'contrib-ledger'] as const,
+  adminContribContributions: ['explore', 'admin', 'contrib-list'] as const,
+  mySuggestions: ['explore', 'my-suggestions'] as const,
+  contribOverview: ['explore', 'contrib-overview'] as const,
+  checkinHistory: ['explore', 'checkin-history'] as const,
+  placeContributors: (id: string) => ['explore', 'contributors', id] as const,
   health: ['explore', 'admin', 'health'] as const,
 };
 
@@ -504,6 +515,13 @@ export function deleteRealEstateListing(listingId: string) {
   return call<{ ok: boolean }>('re_delete', { p_listing_id: listingId });
 }
 
+export function setRealEstateStatus(listingId: string, status: 'sold' | 'archived' | 'published') {
+  return call<{ id: string; status: string }>('re_set_status', {
+    p_listing_id: listingId,
+    p_status: status,
+  });
+}
+
 export function setRealEstateCover(mediaId: string) {
   return call<{ ok: boolean }>('re_media_set_cover', { p_media_id: mediaId });
 }
@@ -636,7 +654,11 @@ export function fetchAdminSuggestions(status = 'pending') {
   });
 }
 
-export function adminReviewSuggestion(id: string, decision: 'approve' | 'reject' | 'duplicate', note?: string | null) {
+export function adminReviewSuggestion(
+  id: string,
+  decision: 'approve' | 'reject' | 'duplicate' | 'needs_information' | 'reviewing',
+  note?: string | null,
+) {
   return call<{ ok: boolean }>('admin_place_suggestion_review', {
     p_id: id,
     p_decision: decision,
@@ -834,3 +856,90 @@ export function pointsFromGeometry(
     .filter((coordinate) => coordinate.length >= 2)
     .map((coordinate) => ({ lng: coordinate[0] as number, lat: coordinate[1] as number }));
 }
+
+// ---------------------------------------------------------------------------
+// Mekân katkısı: öneri takibi, puan, rozet, görevler, geçmiş
+// ---------------------------------------------------------------------------
+
+export function fetchMySuggestions(limit = 40, offset = 0) {
+  return call<{ items: MySuggestionRow[]; total: number }>('place_my_suggestions', {
+    p_limit: limit,
+    p_offset: offset,
+  });
+}
+
+export function respondSuggestion(
+  id: string,
+  updates: {
+    description?: string | null;
+    phone?: string | null;
+    website?: string | null;
+    address?: string | null;
+    response_note?: string | null;
+  },
+) {
+  return call<{ ok: boolean }>('place_suggestion_respond', {
+    p_id: id,
+    p_updates: updates,
+  });
+}
+
+export function fetchContribOverview() {
+  return call<ContribOverview>('contrib_overview');
+}
+
+export function fetchMyCheckinHistory(limit = 50, offset = 0) {
+  return call<CheckinHistory>('my_checkin_history', {
+    p_limit: limit,
+    p_offset: offset,
+  });
+}
+
+export function fetchPlaceContributors(placeId: string) {
+  return call<PlaceContributors>('place_contributors', { p_place_id: placeId });
+}
+
+export function fetchAdminContribOverview() {
+  return call<{
+    points_granted: number;
+    contributors: number;
+    contributions: number;
+    badges_earned: number;
+    suggestions: Record<string, number>;
+  }>('admin_contrib_overview');
+}
+
+export function fetchAdminContribLedger(limit = 50, offset = 0) {
+  return call<{
+    items: {
+      id: string;
+      user_id: string;
+      username: string | null;
+      points: number;
+      reason: string;
+      source_type: string | null;
+      status: string;
+      note: string | null;
+      created_at: string;
+    }[];
+    total: number;
+  }>('admin_contrib_ledger', { p_limit: limit, p_offset: offset });
+}
+
+export function fetchAdminContribContributions(limit = 50, offset = 0) {
+  return call<{
+    items: {
+      id: string;
+      place_id: string;
+      place_name: string | null;
+      user_id: string;
+      username: string | null;
+      kind: string;
+      status: string;
+      created_at: string;
+    }[];
+    total: number;
+  }>('admin_contrib_contributions', { p_limit: limit, p_offset: offset });
+}
+
+

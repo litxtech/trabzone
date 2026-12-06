@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Platform } from 'react-native';
 
+import { konseyAudio } from '@/features/konsey/audio/konsey-audio';
 import { releaseTempFile } from '@/features/media/local-file';
 
 import { useExpoAudioModule, type ExpoAudioModule } from '../voice/expo-audio';
@@ -92,6 +93,9 @@ function useVoiceRecorderNative(audio: ExpoAudioModule): VoiceRecorderState {
     } catch {
       // Durdurma hatası dosyayı geçersiz kılmaz; uri varsa yine de döneriz.
     }
+    // Kayıt için yapılan ses modu sıfırlaması konsey oda sesini ezer —
+    // oturum açıksa profil geri kurulur.
+    void konseyAudio.reassertAudioProfile();
     const uri = recorder.uri ?? state.url;
     const durationMs = Math.max(0, Math.round(state.durationMillis));
     const size = state.fileSize > 0 ? state.fileSize : null;
@@ -115,6 +119,7 @@ function useVoiceRecorderNative(audio: ExpoAudioModule): VoiceRecorderState {
     } catch {
       // Dosya silme yine de denenir.
     }
+    void konseyAudio.reassertAudioProfile();
     const uri = recorder.uri ?? state.url;
     if (uri) {
       void releaseTempFile(uri);

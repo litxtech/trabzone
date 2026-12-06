@@ -187,7 +187,10 @@ export function VideoPlayer({
               haptics.tap();
               setRetryKey((v) => v + 1);
               try {
-                void player.replaceAsync(uri ?? '').then(() => player.play());
+                void player
+                  .replaceAsync(uri ?? '')
+                  .then(() => player.play())
+                  .catch(() => undefined);
               } catch {
                 // yeniden deneme en iyi çaba
               }

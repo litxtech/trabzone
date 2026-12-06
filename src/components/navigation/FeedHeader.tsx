@@ -1,16 +1,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ShareSheet } from '@/components/navigation/ShareSheet';
 import { AppText, Avatar, BrandWordmark } from '@/components/ui';
-import { useUnreadMessageCount } from '@/features/messaging/hooks/use-chat';
+import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useDrawer } from '@/features/navigation/drawer-context';
@@ -98,43 +93,23 @@ const HeaderAction = memo(function HeaderAction({
 });
 
 /**
- * Mesajlar butonu: Instagram DM çizgisinde ince çizgili paper-plane
- * outline — zemin/chip yok, diğer başlık ikonlarıyla aynı dilde.
- * Okunmamış sayı arttığında (yeni mesaj) ikona tek seferlik, kısa bir
- * "nabız" ölçeği uygulanır — sürekli titreşim yok.
+ * İçerik oluşturma butonu: Instagram "oluştur" çizgisinde ince çizgili
+ * köşeli kare içinde artı. Tab bar'dan başlığa taşındı; ShareSheet'i açar.
  */
-const MessagesHeaderAction = memo(function MessagesHeaderAction({
-  badge,
+const CreateHeaderAction = memo(function CreateHeaderAction({
   onPress,
 }: {
-  badge: number;
   onPress: () => void;
 }) {
   const { theme } = useTheme();
-  const scale = useSharedValue(1);
-  const prevBadge = useRef(badge);
-
-  useEffect(() => {
-    if (badge > prevBadge.current) {
-      scale.value = withSequence(
-        withTiming(1.18, { duration: 140 }),
-        withTiming(1, { duration: 190 }),
-      );
-    }
-    prevBadge.current = badge;
-  }, [badge, scale]);
-
-  const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
-
   return (
     <HeaderAction
-      label="Mesajlar"
-      badge={badge}
+      label="İçerik oluştur"
       onPress={onPress}
       iconElement={
-        <Animated.View style={pulseStyle}>
-          <Ionicons name="paper-plane-outline" size={ICON_SIZE + 1} color={theme.colors.text} />
-        </Animated.View>
+        <View style={[styles.createBox, { borderColor: theme.colors.text }]}>
+          <Ionicons name="add" size={13} color={theme.colors.text} />
+        </View>
       }
     />
   );
@@ -143,10 +118,9 @@ const MessagesHeaderAction = memo(function MessagesHeaderAction({
 /**
  * Ana sosyal akisin kompakt premium basligi.
  *
- * Sol: hamburger + "trabzone." markasi. Sag: mesajlar, bildirimler.
- * Yolculuk ve harita buradan kaldirildi; ikisi de sol menude (DrawerMenu) ve
- * arama ekranindaki kesif kisayollarinda yer aliyor. Arama da kaldi:
- * Keşfet sekmesi ayni isi goruyor.
+ * Sol: hamburger + "trabzone." markasi. Sag: içerik oluştur (+), bildirimler.
+ * Mesajlar tab bar'ın orta slotuna taşındı. Yolculuk ve harita sol menude
+ * (DrawerMenu) ve arama ekranindaki kesif kisayollarinda yer aliyor.
  *
  * Okunmamis sayilari yalnizca bu bilesen abone olur. Akis ekrani her 30 sn'de
  * bir yeniden cizilmez; FlashList kaydirma konumu korunur.
@@ -156,18 +130,21 @@ export const FeedHeader = memo(function FeedHeader() {
   const router = useRouter();
   const { open } = useDrawer();
   const insets = useSafeAreaInsets();
-  const unreadMessages = useUnreadMessageCount();
+  // Yönetici paneli `module.*` / `share.*` bayrakları başlık simgelerini
+  // canlı gizler; hiçbir paylaşım aksiyonu açık değilse + butonu da gizlenir.
+  const flags = useFeatureFlags().data;
+  const notificationsOn = flags?.['module.notifications'] !== false;
+  const shareOn = ['post', 'activity', 'photo', 'video', 'reel', 'longvideo', 'story', 'live', 'listing', 'poll'].some(
+    (key) => flags?.[`share.${key}`] !== false,
+  );
   const { data: unreadNotifications } = useUnreadNotifications();
   const { data: profile } = useMyProfile();
   const avatarUrl = mediaPublicUrl('avatar', profile?.avatar_path);
   const [weatherOpen, setWeatherOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const displayName = profile
     ? `${profile.first_name} ${profile.last_name}`.trim() || profile.username
     : 'Profil';
-
-  const openMessages = useCallback(() => {
-    router.push('/messages' as never);
-  }, [router]);
 
   const openNotifications = useCallback(() => {
     router.push('/notifications' as never);
@@ -180,7 +157,6 @@ export const FeedHeader = memo(function FeedHeader() {
       return;
     }
     const timer = setTimeout(() => {
-      router.prefetch('/messages' as never);
       router.prefetch('/notifications' as never);
     }, 600);
     return () => clearTimeout(timer);
@@ -206,7 +182,7 @@ export const FeedHeader = memo(function FeedHeader() {
           >
             <Avatar uri={avatarUrl} name={displayName} size={30} />
           </Pressable>
-          {/* Marka yazisi + canli nokta: dokununca hava durumu onizlemesi. */}
+          {/* Marka yazisi: dokununca hava durumu onizlemesi. */}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Hava durumunu göster"
@@ -216,23 +192,28 @@ export const FeedHeader = memo(function FeedHeader() {
             }}
             style={({ pressed }) => [styles.brandPress, pressed ? styles.actionPressed : null]}
           >
-            <BrandWordmark size={BRAND_SIZE} live />
+            <BrandWordmark size={BRAND_SIZE} live dot={false} />
           </Pressable>
         </View>
 
         <View style={styles.actions}>
           <ShareStatusButton />
-          <MessagesHeaderAction badge={unreadMessages} onPress={openMessages} />
-          <HeaderAction
-            icon="notifications-outline"
-            label="Bildirimler"
-            badge={unreadNotifications ?? 0}
-            badgeColor={theme.colors.danger}
-            onPress={openNotifications}
-          />
+          {shareOn ? (
+            <CreateHeaderAction onPress={() => setShareOpen(true)} />
+          ) : null}
+          {notificationsOn ? (
+            <HeaderAction
+              icon="notifications-outline"
+              label="Bildirimler"
+              badge={unreadNotifications ?? 0}
+              badgeColor={theme.colors.danger}
+              onPress={openNotifications}
+            />
+          ) : null}
         </View>
       </View>
       <WeatherPeek visible={weatherOpen} onClose={() => setWeatherOpen(false)} />
+      <ShareSheet visible={shareOpen} onClose={() => setShareOpen(false)} />
     </View>
   );
 });
@@ -282,10 +263,10 @@ const styles = StyleSheet.create({
   },
   badge: {
     position: 'absolute',
-    top: 6,
-    right: 5,
-    minWidth: 16,
-    height: 16,
+    top: 7,
+    right: 6,
+    minWidth: 15,
+    height: 15,
     borderRadius: 8,
     borderWidth: 1.5,
     paddingHorizontal: 3,
@@ -295,5 +276,14 @@ const styles = StyleSheet.create({
   badgeText: {
     fontSize: 9,
     lineHeight: 12,
+  },
+  // Instagram "oluştur" simgesi: ince çizgili köşeli kare + artı.
+  createBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.6,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

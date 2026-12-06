@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useScreenActive } from '@/hooks/use-screen-active';
@@ -104,6 +104,9 @@ export function useMapExplore(input: {
     },
     enabled: input.enabled && input.camera !== null,
     staleTime: 20_000,
+    // Kamera sakinleşince yeni bölge sorgusu yüklenirken eski işaretler
+    // yerinde kalır; avatarlar kaybolup geri gelmez.
+    placeholderData: keepPreviousData,
     // Harita açıkken bölge canlı kalır: arkadaş paylaşımları ve yolculuk
     // ilanları 30 sn'de bir tazelenir.
     refetchInterval: active ? 30_000 : false,
@@ -153,6 +156,7 @@ export function useMapSocial(input: {
     },
     enabled: socialEnabled,
     staleTime: 30_000,
+    placeholderData: keepPreviousData,
     refetchInterval: active && socialEnabled ? 60_000 : false,
     refetchOnWindowFocus: false,
   });
@@ -223,6 +227,7 @@ export function useMapSocialHeat(input: {
     },
     enabled: heatEnabled,
     staleTime: 120_000,
+    placeholderData: keepPreviousData,
     refetchInterval: active && heatEnabled ? 120_000 : false,
     refetchOnWindowFocus: false,
   });

@@ -9,8 +9,17 @@ import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 export default function CallBlockedUsersScreen() {
+  return (
+    <FeatureGate feature="module.calls" title="Arama engelleri">
+      <CallBlockedUsersScreenInner />
+    </FeatureGate>
+  );
+}
+
+function CallBlockedUsersScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const blocks = useCallBlocks();

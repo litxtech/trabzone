@@ -9,10 +9,12 @@ import {
   buildRideStatementSpec,
   buildSalesReportSpec,
   buildRideSummarySpec,
+  buildWalletStatementSpec,
   type AdminReportInput,
   type RideStatementInput,
   type RideSummaryInput,
   type SalesReportInput,
+  type WalletStatementInput,
 } from './templates';
 import type { PdfExportOptions, PdfExportResult } from './types';
 
@@ -76,6 +78,18 @@ export function shareRideStatement(
     buildRideStatementSpec(input),
     `trabzone-yolculuk-hesabi-${input.scope ?? 'all'}`,
     'Yolculuk hesap özetini paylaş',
+    options,
+  );
+}
+
+export function shareWalletStatement(
+  input: WalletStatementInput,
+  options: ExtraOptions = {},
+): Promise<Result<PdfExportResult>> {
+  return exportSpec(
+    buildWalletStatementSpec(input),
+    `trabzone-cuzdan-ozeti`,
+    'Cüzdan özetini paylaş',
     options,
   );
 }

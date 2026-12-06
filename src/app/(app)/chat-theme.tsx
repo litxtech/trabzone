@@ -36,6 +36,7 @@ import {
   type ChatThemeBackground,
 } from '@/features/chat-theme/theme-model';
 import { contrastRatio } from '@/features/chat-theme/color-utils';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 type Tab = 'themes' | 'colors' | 'background';
 type Scope = 'conversation' | 'global';
@@ -124,6 +125,14 @@ const COLOR_FIELDS: { section: string; fields: ColorField[] }[] = [
 ];
 
 export default function ChatThemeScreen() {
+  return (
+    <FeatureGate feature="module.messages" title="Sohbet teması">
+      <ChatThemeScreenInner />
+    </FeatureGate>
+  );
+}
+
+function ChatThemeScreenInner() {
   const { theme } = useTheme();
   const params = useLocalSearchParams<{ conversationId?: string }>();
   const conversationId = params.conversationId ?? null;

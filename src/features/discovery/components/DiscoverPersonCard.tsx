@@ -6,6 +6,10 @@ import { AppText, Avatar } from '@/components/ui';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 import type { DiscoverProfile } from '@/features/discovery/services/discover-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import {
+  SUPPORTER_BADGE_LIVE,
+  SupporterBadge,
+} from '@/features/subscription/SupporterBadge';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { formatCount } from '@/features/reels/utils/format';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -24,7 +28,7 @@ function personName(person: {
 
 /**
  * Keşfet kişi kartı: avatar + kimlik + bio + sosyal kanıt satırı
- * (takipçi sayısı, şehir, yenilik) ve sağda bağlantı/mesaj eylemleri.
+ * (bağlantı sayısı, şehir, yenilik) ve sağda bağlantı/mesaj eylemleri.
  * Hem "Popüler" hem "Yeni üyeler" hem "Şehir" sıralamalarında kullanılır.
  */
 export const DiscoverPersonCard = memo(function DiscoverPersonCard({
@@ -168,17 +172,17 @@ export const DiscoverPersonCard = memo(function DiscoverPersonCard({
         <View style={styles.metaItem}>
           <Ionicons name="people-outline" size={12} color={theme.colors.textTertiary} />
           <AppText variant="caption" color="textSecondary">
-            {formatCount(person.followers_count)} takipçi
+            {formatCount(person.followers_count)} bağlantı
           </AppText>
         </View>
-        {person.is_supporter ? (
+        {SUPPORTER_BADGE_LIVE && person.is_supporter ? (
           <View
             style={[
               styles.chip,
               { backgroundColor: theme.colors.primarySoft },
             ]}
           >
-            <Ionicons name="heart" size={10} color={theme.colors.primaryDeep} />
+            <SupporterBadge size={10} />
             <AppText variant="caption" color="primaryDeep">
               Destekçi
             </AppText>

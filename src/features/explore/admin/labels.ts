@@ -86,6 +86,8 @@ export const OWNER_TYPE_LABELS: Record<string, string> = {
 
 export const SUGGESTION_STATUS_LABELS: Record<string, string> = {
   pending: 'Bekliyor',
+  reviewing: 'İnceleniyor',
+  needs_information: 'Bilgi bekliyor',
   approved: 'Onaylandı',
   rejected: 'Reddedildi',
   duplicate: 'Mükerrer',

@@ -1,4 +1,5 @@
 import type { RealEstateListing } from '@/features/explore/types';
+import { publicMediaUrl } from '@/features/media/media-service';
 import { appError } from '@/services/errors';
 import { supabase } from '@/services/supabase/client';
 import type { AppError } from '@/services/errors';
@@ -1012,18 +1013,23 @@ export async function messageSellerAboutListing(input: {
     if (!conversationId) {
       return fail(appError('unknown', 'Sohbet açılamadı.'));
     }
+    // kind='share' zorunlu: RPC, kind='text' mesajlarda media_meta'yı siler
+    // (`v_kind = 'text' → '{}'::jsonb`). İlan bağlamı share kartı olarak gider.
     const sent = await supabase.rpc('chat_send_message', {
       p_conversation_id: conversationId,
-      p_kind: 'text',
+      p_kind: 'share',
       p_body: input.body?.trim() || 'İlgilendiğiniz ilan hakkında bilgi almak istiyorum.',
       p_media_path: null,
       p_media_meta: {
-        listing: {
+        share: {
+          type: 'marketplace_listing',
           id: input.listingId,
           title: input.title,
-          price_cents: input.priceCents,
-          currency: input.currency,
-          cover_path: input.coverPath,
+          subtitle: formatMarketPrice(input.priceCents, input.currency),
+          kind_label: 'Pazar İlanı',
+          image_url: input.coverPath
+            ? publicMediaUrl('listing-images', input.coverPath)
+            : null,
         },
       },
       p_reply_to: null,

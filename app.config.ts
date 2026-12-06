@@ -275,6 +275,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-font',
     'expo-sharing',
     'expo-media-library',
+    // Galeri seçici izinleri AndroidManifest'e girmezse galeri butonu
+    // sessizce izin reddi yer (yolculuk araç fotoğrafı vb.).
+    'expo-image-picker',
     'expo-mail-composer',
     [
       'expo-video',

@@ -352,6 +352,7 @@ export default function MarketListingDetailScreen() {
   const menuItems = listing.is_mine
     ? [
         { key: 'edit', label: 'İlanı düzenle', icon: 'create-outline' as const },
+        { key: 'copy', label: 'Kopya oluştur', icon: 'copy-outline' as const },
         {
           key: 'stats',
           label: 'İlan istatistikleri',
@@ -901,6 +902,11 @@ export default function MarketListingDetailScreen() {
           setMenuOpen(false);
           if (key === 'edit') {
             router.push({ pathname: '/marketplace/create', params: { id: listing.id } } as never);
+          } else if (key === 'copy') {
+            router.push({
+              pathname: '/marketplace/create',
+              params: { copy: listing.id },
+            } as never);
           } else if (key === 'stats') {
             afterSheetDismiss(() => setStatsOpen(true));
           } else if (key === 'sold') {

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 
 import { AppImage, AppText } from '@/components/ui';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import { TagSuggest } from '@/features/tags/components/TagSuggest';
 import {
@@ -61,6 +62,9 @@ export function CommentComposer({
   inputRef,
 }: Props) {
   const { theme } = useTheme();
+  // Yönetici `social.comments` bayrağını kapatırsa yazma kutusu yerine
+  // kısa bir not çizilir; mevcut yorumlar okunmaya devam eder.
+  const commentsOn = useFeature('social.comments');
   const [assets, setAssets] = useState<PickedAsset[]>([]);
   const [posters, setPosters] = useState<Record<string, string>>({});
   /** Video sıkıştırma oranı (uri → 0..1); 1 olunca rozet gizlenir. */
@@ -254,6 +258,16 @@ export function CommentComposer({
     : replyTo
       ? `${replyTo.username} kullanıcısına yanıt veriyorsun`
       : null;
+
+  if (!commentsOn) {
+    return (
+      <View style={[styles.wrap, styles.disabledWrap]}>
+        <AppText variant="caption" color="textTertiary" align="center">
+          Yorum yazma şu an kapalı.
+        </AppText>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.wrap}>
@@ -497,6 +511,7 @@ function PickerChip({
 
 const styles = StyleSheet.create({
   wrap: { gap: 7 },
+  disabledWrap: { paddingVertical: 14 },
   flex: { flex: 1 },
   progressTrack: { height: 2.5, borderRadius: 2, overflow: 'hidden', marginHorizontal: 4 },
   progressFill: { height: 2.5, borderRadius: 2 },

@@ -155,6 +155,37 @@ export type UserFilters = {
   offset?: number;
 };
 
+export type FeatureBanStatus = 'active' | 'expired' | 'lifted';
+
+export type AdminFeatureBan = {
+  id: string;
+  user_id: string;
+  username: string | null;
+  display_name: string | null;
+  avatar_path: string | null;
+  feature: string;
+  /** 0 = yönetici, 1-4 = otomatik kademe (1 sa / 1 gün / 30 gün / kalıcı). */
+  level: number;
+  source: 'auto' | 'admin';
+  reason: string;
+  evidence: Record<string, unknown> | null;
+  status: FeatureBanStatus;
+  banned_until: string | null;
+  is_permanent: boolean;
+  created_at: string;
+  lifted_at: string | null;
+  lift_note: string | null;
+  created_by_username: string | null;
+  lifted_by_username: string | null;
+};
+
+export type FeatureBanFilters = {
+  userId?: string | null;
+  status?: FeatureBanStatus | 'all';
+  limit?: number;
+  offset?: number;
+};
+
 export type AdminUserDetail = {
   profile: {
     id: string;

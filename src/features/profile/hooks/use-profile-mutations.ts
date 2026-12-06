@@ -4,15 +4,18 @@ import { useSession } from '@/stores/auth-store';
 
 import {
   changeUsername,
+  fetchMyMatchPrefs,
   fetchMyPrivacySettings,
   fetchUsernameChangeStatus,
   updateMyGender,
   updateMyPrivacySettings,
   updateMyProfile,
+  updateMySeekingGender,
   type PrivacySettings,
   type Profile,
   type ProfileGender,
   type ProfilePatch,
+  type SeekingGender,
   type UsernameChangeStatus,
 } from '../services/profile-service';
 import { deleteProfileMedia, uploadProfileMedia, type MediaKind } from '../services/media-service';
@@ -64,6 +67,40 @@ export function useUpdateGender() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['my-gender'] });
+      void queryClient.invalidateQueries({ queryKey: ['my-match-prefs'] });
+    },
+  });
+}
+
+/** Tanış sayfası tercihleri: kendi cinsiyeti + aradığı cinsiyet. */
+export function useMyMatchPrefs() {
+  return useQuery({
+    queryKey: ['my-match-prefs'],
+    queryFn: async () => {
+      const result = await fetchMyMatchPrefs();
+      if (!result.ok) {
+        throw result.error;
+      }
+      return result.data;
+    },
+    staleTime: 30_000,
+  });
+}
+
+export function useUpdateSeekingGender() {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, SeekingGender | null>({
+    mutationFn: async (seekingGender) => {
+      const result = await updateMySeekingGender(seekingGender);
+      if (!result.ok) {
+        throw result.error;
+      }
+    },
+    onSuccess: () => {
+      // Seçilen cinsiyet listeyi doğrudan belirler: ilgili sorgu anahtarı
+      // değiştiği için tanis listesi kendiliğinden yeni filtreyle gelir.
+      void queryClient.invalidateQueries({ queryKey: ['my-match-prefs'] });
+      void queryClient.invalidateQueries({ queryKey: ['discover', 'tanis'] });
     },
   });
 }

@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 
 import { AppTabBar } from '@/components/navigation/AppTabBar';
+import { DrawerHost } from '@/components/navigation/DrawerHost';
 import {
   claimTabSwipeNav,
   TAB_SWIPE_DISTANCE,
@@ -13,8 +14,8 @@ import {
   useTabSwipeBlocked,
 } from '@/features/navigation/tab-swipe';
 import { prefetchCommunityFeed } from '@/features/community/hooks/use-community';
-import { prefetchExploreFeed } from '@/features/feed/hooks/use-feed';
-import { useFeature } from '@/features/flags/hooks/use-feature-flags';
+import { prefetchExploreFeed } from '@/features/discovery/hooks/use-explore';
+import { useFeature, useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
 import { prefetchReelsFeed } from '@/features/reels/hooks/use-reels';
 import { useKeyboard } from '@/providers/keyboard';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -55,6 +56,14 @@ export default function TabsLayout() {
   // pathname yalnızca sekme yollarından biridir.
   const current = `/${pathname.split('/').filter(Boolean).pop() ?? 'feed'}`;
 
+  // `tab.*` bayrağı kapalı sekme gövde kaydırmasıyla da atlanır — sıra
+  // AppTabBar'daki `tab.*` filtresiyle aynı kuralı izler.
+  const flags = useFeatureFlags().data;
+  const swipeOrder = useMemo(
+    () => SWIPE_ORDER.filter((name) => flags?.[`tab.${name}`] !== false),
+    [flags],
+  );
+
   // Sekme swipe'ını kapatan yüzeyler: Buradayım haritası (stack'e itilir,
   // kapalıyken jest zaten buraya ulaşmaz; sökülünce bayrak temizlenir) ve
   // Keşfet tam ekran görüntüleyicisi (yatay galerisi sekme geçişiyle
@@ -82,7 +91,7 @@ export default function TabsLayout() {
         if (event.canceled) {
           return;
         }
-        const index = SWIPE_ORDER.indexOf(current as (typeof SWIPE_ORDER)[number]);
+        const index = swipeOrder.indexOf(current as (typeof swipeOrder)[number]);
         if (index < 0) {
           return;
         }
@@ -95,7 +104,7 @@ export default function TabsLayout() {
         if (!dir) {
           return;
         }
-        const target = SWIPE_ORDER[index + dir];
+        const target = swipeOrder[index + dir];
         if (!target || !claimTabSwipeNav()) {
           return;
         }
@@ -103,11 +112,12 @@ export default function TabsLayout() {
         router.navigate(`/${target}` as never);
       },
     }),
-    [swipeBlocked, keyboardVisible, current, router],
+    [swipeBlocked, keyboardVisible, current, router, swipeOrder],
   );
   const swipePan = usePanGesture(swipeConfig);
 
   return (
+    <DrawerHost>
     <GestureDetector gesture={swipePan}>
       <View collapsable={false} style={{ flex: 1 }}>
         <Tabs
@@ -148,5 +158,6 @@ export default function TabsLayout() {
         </Tabs>
       </View>
     </GestureDetector>
+    </DrawerHost>
   );
 }

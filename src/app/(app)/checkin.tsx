@@ -10,6 +10,9 @@ import {
   Animated,
   Easing,
   FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -39,9 +42,10 @@ import {
 import { useActivities, useCreateActivity } from '@/features/activity/hooks/use-activities';
 import { formatDistance, useNearbyVenues } from '@/features/activity/hooks/use-nearby-venues';
 import { searchPlaces } from '@/features/activity/services/activity-service';
-import type { ActivityDuration, ActivityItem, NearbyVenue } from '@/features/activity/types';
+import type { ActivityDuration, ActivityEntry, ActivityItem, NearbyVenue } from '@/features/activity/types';
 import { useExternalPlaceSearch } from '@/features/explore/hooks/use-external-place-search';
 import { useVenueDiscovery } from '@/features/places/hooks/use-venue';
+import { venueGradient } from '@/features/places/venue-gradient';
 import type { DiscoverVenue } from '@/features/places/types';
 import { PlaceSuggestModal } from '@/features/explore/components/PlaceSuggestModal';
 import { importExternalPlace } from '@/features/explore/services/explore-service';
@@ -70,6 +74,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 type LocationState = 'loading' | 'granted' | 'denied';
 type PickedVenue = { id: string; name: string } | null;
@@ -95,6 +100,38 @@ const GEO_ICONS: Record<MapSearchResult['kind'], string> = {
   place: 'flag-outline',
 };
 
+/** Kategori → renkli emoji: harita işaretlerinde modern/"3D" simge görünümü. */
+const VENUE_CATEGORY_EMOJI: Record<string, string> = {
+  kafe: '☕',
+  restoran: '🍽️',
+  otel: '🏨',
+  bar: '🍸',
+  avm: '🏬',
+  magaza: '🛍️',
+  park: '🌳',
+  spor: '🏋️',
+  universite: '🎓',
+  hastane: '🏥',
+  muze: '🏛️',
+  turistik: '📸',
+};
+
+/** Sağlık/eczane gibi sosyal olmayan kategoriler — öneri ve listelerin en
+    sonuna atılır; kafe, restoran, alışveriş merkezi öne çıkar. */
+const VENUE_LOW_RE =
+  /eczane|pharmacy|saglik|sağlık|hastane|medkit|hospital|clinic|doktor|nobetci|nöbetçi/i;
+
+const venueLowPriority = (v: NearbyVenue) =>
+  VENUE_LOW_RE.test(`${v.icon ?? ''} ${v.categoryLabel ?? ''}`);
+
+/** Eczane pinleri bu haritada GÖSTERİLMEZ — nöbetçi eczane özelliğinin
+    kendi haritası var (/eczaneler/harita). Dış sağlayıcı sonuçları da
+    aynı kurala tabi. */
+const VENUE_PHARMACY_RE = /eczane|pharmacy|nobetci|nöbetçi/i;
+
+const isPharmacyVenue = (v: NearbyVenue) =>
+  VENUE_PHARMACY_RE.test(`${v.icon ?? ''} ${v.categoryLabel ?? ''}`);
+
 /**
  * "Ben Buradayım" — mekân keşfi + aktivite composer tek akışta.
  *
@@ -108,6 +145,14 @@ const GEO_ICONS: Record<MapSearchResult['kind'], string> = {
  * check-in).
  */
 export default function CheckinScreen() {
+  return (
+    <FeatureGate feature="module.checkin" title="Ben Buradayım">
+      <CheckinScreenInner />
+    </FeatureGate>
+  );
+}
+
+function CheckinScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const { data: profile } = useMyProfile();
@@ -135,9 +180,12 @@ export default function CheckinScreen() {
   // --- Adım 1: mekân keşfi -------------------------------------------------
   const [locationState, setLocationState] = useState<LocationState>('loading');
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [radius, setRadius] = useState(0);
+  const [radius, setRadius] = useState(3000);
   const [cats, setCats] = useState<string[]>([]);
   const [mapMode, setMapMode] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showAllVenues, setShowAllVenues] = useState(false);
+  const [mapPicked, setMapPicked] = useState<NearbyVenue | null>(null);
   const [query, setQuery] = useState('');
   const [internalResults, setInternalResults] = useState<NearbyVenue[]>([]);
   const [importing, setImporting] = useState<string | null>(null);
@@ -159,8 +207,9 @@ export default function CheckinScreen() {
   const [mapSheetOpen, setMapSheetOpen] = useState(true);
   const insets = useSafeAreaInsets();
 
-  const debouncedQuery = useDebouncedValue(query.trim(), 320);
-  const searching = debouncedQuery.length >= 2;
+  const debouncedQuery = useDebouncedValue(query.trim(), 220);
+  const needle = query.trim().toLocaleLowerCase('tr');
+  const searching = needle.length >= 2;
 
   // Hero'daki konum halkası — "canlı" hissi için sürekli nabız verir.
   useEffect(() => {
@@ -369,7 +418,7 @@ export default function CheckinScreen() {
           setGeoResults([]);
         }
       });
-    } else {
+    } else if (debouncedQuery.length >= 2) {
       void searchMapPlaces(debouncedQuery, {
         proximity: effectiveCenter ?? coords,
         limit: 6,
@@ -385,7 +434,7 @@ export default function CheckinScreen() {
   }, [debouncedQuery, searching, effectiveCenter, coords]);
 
   useEffect(() => {
-    if (!searching) {
+    if (!searching || debouncedQuery.length < 2) {
       return;
     }
     let cancelled = false;
@@ -421,6 +470,29 @@ export default function CheckinScreen() {
     };
   }, [debouncedQuery, searching, coords]);
 
+  /** Harf harf anlık öneri: ağdaki arama debounce beklerken eldeki yakın
+      mekânlar ve son iç arama sonuçları ada göre süzülür. */
+  const instantVenues = useMemo(() => {
+    if (!searching) {
+      return [];
+    }
+    const seen = new Set<string>();
+    const matched = [...nearby.venues, ...internalResults].filter((v) => {
+      const name = v.name.toLocaleLowerCase('tr');
+      if (!name.includes(needle) || seen.has(v.key)) {
+        return false;
+      }
+      seen.add(v.key);
+      return true;
+    });
+    return matched.sort(
+      (a, b) =>
+        Number(venueLowPriority(a)) - Number(venueLowPriority(b)) ||
+        (a.distanceM >= 0 ? a.distanceM : Number.MAX_SAFE_INTEGER) -
+          (b.distanceM >= 0 ? b.distanceM : Number.MAX_SAFE_INTEGER),
+    );
+  }, [searching, needle, nearby.venues, internalResults]);
+
   const venues = useMemo<NearbyVenue[]>(() => {
     if (!searching) {
       return nearby.venues;
@@ -445,9 +517,95 @@ export default function CheckinScreen() {
       needsImport: true,
       external: item,
     }));
-    const seen = new Set(internalResults.map((v) => v.name.toLocaleLowerCase('tr')));
-    return [...internalResults, ...external.filter((v) => !seen.has(v.name.toLocaleLowerCase('tr')))];
-  }, [searching, nearby.venues, internalResults, externalSearch.items]);
+    const seen = new Set(instantVenues.map((v) => v.name.toLocaleLowerCase('tr')));
+    const merged = [...instantVenues];
+    for (const v of [...internalResults, ...external]) {
+      const name = v.name.toLocaleLowerCase('tr');
+      if (seen.has(name)) {
+        continue;
+      }
+      seen.add(name);
+      merged.push(v);
+    }
+    merged.sort((a, b) => Number(venueLowPriority(a)) - Number(venueLowPriority(b)));
+    return merged;
+  }, [searching, nearby.venues, instantVenues, internalResults, externalSearch.items]);
+
+  /** Öneriler: en yakın mekânlar önce; tek kategorinin (ör. yalnızca
+      eczane kayıtlarının) listeyi doldurmasını çeşitlilik üst sınırıyla
+      engelle — aynı kategoriden en fazla 2 öneri gösterilir. */
+  const suggestedVenues = useMemo(() => {
+    const sorted = [...venues].sort(
+      (a, b) =>
+        Number(venueLowPriority(a)) - Number(venueLowPriority(b)) ||
+        (a.distanceM >= 0 ? a.distanceM : Number.MAX_SAFE_INTEGER) -
+          (b.distanceM >= 0 ? b.distanceM : Number.MAX_SAFE_INTEGER),
+    );
+    const picked: NearbyVenue[] = [];
+    const counts = new Map<string, number>();
+    for (const v of sorted) {
+      const key = v.categoryLabel ?? 'diger';
+      const count = counts.get(key) ?? 0;
+      if (count >= 2 || picked.length >= 6) {
+        continue;
+      }
+      counts.set(key, count + 1);
+      picked.push(v);
+    }
+    // Havuz tek tipse (ör. bölgede gerçekten sadece eczane var) öneriler
+    // boş kalmasın: kalan sıralı kayıtlarla doldurulur.
+    for (const v of sorted) {
+      if (picked.length >= 6) {
+        break;
+      }
+      if (!picked.includes(v)) {
+        picked.push(v);
+      }
+    }
+    return picked;
+  }, [venues]);
+
+  /** Tam liste de tek kategoriyle dolmasın: kategoriler mesafe sırasıyla
+      round-robin dolaşılır; listenin başı çeşitli kalır. */
+  const diverseVenues = useMemo(() => {
+    const sorted = [...venues].sort(
+      (a, b) =>
+        (a.distanceM >= 0 ? a.distanceM : Number.MAX_SAFE_INTEGER) -
+        (b.distanceM >= 0 ? b.distanceM : Number.MAX_SAFE_INTEGER),
+    );
+    const buckets = new Map<string, NearbyVenue[]>();
+    for (const v of sorted) {
+      const key = v.categoryLabel ?? 'diger';
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.push(v);
+      } else {
+        buckets.set(key, [v]);
+      }
+    }
+    const out: NearbyVenue[] = [];
+    const low: NearbyVenue[] = [];
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const [key, bucket] of buckets) {
+        if (VENUE_LOW_RE.test(key)) {
+          continue;
+        }
+        const next = bucket.shift();
+        if (next) {
+          out.push(next);
+          moved = true;
+        }
+      }
+    }
+    for (const [key, bucket] of buckets) {
+      if (VENUE_LOW_RE.test(key)) {
+        low.push(...bucket);
+      }
+    }
+    return [...out, ...low];
+  }, [venues]);
 
   // Hero satırı: geocode ilçesi → şehir → ilk Trabzone mekânının ilçesi.
   const displayDistrict =
@@ -499,6 +657,9 @@ export default function CheckinScreen() {
   const selectVenue = useCallback(
     async (picked: NearbyVenue) => {
       haptics.tap();
+      Keyboard.dismiss();
+      setMapPicked(null);
+      setMapMode(false);
       if (!picked.needsImport && picked.placeId) {
         setVenue({ id: picked.placeId, name: picked.name });
         setStep('compose');
@@ -581,22 +742,94 @@ export default function CheckinScreen() {
     [router, selectVenue],
   );
 
+  const venueMarkerMeta = useCallback(
+    (v: NearbyVenue): { icon: string | null; emoji: string | null } => {
+      const label = (v.categoryLabel ?? '').toLocaleLowerCase('tr');
+      const cat = v.icon
+        ? CHECKIN_VENUE_CATEGORIES.find((c) => c.icon === v.icon)
+        : CHECKIN_VENUE_CATEGORIES.find(
+            (c) => label.includes(c.label.toLocaleLowerCase('tr')) || label.includes(c.key),
+          );
+      return {
+        icon: v.icon ?? cat?.icon ?? null,
+        emoji: cat ? (VENUE_CATEGORY_EMOJI[cat.key] ?? null) : null,
+      };
+    },
+    [],
+  );
+
   const mapMarkers = useMemo<MapPoint[]>(
     () =>
       venues
-        .filter((item) => item.distanceM >= 0)
-        .map((item) => ({
-          id: item.key,
-          kind: 'place' as const,
-          lat: item.lat,
-          lng: item.lng,
-          title: item.name,
-          subtitle: item.categoryLabel,
-          tone: item.activeNow > 0 ? ('success' as const) : ('primary' as const),
-          label: item.activeNow > 0 ? `${item.activeNow} burada` : null,
-          meta: { venue: item },
-        })),
-    [venues],
+        // Eczaneler bu haritada yok; geçerli koordinatı olan tüm mekânlar
+        // (arama sonuçları dahil) pinlenir.
+        .filter(
+          (item) =>
+            !isPharmacyVenue(item) && Number.isFinite(item.lat) && Number.isFinite(item.lng),
+        )
+        .map((item) => {
+          const meta = venueMarkerMeta(item);
+          return {
+            id: item.key,
+            kind: 'place' as const,
+            lat: item.lat,
+            lng: item.lng,
+            title: item.name,
+            subtitle: item.categoryLabel,
+            icon: meta.icon,
+            emoji: meta.emoji,
+            tone: item.activeNow > 0 ? ('success' as const) : ('primary' as const),
+            label: item.activeNow > 0 ? `${item.activeNow} burada` : null,
+            meta: { venue: item },
+          };
+        }),
+    [venues, venueMarkerMeta],
+  );
+
+  // Aktif "Ben buradayım" paylaşımları: Snapchat tarzı avatar pinleri.
+  const checkinMarkers = useMemo<MapPoint[]>(() => {
+    const out: MapPoint[] = [];
+    const seen = new Set<string>();
+    for (const page of nearActivities.data?.pages ?? []) {
+      for (const entry of page.items ?? []) {
+        const { post, activity } = entry;
+        const lat = activity.place_lat;
+        const lng = activity.place_lng;
+        if (seen.has(post.id) || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+          continue;
+        }
+        seen.add(post.id);
+        out.push({
+          id: `checkin:${post.id}`,
+          kind: 'checkin' as const,
+          lat: lat as number,
+          lng: lng as number,
+          title: activity.place_name ?? activity.place_label ?? 'Check-in',
+          subtitle: post.is_mine ? 'Sen buradasın' : `@${post.author_username}`,
+          username: post.author_username,
+          avatarPath: post.author_avatar_path,
+          avatarUrl: mediaPublicUrl('avatar', post.author_avatar_path),
+          emoji: activity.items[0]?.emoji ?? '📍',
+          tone: 'success' as const,
+          meta: { entry },
+        });
+      }
+    }
+    return out;
+  }, [nearActivities.data]);
+
+  const allMapMarkers = useMemo<MapPoint[]>(
+    () => [...mapMarkers, ...checkinMarkers],
+    [mapMarkers, checkinMarkers],
+  );
+
+  const openCheckinPoint = useCallback(
+    (entry: ActivityEntry) => {
+      haptics.tap();
+      router.push(`/post/${entry.post.id}` as never);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
 
   // --- Adım 2: composer ----------------------------------------------------
@@ -605,7 +838,9 @@ export default function CheckinScreen() {
   const [duration, setDuration] = useState<ActivityDuration | 0>(180);
   const [visibility, setVisibility] = useState<'public' | 'followers'>('public');
   const [hideProfile, setHideProfile] = useState(false);
-  const [shareLocation, setShareLocation] = useState(false);
+  // Varsayılan açık: check-in'ler Etkileşim Haritası'na otomatik düşsün.
+  // Composer'daki çip kullanıcıya izni gösterir; X ile paylaşım kapatılabilir.
+  const [shareLocation, setShareLocation] = useState(true);
   const [asset, setAsset] = useState<PickedAsset | null>(null);
   const [assetPoster, setAssetPoster] = useState<{ for: string; uri: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -696,7 +931,19 @@ export default function CheckinScreen() {
           lat = current.coords.latitude;
           lng = current.coords.longitude;
         } catch {
-          // Konum alınamazsa rızasız paylaşılmaz.
+          // İzin hiç istenmemişse bir kez sor; verilmezse rızasız paylaşılmaz.
+          try {
+            const perm = await Location.requestForegroundPermissionsAsync();
+            if (perm.granted) {
+              const current = await Location.getCurrentPositionAsync({
+                accuracy: Location.Accuracy.Balanced,
+              });
+              lat = current.coords.latitude;
+              lng = current.coords.longitude;
+            }
+          } catch {
+            // Konum alınamazsa rızasız paylaşılmaz.
+          }
         }
       }
 
@@ -773,7 +1020,12 @@ export default function CheckinScreen() {
           theme.shadows.xs,
         ]}
       >
-        <View style={[styles.venueThumb, { backgroundColor: theme.colors.primarySoft }]}>
+        <LinearGradient
+          colors={[venueGradient(row.key)[0], venueGradient(row.key)[1]]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.venueThumb}
+        >
           {thumb ? (
             <AppImage
               source={{ uri: thumb }}
@@ -783,12 +1035,12 @@ export default function CheckinScreen() {
             />
           ) : null}
           {importing === row.key ? (
-            <ActivityIndicator size="small" color={theme.colors.primary} />
+            <ActivityIndicator size="small" color="#FFFFFF" />
           ) : !thumb ? (
             <Ionicons
-              name={(row.icon as never) || 'location-outline'}
+              name={(row.icon as never) || 'location'}
               size={20}
-              color={theme.colors.primary}
+              color="#FFFFFF"
             />
           ) : null}
           {row.activeNow > 0 ? (
@@ -798,7 +1050,7 @@ export default function CheckinScreen() {
               </AppText>
             </View>
           ) : null}
-        </View>
+        </LinearGradient>
         <View style={styles.venueText}>
           <View style={styles.venueNameRow}>
             <AppText variant="bodyStrong" numberOfLines={1} style={styles.venueName}>
@@ -918,59 +1170,98 @@ export default function CheckinScreen() {
         </View>
       ) : null}
 
-      {/* Konum hero'su — keşif ekranıyla aynı aurora aile; "Konum ekle"
-          akışında sayfanın ne için olduğu ilk bakışta okunur. */}
-      {view !== 'discover' && !searching && (locationState === 'granted' || searchPoint) ? (
-        <LinearGradient
-          colors={[theme.gradients.aurora[0], theme.gradients.aurora[1]]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={[styles.pickHero, theme.shadows.card]}
-        >
-          <View style={styles.heroBadgeWrap}>
-            <Animated.View
-              style={[
-                styles.heroPulse,
-                {
-                  opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0] }),
-                  transform: [
-                    { scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 2] }) },
-                  ],
-                },
-              ]}
-            />
-            <View style={styles.heroBadge}>
-              <Ionicons name="navigate" size={15} color="#FFFFFF" />
-            </View>
+      {/* Kompakt konum satırı: ilçe · şehir + değiştirme çipi; büyük renkli
+          kart yerine küçük modern alan (spec: konum alanı kompakt olmalı). */}
+      {view !== 'discover' && !searching ? (
+        <View style={styles.locMini}>
+          <View style={[styles.locMiniIcon, { backgroundColor: theme.colors.primarySoft }]}>
+            <Ionicons name="navigate" size={13} color={theme.colors.primary} />
           </View>
-          <View style={styles.heroText}>
-            <AppText variant="bodyStrong" color="#FFFFFF" numberOfLines={1}>
-              {searchPoint
-                ? `${displayDistrict ?? 'Seçtiğin nokta'} civarında arıyorsun`
-                : displayDistrict
-                  ? `${displayDistrict} civarındasın`
-                  : 'Neredesin?'}
+          <View style={styles.flex}>
+            <AppText variant="bodyStrong" numberOfLines={1}>
+              {displayDistrict ?? 'Konum belirleniyor…'}
+              {area?.city ? `, ${area.city}` : ''}
             </AppText>
-            <AppText variant="caption" color="rgba(255,255,255,0.82)" numberOfLines={1}>
+            <AppText variant="caption" color="textTertiary" numberOfLines={1}>
               {[
-                area?.neighborhood,
+                searchPoint ? 'Seçtiğin nokta çevresi' : area?.neighborhood,
                 `${venues.length} mekân`,
-                liveTotal > 0 ? `${liveTotal} kişi şu an aktif` : null,
+                liveTotal > 0 ? `${liveTotal} kişi aktif` : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
             </AppText>
           </View>
-          <Ionicons name="sparkles" size={18} color="rgba(255,255,255,0.75)" />
-        </LinearGradient>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Konumu değiştir"
+            onPress={() => {
+              haptics.tap();
+              setMapMode(true);
+            }}
+            style={({ pressed }) => [
+              styles.locMiniBtn,
+              {
+                backgroundColor: theme.colors.primarySoft,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <AppText variant="caption" color="primaryDeep" style={styles.quickBtnText}>
+              Değiştir
+            </AppText>
+          </Pressable>
+        </View>
       ) : null}
 
-      <TextField
-        placeholder="Mekân veya adres ara…"
-        value={query}
-        onChangeText={setQuery}
-        leftIcon="search-outline"
-      />
+      {/* Arama + kompakt filtre simgesi; mesafe/kategori çipleri açılır
+          filtre kartına taşındı (spec: arama ön planda, filtre isteğe bağlı). */}
+      <View style={styles.searchRowWrap}>
+        <View style={styles.flex}>
+          <TextField
+            placeholder="Mekân veya adres ara…"
+            value={query}
+            onChangeText={setQuery}
+            leftIcon="search-outline"
+          />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Mesafe ve kategori filtreleri"
+          accessibilityState={{ expanded: filtersOpen }}
+          onPress={() => {
+            haptics.tap();
+            setFiltersOpen((v) => !v);
+          }}
+          style={({ pressed }) => [
+            styles.filterBtn,
+            {
+              backgroundColor:
+                filtersOpen || radius !== 3000 || cats.length > 0
+                  ? theme.colors.primarySoft
+                  : theme.colors.surface,
+              borderColor:
+                filtersOpen || radius !== 3000 || cats.length > 0
+                  ? theme.colors.primary
+                  : theme.colors.border,
+              opacity: pressed ? 0.8 : 1,
+            },
+          ]}
+        >
+          <Ionicons
+            name="options-outline"
+            size={18}
+            color={
+              filtersOpen || radius !== 3000 || cats.length > 0
+                ? theme.colors.primary
+                : theme.colors.textSecondary
+            }
+          />
+          {radius !== 3000 || cats.length > 0 ? (
+            <View style={[styles.filterDot, { backgroundColor: theme.colors.primary }]} />
+          ) : null}
+        </Pressable>
+      </View>
 
       {!searching ? (
         <View style={styles.quickRow}>
@@ -1058,8 +1349,16 @@ export default function CheckinScreen() {
         </View>
       ) : null}
 
-      {!searching && locationState === 'granted' ? (
-        <>
+      {!searching && locationState === 'granted' && (view === 'discover' || filtersOpen) ? (
+        <View
+          style={[
+            styles.filterPanel,
+            {
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+            },
+          ]}
+        >
           <View style={styles.meterRow}>
             <AppText variant="caption" color="textTertiary">
               Mesafe
@@ -1144,7 +1443,30 @@ export default function CheckinScreen() {
               </AppText>
             </View>
           </View>
-        </>
+        </View>
+      ) : null}
+
+      {/* Durum satırı filtre paneli kapalıyken de görünür: "N mekân · 3 km". */}
+      {!searching && locationState === 'granted' && view !== 'discover' && !filtersOpen ? (
+        <View style={styles.panelToggle}>
+          <View style={styles.statusLeft}>
+            <View
+              style={[
+                styles.statusDot,
+                {
+                  backgroundColor: nearby.loading
+                    ? theme.colors.warning
+                    : theme.colors.success,
+                },
+              ]}
+            />
+            <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+              {nearby.loading
+                ? 'Çevre taranıyor…'
+                : `Yakınında ${venues.length} mekân${nearby.effectiveRadius ? ` · ${formatDistance(nearby.effectiveRadius)}` : ''}`}
+            </AppText>
+          </View>
+        </View>
       ) : null}
 
           {locationState === 'denied' && !searching ? (
@@ -1165,11 +1487,16 @@ export default function CheckinScreen() {
             <View style={[styles.panelMap, view === 'discover' && styles.panelFull]}>
               <MapCanvas
                 initialCamera={{ lat: effectiveCenter.lat, lng: effectiveCenter.lng, zoom: 15 }}
-                markers={mapMarkers}
+                markers={allMapMarkers}
                 userLocation={coords ?? effectiveCenter}
                 focus={mapFocus}
                 dark={theme.scheme === 'dark'}
                 onMarkerPress={(point) => {
+                  const checkin = (point.meta?.entry as ActivityEntry | undefined) ?? null;
+                  if (checkin) {
+                    openCheckinPoint(checkin);
+                    return;
+                  }
                   const picked = (point.meta?.venue as NearbyVenue | undefined) ?? null;
                   if (picked) {
                     if (view === 'discover') {
@@ -1234,14 +1561,177 @@ export default function CheckinScreen() {
                 </View>
               ) : null}
             </View>
+          ) : view !== 'discover' && !searching && !showAllVenues ? (
+            /* Öneri görünümü: en anlamlı mekânlar dikey kompakt listede;
+               altta "Tüm yakın mekânları gör" tam listeye geçirir. Liste
+               kendi içinde kayar ve sürükleyince klavye kapanır. */
+            <ScrollView
+              style={styles.pickRailWrap}
+              contentContainerStyle={styles.suggestListContent}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+            >
+              {suggestedVenues.length > 0 ? (
+                <>
+                  <View style={styles.suggestList}>
+                    {suggestedVenues.map((item) => (
+                      <View key={item.key}>{renderVenue({ item })}</View>
+                    ))}
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Tüm yakın mekânları gör"
+                    onPress={() => {
+                      haptics.tap();
+                      setShowAllVenues(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.seeAllBtn,
+                      {
+                        backgroundColor: theme.colors.surface,
+                        borderColor: theme.colors.border,
+                        opacity: pressed ? 0.85 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons name="list" size={15} color={theme.colors.primary} />
+                    <AppText variant="bodyStrong" color="primary" style={styles.flex}>
+                      Tüm yakın mekânları gör
+                    </AppText>
+                    <AppText variant="caption" color="textTertiary">
+                      {venues.length}
+                    </AppText>
+                    <Ionicons name="chevron-forward" size={15} color={theme.colors.textTertiary} />
+                  </Pressable>
+                  {effectiveCenter ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Mekânları haritada gör"
+                      onPress={() => {
+                        haptics.tap();
+                        setMapMode(true);
+                      }}
+                      style={({ pressed }) => [
+                        styles.seeAllBtn,
+                        {
+                          backgroundColor: theme.colors.surfaceMuted,
+                          borderColor: theme.colors.border,
+                          opacity: pressed ? 0.85 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="map-outline" size={15} color={theme.colors.textSecondary} />
+                      <AppText variant="bodyStrong" color="textSecondary" style={styles.flex}>
+                        Haritada keşfet
+                      </AppText>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={15}
+                        color={theme.colors.textTertiary}
+                      />
+                    </Pressable>
+                  ) : null}
+                </>
+              ) : locationState === 'loading' ||
+                nearby.loading ||
+                (searching && externalSearch.loading) ? (
+                <View style={styles.skeletonList}>
+                  {[0, 1, 2, 3].map((index) => (
+                    <View key={index} style={styles.skeletonRow}>
+                      <SkeletonBlock
+                        style={[
+                          styles.venueThumb,
+                          { backgroundColor: theme.colors.surfaceMuted },
+                        ]}
+                      />
+                      <View style={styles.skeletonText}>
+                        <SkeletonBlock
+                          style={{
+                            width: '55%',
+                            height: 13,
+                            borderRadius: 6,
+                            backgroundColor: theme.colors.surfaceMuted,
+                          }}
+                        />
+                        <SkeletonBlock
+                          style={{
+                            width: '80%',
+                            height: 10,
+                            borderRadius: 5,
+                            backgroundColor: theme.colors.surfaceMuted,
+                          }}
+                        />
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : locationState === 'granted' || searching ? (
+                <View style={styles.stateBox}>
+                  <Ionicons name="map-outline" size={28} color={theme.colors.textTertiary} />
+                  <AppText variant="body" color="textSecondary" style={styles.stateText}>
+                    {searching
+                      ? 'Aradığın yer Trabzone’da yok mu?'
+                      : 'Bu yarıçapta mekân yok. Yarıçapı büyüt ya da mekân adıyla ara.'}
+                  </AppText>
+                  <Button
+                    label="Yeni Mekân Ekle"
+                    variant="ghost"
+                    leftIcon={
+                      <Ionicons name="add-circle-outline" size={16} color={theme.colors.primary} />
+                    }
+                    onPress={() => setSuggestOpen(true)}
+                  />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Önerilerimi gör"
+                    onPress={() => router.push('/places/my-suggestions' as never)}
+                    hitSlop={6}
+                  >
+                    <AppText variant="caption" color="primary">
+                      Önerilerimi görüntüle
+                    </AppText>
+                  </Pressable>
+                </View>
+              ) : null}
+              <AppText variant="caption" color="textTertiary" align="center">
+                Mekân bulamadın mı? Paneli kapatıp konumsuz da paylaşabilirsin.
+              </AppText>
+            </ScrollView>
           ) : (
             <ScrollView
               style={[styles.panelListBox, view === 'discover' && styles.panelFull]}
               nestedScrollEnabled
               contentContainerStyle={styles.panelList}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
             >
-              {venues.map((item) => (
+              {/* "Tümünü gör" açıkken önerilere dönüş satırı. */}
+              {view !== 'discover' && !searching && showAllVenues ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Önerilere dön"
+                  onPress={() => {
+                    haptics.tap();
+                    setShowAllVenues(false);
+                  }}
+                  style={({ pressed }) => [
+                    styles.seeAllBtn,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.border,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Ionicons name="sparkles-outline" size={15} color={theme.colors.primary} />
+                  <AppText variant="bodyStrong" color="primary" style={styles.flex}>
+                    Önerilere dön
+                  </AppText>
+                  <Ionicons name="chevron-back" size={15} color={theme.colors.textTertiary} />
+                </Pressable>
+              ) : null}
+              {(searching || view === 'discover' ? venues : diverseVenues).map((item) => (
                 <View key={item.key}>{renderVenue({ item })}</View>
               ))}
               {venues.length === 0 ? (
@@ -1271,17 +1761,27 @@ export default function CheckinScreen() {
                       <Ionicons name="map-outline" size={28} color={theme.colors.textTertiary} />
                       <AppText variant="body" color="textSecondary" style={styles.stateText}>
                         {searching
-                          ? 'Bu isimde mekân bulunamadı — yazdıkça yeniden aranır.'
+                          ? 'Aradığın yer Trabzone’da yok mu?'
                           : 'Bu yarıçapta mekân yok. Yarıçapı büyüt ya da mekân adıyla ara.'}
                       </AppText>
                       <Button
-                        label="Mekân öner"
+                        label="Yeni Mekân Ekle"
                         variant="ghost"
                         leftIcon={
                           <Ionicons name="add-circle-outline" size={16} color={theme.colors.primary} />
                         }
                         onPress={() => setSuggestOpen(true)}
                       />
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Önerilerimi gör"
+                        onPress={() => router.push('/places/my-suggestions' as never)}
+                        hitSlop={6}
+                      >
+                        <AppText variant="caption" color="primary">
+                          Önerilerimi görüntüle
+                        </AppText>
+                      </Pressable>
                     </View>
                   ) : null}
                 </View>
@@ -1349,11 +1849,16 @@ export default function CheckinScreen() {
             },
           ]}
         >
-          <View style={[styles.railThumb, { backgroundColor: theme.colors.primarySoft }]}>
+          <LinearGradient
+            colors={[venueGradient(v.id)[0], venueGradient(v.id)[1]]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.railThumb}
+          >
             {cover ? (
               <AppImage source={{ uri: cover }} style={StyleSheet.absoluteFill} contentFit="cover" recycleKey={v.id} />
             ) : (
-              <Ionicons name={(v.icon as never) || 'business-outline'} size={22} color={theme.colors.primary} />
+              <Ionicons name={(v.icon as never) || 'business'} size={22} color="#FFFFFF" />
             )}
             {v.active_now > 0 ? (
               <View style={[styles.railLive, { backgroundColor: theme.colors.success }]}>
@@ -1362,7 +1867,7 @@ export default function CheckinScreen() {
                 </AppText>
               </View>
             ) : null}
-          </View>
+          </LinearGradient>
           <View style={styles.railBody}>
             <AppText variant="bodyStrong" numberOfLines={1}>
               {v.name}
@@ -1463,7 +1968,12 @@ export default function CheckinScreen() {
             },
           ]}
         >
-          <View style={[styles.nearThumb, { backgroundColor: theme.colors.primarySoft }]}>
+          <LinearGradient
+            colors={[venueGradient(v.key)[0], venueGradient(v.key)[1]]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.nearThumb}
+          >
             {thumb ? (
               <AppImage
                 source={{ uri: thumb }}
@@ -1473,9 +1983,9 @@ export default function CheckinScreen() {
               />
             ) : (
               <Ionicons
-                name={(v.icon as never) || 'location-outline'}
+                name={(v.icon as never) || 'location'}
                 size={22}
-                color={theme.colors.primary}
+                color="#FFFFFF"
               />
             )}
             {v.activeNow > 0 ? (
@@ -1490,7 +2000,7 @@ export default function CheckinScreen() {
                 <ActivityIndicator size="small" color="#FFFFFF" />
               </View>
             ) : null}
-          </View>
+          </LinearGradient>
           <View style={styles.nearBody}>
             <View style={styles.venueNameRow}>
               <AppText variant="bodyStrong" numberOfLines={1} style={styles.venueName}>
@@ -1592,23 +2102,28 @@ export default function CheckinScreen() {
     // ve konum kontrolleri haritanın üstüne yüzen kartlar olarak biner.
     if (discoverTab === 'map') {
       // "Şu an burada" hızlı filtresi: pinleri ve alt listeyi birlikte daraltır.
+      // Eczaneler bu haritada yok — nöbetçi eczane özelliğinin kendi haritası var.
+      const socialVenues = venues.filter((item) => !isPharmacyVenue(item));
       const mapVenues = mapActiveOnly
-        ? venues.filter((item) => item.activeNow > 0)
-        : venues;
-      const activeCount = venues.filter((item) => item.activeNow > 0).length;
-      const mapScreenMarkers: MapPoint[] = (searching ? venues : mapVenues)
-        .filter((item) => item.distanceM >= 0)
-        .map((item) => ({
+        ? socialVenues.filter((item) => item.activeNow > 0)
+        : socialVenues;
+      const activeCount = socialVenues.filter((item) => item.activeNow > 0).length;
+      const mapScreenMarkers: MapPoint[] = [
+        ...(searching ? socialVenues : mapVenues)
+          .filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lng))
+          .map((item) => ({
           id: item.key,
           kind: 'place' as const,
           lat: item.lat,
           lng: item.lng,
           title: item.name,
           subtitle: item.categoryLabel,
-          tone: item.activeNow > 0 ? ('success' as const) : ('primary' as const),
-          label: item.activeNow > 0 ? `${item.activeNow} burada` : null,
-          meta: { venue: item },
-        }));
+            tone: item.activeNow > 0 ? ('success' as const) : ('primary' as const),
+            label: item.activeNow > 0 ? `${item.activeNow} burada` : null,
+            meta: { venue: item },
+          })),
+        ...checkinMarkers,
+      ];
       return (
         <View style={styles.mapScreen}>
           {effectiveCenter ? (
@@ -1619,6 +2134,11 @@ export default function CheckinScreen() {
               focus={mapFocus}
               dark={theme.scheme === 'dark'}
               onMarkerPress={(point) => {
+                const checkin = (point.meta?.entry as ActivityEntry | undefined) ?? null;
+                if (checkin) {
+                  openCheckinPoint(checkin);
+                  return;
+                }
                 const picked = (point.meta?.venue as NearbyVenue | undefined) ?? null;
                 if (picked) {
                   void openVenueFromMap(picked);
@@ -2516,10 +3036,10 @@ export default function CheckinScreen() {
               <View style={styles.stateBox}>
                 <Ionicons name="map-outline" size={26} color={theme.colors.textTertiary} />
                 <AppText variant="body" color="textSecondary" style={styles.stateText}>
-                  Bu yarıçapta mekân yok. Yarıçapı büyüt ya da mekân adıyla ara.
+                  Aradığın yer Trabzone’da yok mu?
                 </AppText>
                 <Button
-                  label="Mekân öner"
+                  label="Yeni Mekân Ekle"
                   variant="ghost"
                   leftIcon={
                     <Ionicons
@@ -2530,6 +3050,16 @@ export default function CheckinScreen() {
                   }
                   onPress={() => setSuggestOpen(true)}
                 />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Önerilerimi gör"
+                  onPress={() => router.push('/places/my-suggestions' as never)}
+                  hitSlop={6}
+                >
+                  <AppText variant="caption" color="primary">
+                    Önerilerimi görüntüle
+                  </AppText>
+                </Pressable>
               </View>
             ) : null}
 
@@ -2640,14 +3170,213 @@ export default function CheckinScreen() {
   // Mekân seçim paneli kendi içinde tam boyutlanır: başlık sabit, liste
   // panelin kalanını doldurur ve içeride kayar (iç içe scroll yok).
   if (step === 'venue') {
+    const mapFull = mapMode && effectiveCenter;
     return (
       <Screen>
         <ScreenHeader
           title="Ben Buradayım"
-          subtitle="Bulunduğun mekânı seç"
-          onBack={() => setStep('compose')}
+          subtitle={mapFull ? 'Haritadan mekân seç' : 'Bulunduğun mekânı seç'}
+          onBack={() => {
+            if (mapFull) {
+              // Haritadan seçim yapmadan çıkış: listeye geri döner.
+              setMapMode(false);
+              setMapPicked(null);
+            } else {
+              setStep('compose');
+            }
+          }}
         />
-        <View style={styles.venueHost}>{venuePicker}</View>
+        {mapFull ? (
+          /* Tam ekran harita: mekân işaretlerine dokununca altta seçim
+             kartı açılır; üst geri tuşu seçim yapmadan çıkar. */
+          <View style={styles.fullMap}>
+            <MapCanvas
+              initialCamera={{ lat: effectiveCenter.lat, lng: effectiveCenter.lng, zoom: 15 }}
+              markers={allMapMarkers}
+              userLocation={coords ?? effectiveCenter}
+              focus={mapFocus}
+              dark={theme.scheme === 'dark'}
+              onMarkerPress={(point) => {
+                const checkin = (point.meta?.entry as ActivityEntry | undefined) ?? null;
+                if (checkin) {
+                  openCheckinPoint(checkin);
+                  return;
+                }
+                const picked = (point.meta?.venue as NearbyVenue | undefined) ?? null;
+                setMapPicked(picked);
+              }}
+              onCameraChange={handleCameraChange}
+            />
+            {cameraMoved ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Bu alanda ara"
+                onPress={searchThisArea}
+                style={({ pressed }) => [
+                  styles.areaPill,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                ]}
+              >
+                <Ionicons name="search" size={13} color={theme.colors.primary} />
+                <AppText variant="caption" color="primary">
+                  Bu alanda ara
+                </AppText>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Listeye dön"
+              onPress={() => {
+                haptics.tap();
+                setMapMode(false);
+                setMapPicked(null);
+              }}
+              style={({ pressed }) => [
+                styles.mapBackFab,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="list" size={17} color={theme.colors.primary} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Konumuma git"
+              onPress={() => void locateMe()}
+              style={({ pressed }) => [
+                styles.locateFab,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor: theme.colors.border,
+                  opacity: pressed ? 0.85 : 1,
+                },
+              ]}
+            >
+              <Ionicons name="locate" size={18} color={theme.colors.primary} />
+            </Pressable>
+            {!searching && nearby.loading ? (
+              <View
+                style={[
+                  styles.mapScanning,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+                pointerEvents="none"
+              >
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+                <AppText variant="caption" color="textSecondary">
+                  Çevre taranıyor…
+                </AppText>
+              </View>
+            ) : null}
+            {mapPicked ? (
+              /* Marker seçimi: kompakt alt kart — bilgi + check-in + kapat. */
+              <View
+                style={[
+                  styles.mapPickCard,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                  },
+                  theme.shadows.card,
+                ]}
+              >
+                <LinearGradient
+                  colors={[venueGradient(mapPicked.key)[0], venueGradient(mapPicked.key)[1]]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.venueThumb}
+                >
+                  {(() => {
+                    const thumb = mapPicked.coverPath
+                      ? publicMediaUrl('place-media', mapPicked.coverPath)
+                      : null;
+                    return thumb ? (
+                      <UIImage
+                        source={{ uri: thumb }}
+                        style={StyleSheet.absoluteFill}
+                        contentFit="cover"
+                        recycleKey={mapPicked.key}
+                      />
+                    ) : (
+                      <Ionicons
+                        name={(mapPicked.icon as never) || 'location'}
+                        size={20}
+                        color="#FFFFFF"
+                      />
+                    );
+                  })()}
+                </LinearGradient>
+                <View style={styles.flex}>
+                  <AppText variant="bodyStrong" numberOfLines={1}>
+                    {mapPicked.name}
+                  </AppText>
+                  <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                    {[
+                      mapPicked.categoryLabel,
+                      mapPicked.district,
+                      mapPicked.distanceM >= 0 ? formatDistance(mapPicked.distanceM) : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </AppText>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${mapPicked.name} mekânını seç`}
+                  onPress={() => void selectVenue(mapPicked)}
+                  style={({ pressed }) => [
+                    styles.checkinCta,
+                    { backgroundColor: theme.colors.primary, opacity: pressed ? 0.8 : 1 },
+                  ]}
+                >
+                  <Ionicons name="location" size={11} color={theme.colors.onPrimary} />
+                  <AppText variant="caption" color="#FFFFFF" style={styles.checkinCtaText}>
+                    Check-in
+                  </AppText>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Seçimi kapat"
+                  hitSlop={8}
+                  onPress={() => setMapPicked(null)}
+                >
+                  <Ionicons name="close" size={18} color={theme.colors.textTertiary} />
+                </Pressable>
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.mapHintPill,
+                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+                ]}
+                pointerEvents="none"
+              >
+                <Ionicons name="hand-left-outline" size={13} color={theme.colors.textSecondary} />
+                <AppText variant="caption" color="textSecondary">
+                  Bir mekân işaretine dokun — seçmeden çıkmak için sol üstteki geri.
+                </AppText>
+              </View>
+            )}
+          </View>
+        ) : (
+          /* Klavye açıkken liste sonuçların altında kalmaz; panel daralır. */
+          <KeyboardAvoidingView
+            style={styles.venueHost}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            {venuePicker}
+          </KeyboardAvoidingView>
+        )}
         {suggestModal}
       </Screen>
     );
@@ -3195,14 +3924,65 @@ const styles = StyleSheet.create({
 
   searchBox: { paddingHorizontal: 20, paddingBottom: 10 },
   venuePanel: { flex: 1, gap: 10 },
-  pickHero: {
+  locMini: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 15,
-    paddingVertical: 13,
-    borderRadius: 18,
+    gap: 9,
+    paddingVertical: 2,
+    paddingHorizontal: 2,
   },
+  locMiniIcon: {
+    width: 26,
+    height: 26,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locMiniBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  searchRowWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  flex: { flex: 1 },
+  filterBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterDot: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  filterPanel: {
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 10,
+    gap: 8,
+  },
+  seeAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  pickRailWrap: { flex: 1 },
+  suggestListContent: { gap: 10, paddingBottom: 8 },
+  suggestList: { gap: 8 },
   panelHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3240,6 +4020,44 @@ const styles = StyleSheet.create({
   // Harita görünümü panelin kalan alanını doldurur; liste ile aynı
   // flex davranışı sayesinde küçük bir kutu gibi kalmaz.
   panelMap: { flex: 1, minHeight: 280, borderRadius: 14, overflow: 'hidden' },
+  fullMap: { flex: 1 },
+  mapBackFab: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mapPickCard: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 10,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  mapHintPill: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    bottom: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   chips: { paddingHorizontal: 20, gap: 8, paddingBottom: 8 },
   chip: {
     paddingHorizontal: 13,

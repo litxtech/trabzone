@@ -24,7 +24,8 @@ export type NotificationKind =
   | 'community'
   | 'community_post'
   | 'konsey_join'
-  | 'konsey_hot';
+  | 'konsey_hot'
+  | 'help';
 
 export type AppNotification = {
   id: string;

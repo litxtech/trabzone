@@ -15,7 +15,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
 
-const SHARE_MESSAGE =
+export const SHARE_MESSAGE =
   'Trabzon ve Karadeniz artık cebinde!\n\n' +
   'Trabzone ile şehrindeki gelişmeleri takip et, paylaşım yap, yeni insanlarla ' +
   "tanış ve Karadeniz'in gündeminden haberdar ol.\n\n" +
@@ -26,7 +26,7 @@ const SHARE_MESSAGE =
  * Android → Google Play, web/diğer → site ana sayfası. `drawer.menu`
  * ayarında `invite` öğesine URL girilirse o bağlantı baskın olur.
  */
-const DEFAULT_SHARE_URL = Platform.select({
+export const DEFAULT_SHARE_URL = Platform.select({
   ios: APP_STORE_URL,
   android: PLAY_STORE_URL,
   default: `${siteBase()}/`,
@@ -106,6 +106,7 @@ type StoreCardProps = {
   /** Logo chip zemini; marka zemininden bağımsız kalır (App Store siyah). */
   logoBackground: string;
   accessibilityLabel: string;
+  onClose?: (href?: string) => void;
 };
 
 function StoreCard({
@@ -115,6 +116,7 @@ function StoreCard({
   logo,
   logoBackground,
   accessibilityLabel,
+  onClose,
 }: StoreCardProps) {
   const { theme } = useTheme();
 
@@ -123,7 +125,8 @@ function StoreCard({
     // Mağaza bağlantıları sisteme verilir: iOS App Store uygulaması,
     // Android Play Store uygulaması açılır; web'de yeni sekme.
     void Linking.openURL(url).catch(() => undefined);
-  }, [url]);
+    onClose?.();
+  }, [onClose, url]);
 
   return (
     <Pressable
@@ -159,7 +162,13 @@ function StoreCard({
   );
 }
 
-function ShareCard({ item }: { item: DrawerItem }) {
+function ShareCard({
+  item,
+  onClose,
+}: {
+  item: DrawerItem;
+  onClose?: (href?: string) => void;
+}) {
   const { theme } = useTheme();
   // Native paylaşım sayfası açıkken ikinci bir tanesinin açılmasını engeller.
   const shareOpen = useRef(false);
@@ -178,7 +187,8 @@ function ShareCard({ item }: { item: DrawerItem }) {
     }).finally(() => {
       shareOpen.current = false;
     });
-  }, [url]);
+    onClose?.();
+  }, [onClose, url]);
 
   return (
     <Pressable
@@ -213,7 +223,13 @@ function ShareCard({ item }: { item: DrawerItem }) {
 }
 
 /** Vitrindeki uygulama içi bağlantı kartı (link tipi öğe). */
-function InternalCard({ item }: { item: DrawerItem }) {
+function InternalCard({
+  item,
+  onClose,
+}: {
+  item: DrawerItem;
+  onClose?: (href?: string) => void;
+}) {
   const { theme } = useTheme();
   const router = useRouter();
   return (
@@ -222,7 +238,10 @@ function InternalCard({ item }: { item: DrawerItem }) {
       accessibilityLabel={item.label ?? item.id}
       onPress={() => {
         haptics.tap();
-        if (item.href) router.push(item.href as never);
+        if (item.href) {
+          router.push(item.href as never);
+          onClose?.(item.href);
+        }
       }}
       style={({ pressed }) => [
         styles.card,
@@ -268,10 +287,12 @@ export function DrawerStoreSection({
   title,
   subtitle,
   items,
+  onClose,
 }: {
   title: string;
   subtitle?: string;
   items: DrawerItem[];
+  onClose?: (href?: string) => void;
 }) {
   if (items.length === 0) {
     return null;
@@ -290,7 +311,7 @@ export function DrawerStoreSection({
       <View style={styles.cards}>
         {items.map((item) => {
           if (item.type === 'share') {
-            return <ShareCard key={item.id} item={item} />;
+            return <ShareCard key={item.id} item={item} onClose={onClose} />;
           }
           if (item.id === 'store-apple') {
             return (
@@ -302,6 +323,7 @@ export function DrawerStoreSection({
                 logo={<AppleMark size={21} />}
                 logoBackground="#000000"
                 accessibilityLabel="App Store'da Trabzone"
+                onClose={onClose}
               />
             );
           }
@@ -315,13 +337,14 @@ export function DrawerStoreSection({
                 logo={<PlayMark size={20} />}
                 logoBackground="#FFFFFF"
                 accessibilityLabel="Google Play'de Trabzone"
+                onClose={onClose}
               />
             );
           }
           if (item.type === 'link') {
             // Yönetici vitrine iç bağlantı taşıyabilir — kart uygulama
             // içi rotaya gider.
-            return <InternalCard key={item.id} item={item} />;
+            return <InternalCard key={item.id} item={item} onClose={onClose} />;
           }
           // Yönetici vitrine yeni bir mağaza kartı eklerse genel görünümle
           // çizilir; simge Ionicons adından gelir.
@@ -334,6 +357,7 @@ export function DrawerStoreSection({
               logo={<Ionicons name="link-outline" size={18} color="#FFFFFF" />}
               logoBackground="#3B4C68"
               accessibilityLabel={item.label ?? item.id}
+              onClose={onClose}
             />
           );
         })}

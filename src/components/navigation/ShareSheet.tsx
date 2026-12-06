@@ -23,7 +23,9 @@ type ActionKey =
   | 'video'
   | 'reel'
   | 'story'
-  | 'listing';
+  | 'listing'
+  | 'poll'
+  | 'caps';
 
 /** Üstteki iki büyük gradient kart. */
 const HERO_ACTIONS: {
@@ -58,7 +60,9 @@ const TILE_ACTIONS: {
   { key: 'reel', icon: 'play-circle-outline', title: 'Reels', tone: '#EC4899' },
   { key: 'story', icon: 'aperture-outline', title: 'Hikâye', tone: '#F59E0B' },
   { key: 'live', icon: 'radio-outline', title: 'Anlık Haber', tone: '#EF4444' },
+  { key: 'poll', icon: 'stats-chart-outline', title: 'Anket', tone: '#0EA5E9' },
   { key: 'listing', icon: 'storefront-outline', title: 'İlan', tone: '#10B981' },
+  { key: 'caps', icon: 'happy-outline', title: 'Caps', tone: '#F97316' },
 ];
 
 export function ShareSheet({ visible, onClose }: Props) {
@@ -115,7 +119,7 @@ export function ShareSheet({ visible, onClose }: Props) {
         return;
       }
       const routes: Record<
-        'post' | 'activity' | 'live' | 'reel' | 'story' | 'listing',
+        'post' | 'activity' | 'live' | 'reel' | 'story' | 'listing' | 'poll' | 'caps',
         string
       > = {
         post: '/compose/post',
@@ -124,6 +128,8 @@ export function ShareSheet({ visible, onClose }: Props) {
         reel: '/compose/reel',
         story: '/compose/story-camera',
         listing: '/marketplace/create',
+        poll: '/polls/compose',
+        caps: '/caps/create',
       };
       // Modal kapanmadan yeni ekrani itmek iOS'ta cakismaya yol acar.
       setTimeout(() => router.push(routes[key] as never), 140);

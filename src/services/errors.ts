@@ -18,6 +18,7 @@ export type AppErrorCode =
   | 'oauth_cancelled'
   | 'oauth_unavailable'
   | 'subscription_required'
+  | 'message_daily_limit'
   | 'cancelled'
   | 'unknown';
 
@@ -45,6 +46,8 @@ const MESSAGES: Record<AppErrorCode, string> = {
   oauth_unavailable: 'Sosyal giriş henüz yapılandırılmadı. E-posta ile devam edebilirsin.',
   subscription_required:
     'Bu özellik için abonelik gerekiyor. Abonelik ekranından devam edebilirsin.',
+  message_daily_limit:
+    'Günlük 100 mesaj hakkın doldu. Sınırsız mesaj için Destekçi aboneliğini başlatabilirsin.',
   cancelled: 'İşlem iptal edildi.',
   unknown: 'Bir şeyler ters gitti. Tekrar dene.',
 };

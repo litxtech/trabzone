@@ -97,7 +97,7 @@ export function ActiveCallProvider({ children }: PropsWithChildren) {
       allowsRecording: false,
       shouldPlayInBackground: false,
       shouldRouteThroughEarpiece: false,
-    });
+    }).catch(() => undefined);
   }, [ringing]);
 
   useEffect(() => {

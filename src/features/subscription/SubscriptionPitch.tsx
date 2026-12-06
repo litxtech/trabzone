@@ -8,26 +8,9 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from '@/utils/router';
 
 import { buySupporterSubscription, fetchSupporterProduct } from './iap';
+import { useSubscriptionContent } from './subscription-content';
 import { useSubscriptionStore } from './subscription-store';
-import {
-  SUPPORTER_PRICE_LABEL,
-  SUPPORTER_PRICE_PER_MONTH,
-  type SupporterStatus,
-} from './types';
-
-const BENEFITS: {
-  icon: React.ComponentProps<typeof Ionicons>['name'];
-  title: string;
-  text: string;
-  tint: string;
-}[] = [
-  { icon: 'chatbubbles', title: 'Tüm sosyal özellikler', text: 'Mesaj, paylaşım ve yorum — hepsi açık', tint: '#4169F5' },
-  { icon: 'mail', title: 'Özel mesajlaşma', text: 'İstediğin herkesle birebir sohbet', tint: '#0EA5E9' },
-  { icon: 'call', title: 'Sesli ve görüntülü arama', text: 'İnternet üzerinden ücretsiz ara', tint: '#16A34A' },
-  { icon: 'megaphone', title: 'Gönderi paylaşma ve yorum', text: 'Şehrin gündemine sen de katıl', tint: '#F59E0B' },
-  { icon: 'people', title: 'Topluluklarda etkileşim', text: 'Gruplara katıl, yazış, tanış', tint: '#8057F4' },
-  { icon: 'heart', title: 'Destekçi rozeti', text: 'Profilinde özel destekçi işareti', tint: '#E5484D' },
-];
+import { type SupporterStatus } from './types';
 
 function formatDateTr(iso: string | null): string {
   if (!iso) {
@@ -42,24 +25,30 @@ function formatDateTr(iso: string | null): string {
 
 function StatusLine({ status }: { status: SupporterStatus }) {
   const { theme } = useTheme();
+  const content = useSubscriptionContent();
   const rows: { label: string; value: string }[] = [];
-  if (status.trial_started_at) {
-    rows.push({ label: 'Deneme başlangıcı', value: formatDateTr(status.trial_started_at) });
-  }
-  if (status.trial_ends_at) {
-    rows.push({ label: 'Deneme bitişi', value: formatDateTr(status.trial_ends_at) });
-  }
   if (status.subscription?.started_at) {
     rows.push({
       label: 'Abonelik başlangıcı',
       value: formatDateTr(status.subscription.started_at),
     });
   }
-  const periodEnd = status.subscription?.current_period_end ?? status.supporter_expires_at;
+  // Kullanım hakkı döneminde deneme bitişi okunur; abone olununca yalnızca
+  // mağaza aboneliğinin tarihleri gösterilir (hak satırı gizlenir).
+  const periodEnd = status.is_trial
+    ? (status.trial_ends_at ?? status.supporter_expires_at)
+    : (status.subscription?.current_period_end ?? status.supporter_expires_at);
+  if (status.is_trial && status.trial_started_at) {
+    rows.push({
+      label: 'Kullanım hakkı başlangıcı',
+      value: formatDateTr(status.trial_started_at),
+    });
+  }
   if (periodEnd) {
     rows.push({
-      label:
-        status.subscription?.auto_renew === false || status.status === 'canceled'
+      label: status.is_trial
+        ? 'Kullanım hakkı bitişi'
+        : status.subscription?.auto_renew === false || status.status === 'canceled'
           ? 'Abonelik bitişi'
           : 'Sonraki yenileme',
       value: formatDateTr(periodEnd),
@@ -70,6 +59,13 @@ function StatusLine({ status }: { status: SupporterStatus }) {
   }
   return (
     <Card style={styles.statusCard}>
+      {status.is_trial ? (
+        <AppText variant="caption" color="primaryDeep" style={styles.statusNote}>
+          {periodEnd
+            ? content.usageNote.replace('{date}', formatDateTr(periodEnd))
+            : 'Süre dolmadan Destekçi aboneliğinizi almayı unutmayın.'}
+        </AppText>
+      ) : null}
       {rows.map((row) => (
         <View key={row.label} style={styles.statusRow}>
           <AppText variant="caption" color="textSecondary">
@@ -83,18 +79,14 @@ function StatusLine({ status }: { status: SupporterStatus }) {
         <AppText variant="caption" color="textSecondary">
           Abonelik fiyatı
         </AppText>
-        <AppText variant="bodyStrong">{SUPPORTER_PRICE_PER_MONTH}</AppText>
+        <AppText variant="bodyStrong">{`${content.priceLabel}/ay`}</AppText>
       </View>
       <View style={styles.statusRow}>
         <AppText variant="caption" color="textSecondary">
           Destekçi rozeti
         </AppText>
         <AppText variant="bodyStrong" color={status.is_supporter ? 'primaryDeep' : 'textTertiary'}>
-          {status.is_supporter
-            ? status.is_trial
-              ? 'Aktif (deneme)'
-              : 'Aktif'
-            : 'Pasif'}
+          {status.is_supporter ? 'Aktif' : 'Pasif'}
         </AppText>
       </View>
     </Card>
@@ -106,7 +98,7 @@ export function SubscriptionPitch({
   onClose,
   onManage,
 }: {
-  /** 'expired': deneme/üyelik bitiş ekranı metni. */
+  /** 'expired': üyelik bitiş ekranı metni. */
   variant?: 'pitch' | 'expired';
   onClose?: () => void;
   onManage?: () => void;
@@ -115,7 +107,10 @@ export function SubscriptionPitch({
   const router = useRouter();
   const status = useSubscriptionStore((s) => s.status);
   const refresh = useSubscriptionStore((s) => s.refresh);
-  const [price, setPrice] = useState(SUPPORTER_PRICE_LABEL);
+  // Metinler, fiyat ve hak listesi admin panelinden (`subscription.*`
+  // app_settings) düzenlenir; mağaza fiyatı gelirse o gösterilir.
+  const content = useSubscriptionContent();
+  const [storePrice, setStorePrice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -124,15 +119,16 @@ export function SubscriptionPitch({
     void refresh();
     void fetchSupporterProduct().then((result) => {
       if (result.ok) {
-        setPrice(result.data.displayPrice);
+        setStorePrice(result.data.displayPrice);
       }
     });
   }, [refresh]);
 
+  const price = storePrice ?? content.priceLabel;
+
   const entitled = Boolean(status?.is_supporter);
-  // Deneme üyesi de aboneliği şimdiden başlatabilmeli.
-  const isTrial = Boolean(status?.is_trial);
-  const canPurchase = !entitled || isTrial;
+  // Kullanım hakkı aktifken de kullanıcı dilediği an abonelik alabilir.
+  const canPurchase = !entitled || Boolean(status?.is_trial);
   // 'expired' metni yalnızca daha önce deneme/aboneliği olanlara gösterilir;
   // hiç aboneliği olmamış kullanıcıya "süreniz doldu" denmez.
   const hadEntitlement = Boolean(
@@ -158,7 +154,7 @@ export function SubscriptionPitch({
     {
       icon: 'checkmark-circle',
       title: 'Bugün',
-      text: `Tüm özellikler anında açılır; ilk ödeme ${price} alınır.`,
+      text: `Destekçi özellikleri anında açılır; ilk ödeme ${price} alınır.`,
       tint: '#16A34A',
     },
     {
@@ -268,7 +264,7 @@ export function SubscriptionPitch({
 
           <View style={styles.benefitsList}>
             <AppText variant="title">Neler dahil</AppText>
-            {BENEFITS.map((benefit, index) => (
+            {content.benefits.map((benefit, index) => (
               <View
                 key={benefit.title}
                 style={[
@@ -312,14 +308,10 @@ export function SubscriptionPitch({
             <Ionicons name="heart" size={24} color="#FFFFFF" />
           </View>
           <AppText variant="h2" color="#FFFFFF" align="center">
-            {isExpiredVariant
-              ? 'Aboneliğiniz sona erdi.'
-              : 'Şehrimizin platformu, birlikte büyüyelim!'}
+            {isExpiredVariant ? content.heroExpiredTitle : content.heroTitle}
           </AppText>
           <AppText variant="body" color="rgba(255,255,255,0.82)" align="center" style={styles.heroText}>
-            {isExpiredVariant
-              ? 'Mesajlaşma, arama, paylaşım ve yorum gibi özellikleri kullanmaya devam etmek için aboneliğinizi başlatabilirsiniz.'
-              : 'Trabzone’un tüm özelliklerini kullanmak ve platformun gelişimine katkıda bulunmak için abonelik.'}
+            {isExpiredVariant ? content.heroExpiredText : content.heroText}
           </AppText>
         </ExpoLinearGradient>
       </View>
@@ -434,6 +426,7 @@ const styles = StyleSheet.create({
   },
   benefitTexts: { flex: 1, gap: 1 },
   statusCard: { gap: 8 },
+  statusNote: { lineHeight: 17, paddingBottom: 2 },
   statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   statusDivider: { height: StyleSheet.hairlineWidth, marginVertical: 2 },
   planCard: { gap: 14 },

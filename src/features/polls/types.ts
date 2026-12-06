@@ -26,11 +26,32 @@ export type Poll = {
   allow_change: boolean;
   results_visibility: 'always' | 'after_vote' | 'after_close';
   total_votes: number;
+  created_by: string;
   created_by_name: string | null;
+  created_by_username: string | null;
   created_at: string;
   closed_at: string | null;
   end_reason: string | null;
   my_vote: string | null;
+  is_mine: boolean;
   results_visible: boolean;
   options: PollOption[];
+};
+
+/** Anket sahibinin istatistik ekranında gördüğü oy veren satırı. */
+export type PollVoter = {
+  user_id: string;
+  username: string;
+  display_name: string;
+  avatar_path: string | null;
+  is_verified: boolean;
+  option_id: string;
+  option_label: string;
+  voted_at: string;
+};
+
+export type PollVoters = {
+  poll_id: string;
+  total_votes: number;
+  voters: PollVoter[];
 };

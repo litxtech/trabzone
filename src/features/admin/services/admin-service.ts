@@ -14,6 +14,7 @@ import type {
   AdminUser,
   AdminUserDetail,
   AdminUserSession,
+  AdminFeatureBan,
   AdminOverview,
   Announcement,
   AnnouncementList,
@@ -28,6 +29,7 @@ import type {
   ContentComment,
   ContentKind,
   ContentPost,
+  FeatureBanFilters,
   FeatureFlagsResponse,
   FinanceOverview,
   FinanceTransaction,
@@ -65,6 +67,7 @@ export const adminKeys = {
   overview: (range: { from: string; to: string }) => ['admin', 'overview', range] as const,
   users: (filters: UserFilters) => ['admin', 'users', filters] as const,
   user: (id: string) => ['admin', 'user', id] as const,
+  featureBans: (filters: FeatureBanFilters) => ['admin', 'feature-bans', filters] as const,
   posts: (params: unknown) => ['admin', 'posts', params] as const,
   reels: (params: unknown) => ['admin', 'reels', params] as const,
   stories: (params: unknown) => ['admin', 'stories', params] as const,
@@ -234,6 +237,41 @@ export const userAction = (
     p_action: action,
     p_reason: reason,
     p_days: days,
+  });
+
+// ---------------------------------------------------------------------------
+// Feature bans (check-in guard etc.)
+// ---------------------------------------------------------------------------
+
+export const fetchFeatureBans = (filters: FeatureBanFilters) =>
+  rpc<Paged<AdminFeatureBan>>('admin_feature_bans_list', {
+    p_user_id: filters.userId ?? null,
+    p_status: filters.status ?? 'all',
+    p_limit: filters.limit ?? 50,
+    p_offset: filters.offset ?? 0,
+  });
+
+export const featureBanLift = (banId: string, note: string | null = null) =>
+  rpc<Record<string, unknown>>('admin_feature_ban_lift', {
+    p_ban_id: banId,
+    p_note: note,
+  });
+
+export const featureBanCreate = (input: {
+  userId: string;
+  feature?: string;
+  hours?: number | null;
+  days?: number | null;
+  permanent?: boolean;
+  reason: string;
+}) =>
+  rpc<Record<string, unknown>>('admin_feature_ban_create', {
+    p_user_id: input.userId,
+    p_feature: input.feature ?? 'checkin',
+    p_hours: input.hours ?? null,
+    p_days: input.days ?? null,
+    p_permanent: input.permanent ?? false,
+    p_reason: input.reason,
   });
 
 // ---------------------------------------------------------------------------

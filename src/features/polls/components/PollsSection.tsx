@@ -7,7 +7,8 @@ const MAX_CARDS = 3;
 
 /**
  * Feed başlığındaki genel anket bölümü: en fazla 3 aktif anket kartı.
- * Aktif anket yoksa hiçbir şey çizmez.
+ * Aktif anket yoksa hiçbir şey çizmez; oluşturma/yönetim girişi
+ * hamburger menüdeki "Anketler" satırındadır.
  */
 export function PollsSection() {
   const polls = useActivePolls(MAX_CARDS);

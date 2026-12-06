@@ -167,7 +167,13 @@ export function MapDiscoveryPanel({
 
   const animatedStyle = useAnimatedStyle(() => ({ height: animatedHeight.get() }));
 
-  const summary = `${counts.friends} arkadaş · ${counts.rides} yolculuk`;
+  const checkinCount = useMemo(
+    () => points.filter((point) => point.kind === 'checkin').length,
+    [points],
+  );
+  const summary =
+    `${counts.friends} arkadaş · ${counts.rides} yolculuk` +
+    (checkinCount > 0 ? ` · ${checkinCount} check-in` : '');
   // Yakındakiler listesi harita merkezine uzaklığa göre sıralanır; her satırda
   // mesafe görünür. Küme işaretleri listeye girmez.
   const nearby = useMemo(
@@ -359,7 +365,7 @@ export function MapDiscoveryPanel({
               {nearby.map(({ point, distance }) => {
                 const tone = toneColor(theme, markerTone(point.kind));
                 const avatar =
-                  point.kind === 'friend'
+                  point.kind === 'friend' || point.kind === 'checkin'
                     ? (mediaPublicUrl('avatar', point.avatarPath) ?? point.avatarUrl ?? null)
                     : null;
                 return (
@@ -379,7 +385,7 @@ export function MapDiscoveryPanel({
                       },
                     ]}
                   >
-                    {point.kind === 'friend' ? (
+                    {point.kind === 'friend' || point.kind === 'checkin' ? (
                       <Avatar uri={avatar} name={point.title} size={34} />
                     ) : (
                       <View style={[styles.rowIcon, { backgroundColor: `${tone}1F` }]}>

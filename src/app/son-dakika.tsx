@@ -28,6 +28,7 @@ import { useWebMeta } from '@/features/web/use-web-meta';
 import { env } from '@/config/env';
 import { formatDateTimeTr, formatRelativeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const RED = '#E5322D';
 const BG = '#0B1020';
@@ -313,6 +314,14 @@ function NewsCard({ item, wide }: { item: NewsPublicListItem; wide: boolean }) {
 }
 
 export default function SonDakikaScreen() {
+  return (
+    <FeatureGate feature="module.live_news" title="Son Dakika">
+      <SonDakikaScreenInner />
+    </FeatureGate>
+  );
+}
+
+function SonDakikaScreenInner() {
   const { width } = useWindowDimensions();
   const wide = width >= 860;
   const list = useNewsPublicList('trabzon', 24);

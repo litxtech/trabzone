@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { AppState, Modal, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { startIapListeners } from './iap';
@@ -15,6 +16,9 @@ import { useSubscriptionStore } from './subscription-store';
  */
 export function SubscriptionGateHost() {
   const { theme } = useTheme();
+  // Abonelik sistemi yönetici bayrağıyla kapatılabilir; kapalıyken kapı ve
+  // bitiş bildirimi hiç açılmaz (hak süreleri arka planda işlemeye devam eder).
+  const featureEnabled = useFeature('subscription.enabled');
   const gateVisible = useSubscriptionStore((s) => s.gateVisible);
   const closeGate = useSubscriptionStore((s) => s.closeGate);
   const refresh = useSubscriptionStore((s) => s.refresh);
@@ -22,6 +26,15 @@ export function SubscriptionGateHost() {
   const loaded = useSubscriptionStore((s) => s.loaded);
   const expiredPromptedKey = useSubscriptionStore((s) => s.expiredPromptedKey);
   const markExpiredPrompted = useSubscriptionStore((s) => s.markExpiredPrompted);
+  const setFeatureEnabled = useSubscriptionStore((s) => s.setFeatureEnabled);
+
+  // Bayrağı store'a yansıt: openGate çağrıları kapalı modda sessizce yutulur.
+  useEffect(() => {
+    setFeatureEnabled(featureEnabled);
+    if (!featureEnabled) {
+      useSubscriptionStore.getState().closeGate();
+    }
+  }, [featureEnabled, setFeatureEnabled]);
 
   useEffect(() => {
     startIapListeners(() => void refresh());
@@ -45,7 +58,7 @@ export function SubscriptionGateHost() {
 
   // Deneme/üyelik süresi bittiğinde bir kez bilgilendirme ekranı göster.
   useEffect(() => {
-    if (!loaded || !status || status.is_supporter || gateVisible || status.status !== 'expired') {
+    if (!featureEnabled || !loaded || !status || status.is_supporter || gateVisible || status.status !== 'expired') {
       return;
     }
     const key = status.trial_ends_at ?? status.supporter_expires_at;
@@ -54,7 +67,11 @@ export function SubscriptionGateHost() {
     }
     markExpiredPrompted(key);
     useSubscriptionStore.getState().openGate();
-  }, [loaded, status, gateVisible, expiredPromptedKey, markExpiredPrompted]);
+  }, [loaded, status, gateVisible, expiredPromptedKey, markExpiredPrompted, featureEnabled]);
+
+  if (!featureEnabled) {
+    return null;
+  }
 
   return (
     <Modal

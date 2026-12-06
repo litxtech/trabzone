@@ -222,6 +222,22 @@ export default function PharmacyDirectoryScreen() {
 
   const warning = staleNotice(Boolean(notice.data?.stale), notice.data?.stale_after_hours);
 
+  // Harita sekmesi tam ekran: başlık/segment çubuğu yerine haritanın kendi
+  // yüzen kontrolleri (geri, ilçe filtresi, konum) görünür — check-in
+  // haritasıyla aynı desen.
+  if (view === 'map') {
+    return (
+      <Screen edges={['left', 'right']} padded={false}>
+        <PharmacyMapView
+          onBack={() => {
+            haptics.tap();
+            setView('list');
+          }}
+        />
+      </Screen>
+    );
+  }
+
   return (
     <Screen edges={['top', 'left', 'right']} padded={false}>
       <View style={styles.shell}>
@@ -286,11 +302,9 @@ export default function PharmacyDirectoryScreen() {
       >
         {SEGMENTS.map((segment) => {
           const active =
-            segment.key === 'map'
-              ? view === 'map'
-              : view === 'list' &&
-                (filter === segment.key ||
-                  (segment.key === 'duty_today' && showHighlight && filter === 'on_duty_now'));
+            segment.key !== 'map' &&
+            (filter === segment.key ||
+              (segment.key === 'duty_today' && showHighlight && filter === 'on_duty_now'));
           return (
             <Pressable
               key={segment.key}
@@ -322,17 +336,7 @@ export default function PharmacyDirectoryScreen() {
         })}
       </View>
 
-      {view === 'map' ? (
-        <View
-          style={[
-            styles.mapWrap,
-            { borderColor: theme.colors.border },
-          ]}
-        >
-          <PharmacyMapView embedded />
-        </View>
-      ) : (
-        <>
+      <>
       <ScrollView
         horizontal
         keyboardShouldPersistTaps="handled"
@@ -499,8 +503,7 @@ export default function PharmacyDirectoryScreen() {
           </AppText>
         </View>
       </ScrollView>
-        </>
-      )}
+      </>
 
       <PharmacyNotificationSheet
         visible={notificationsOpen}
@@ -631,15 +634,6 @@ const styles = StyleSheet.create({
   },
   districtChips: { alignItems: 'center', gap: 6, paddingHorizontal: 18 },
   chipScroll: { flexGrow: 0, flexShrink: 0, height: 48 },
-  mapWrap: {
-    flex: 1,
-    marginHorizontal: 14,
-    marginTop: 10,
-    marginBottom: 8,
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-  },
   chipLead: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingRight: 2 },
   chipLeadText: { fontWeight: '600' },
   districtChip: {

@@ -4,6 +4,7 @@ import { unwrap } from '@/utils/result';
 import {
   adminDeleteUpdateCampaign,
   adminFetchUpdateCampaigns,
+  adminNotifyOutdatedUsers,
   adminResetUpdateCampaignInteractions,
   adminSaveUpdateCampaign,
   adminSetUpdateCampaignStatus,
@@ -89,6 +90,16 @@ export function useAdminSetUpdateCampaignStatus() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: updateKeys.adminList });
       void queryClient.invalidateQueries({ queryKey: updateKeys.active });
+    },
+  });
+}
+
+export function useAdminNotifyOutdatedUsers() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (campaignId: string) => unwrap(adminNotifyOutdatedUsers(campaignId)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: updateKeys.adminList });
     },
   });
 }

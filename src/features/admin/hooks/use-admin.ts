@@ -9,6 +9,7 @@ import * as mfa from '../services/mfa-service';
 import type {
   ContentAction,
   ContentKind,
+  FeatureBanFilters,
   OrderAction,
   UserAction,
   UserFilters,
@@ -118,6 +119,39 @@ export function useAdminUserAction() {
       void client.invalidateQueries({ queryKey: adminKeys.shell });
     },
   });
+}
+
+export function useAdminFeatureBans(filters: FeatureBanFilters) {
+  return useQuery({
+    queryKey: adminKeys.featureBans(filters),
+    queryFn: async () => unwrap(await admin.fetchFeatureBans(filters)),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useAdminFeatureBanMutations() {
+  const client = useQueryClient();
+  const invalidate = () => {
+    void client.invalidateQueries({ queryKey: ['admin'] });
+    void client.invalidateQueries({ queryKey: adminKeys.shell });
+  };
+  const lift = useMutation({
+    mutationFn: async (input: { banId: string; note?: string | null }) =>
+      unwrap(await admin.featureBanLift(input.banId, input.note ?? null)),
+    onSuccess: invalidate,
+  });
+  const create = useMutation({
+    mutationFn: async (input: {
+      userId: string;
+      feature?: string;
+      hours?: number | null;
+      days?: number | null;
+      permanent?: boolean;
+      reason: string;
+    }) => unwrap(await admin.featureBanCreate(input)),
+    onSuccess: invalidate,
+  });
+  return { lift, create };
 }
 
 export function useAdminPosts(params: {

@@ -89,6 +89,8 @@ export type SharePostPayload = {
    * yazılır; haritada tam nokta olarak görünür.
    */
   mapPin?: { lat: number; lng: number; label: string | null } | null;
+  /** true ise gönderi yorumlara kapalı paylaşılır. */
+  commentsLocked?: boolean;
 };
 
 export type ShareReelPayload = {

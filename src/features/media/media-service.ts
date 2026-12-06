@@ -11,7 +11,9 @@ import {
   isPrivateBucket,
   isR2Path,
   R2_ENABLED,
+  r2Key,
   r2PublicUrl,
+  requestSignedPut,
   signedR2GetUrls,
   uploadToR2,
 } from './r2-service';
@@ -30,7 +32,8 @@ export type MediaBucket =
   | 'place-media'
   | 'real-estate-media'
   | 'ad-media'
-  | 'videos';
+  | 'videos'
+  | 'caps';
 
 export type UploadInput = {
   bucket: MediaBucket;
@@ -287,9 +290,25 @@ export async function uploadMedia(input: UploadInput): Promise<Result<UploadedMe
       width = prepared.width ?? width;
       height = prepared.height ?? height;
       size = prepared.size ?? size;
-    } catch {
-      return fail(appError('unknown', 'Görsel işlenemedi. Başka bir fotoğraf dene.'));
+    } catch (prepError) {
+      // Sıkıştırıcı çökerse (eski dev-build'de ImageManipulator link'siz
+      // olabilir) görsel tamamen kaybolmasın: ham dosya yüklenir.
+      console.warn('[media] görsel hazırlanamadı, orijinal yükleniyor', prepError);
+      size = size ?? (await localFileSize(input.uri));
     }
+  }
+
+  // Video her zaman mp4 olarak çıkar; imza isteği kodlamayla paralel açılır.
+  let videoR2Path: string | null = null;
+  let videoSignedPut: Promise<string | null> | null = null;
+  if (kind === 'video' && input.compressVideos !== false && R2_ENABLED) {
+    videoR2Path = `${cleanSegment(input.folder)}/r2/${fileNameFor(
+      input.bucket,
+      input.uploaderId,
+      'video',
+      'mp4',
+    )}`;
+    videoSignedPut = requestSignedPut(r2Key(input.bucket, videoR2Path), 'video/mp4');
   }
 
   if (kind === 'video' && input.compressVideos !== false) {
@@ -341,12 +360,14 @@ export async function uploadMedia(input: UploadInput): Promise<Result<UploadedMe
     );
   }
 
-  const r2Path = `${cleanSegment(input.folder)}/r2/${fileNameFor(
-    input.bucket,
-    input.uploaderId,
-    kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image',
-    extension,
-  )}`;
+  const r2Path =
+    videoR2Path ??
+    `${cleanSegment(input.folder)}/r2/${fileNameFor(
+      input.bucket,
+      input.uploaderId,
+      kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image',
+      extension,
+    )}`;
   input.onProgress?.('uploading', 0);
   const uploaded = await uploadToR2({
     bucket: input.bucket,
@@ -354,6 +375,7 @@ export async function uploadMedia(input: UploadInput): Promise<Result<UploadedMe
     uri: preparedUri,
     contentType,
     signal: input.signal,
+    signedUrlPromise: videoSignedPut ?? undefined,
     onProgress: (ratio) => input.onProgress?.('uploading', ratio),
   });
   if (!uploaded.ok) {

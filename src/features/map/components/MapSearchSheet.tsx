@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, TextField } from '@/components/ui';
+import { searchPlaces as searchVenueRecords } from '@/features/activity/services/activity-service';
+import type { ActivityPlaceResult } from '@/features/activity/types';
 import type { ExploreSearchItem } from '@/features/explore/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -50,6 +52,7 @@ export function MapSearchSheet({
   exploreItems,
   exploreLoading,
   onExplorePick,
+  onVenuePick,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -64,10 +67,13 @@ export function MapSearchSheet({
   exploreItems?: ExploreSearchItem[];
   exploreLoading?: boolean;
   onExplorePick?: (item: ExploreSearchItem) => void;
+  /** Mekân (places) kayıtları seçildiğinde detay sayfasını açmak için. */
+  onVenuePick?: (venue: ActivityPlaceResult) => void;
 }) {
   const { theme } = useTheme();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MapSearchResult[]>([]);
+  const [venues, setVenues] = useState<ActivityPlaceResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [voiceNote, setVoiceNote] = useState(false);
@@ -76,33 +82,50 @@ export function MapSearchSheet({
   useEffect(() => {
     const trimmed = query.trim();
     const id = ++requestId.current;
-    if (trimmed.length < 2) {
-      onQueryChange?.('');
-      return;
-    }
     const timer = setTimeout(async () => {
+      if (trimmed.length < 2) {
+        setVenues([]);
+        setResults([]);
+        setMessage(null);
+        onQueryChange?.('');
+        return;
+      }
       onQueryChange?.(trimmed);
       setLoading(true);
       setMessage(null);
-      const response = await searchPlaces(trimmed, { proximity, limit: 10 });
+      // Geniş kapsamlı arama: harita sağlayıcısı (şehir/adres) + Trabzone
+      // işletme kayıtları aynı anda sorgulanır; harf harf yazıldıkça öneri
+      // 350 ms sakinleşince yenilenir.
+      const [response, venueResponse] = await Promise.all([
+        searchPlaces(trimmed, { proximity, limit: 10 }),
+        searchVenueRecords(trimmed).catch(() => null),
+      ]);
       if (id !== requestId.current) {
         return;
       }
       setLoading(false);
+      const venueItems = venueResponse?.ok ? venueResponse.data : [];
+      setVenues(venueItems ?? []);
       if (response.ok) {
         setResults(response.data);
-        setMessage(response.data.length === 0 ? 'Bu arama için sonuç bulunamadı.' : null);
+        setMessage(
+          response.data.length === 0 && (venueItems ?? []).length === 0
+            ? 'Bu arama için sonuç bulunamadı.'
+            : null,
+        );
       } else {
         setResults([]);
         setMessage(
-          response.reason === 'no_token'
-            ? 'Harita araması için Mapbox anahtarı tanımlanmalı.'
-            : response.reason === 'network'
-              ? 'Bağlantı kurulamadı. İnternetini kontrol et.'
-              : 'Arama şu anda yanıt vermiyor.',
+          (venueItems ?? []).length > 0
+            ? null
+            : response.reason === 'no_token'
+              ? 'Harita araması için Mapbox anahtarı tanımlanmalı.'
+              : response.reason === 'network'
+                ? 'Bağlantı kurulamadı. İnternetini kontrol et.'
+                : 'Arama şu anda yanıt vermiyor.',
         );
       }
-    }, 350);
+    }, trimmed.length < 2 ? 0 : 350);
 
     return () => {
       clearTimeout(timer);
@@ -243,6 +266,50 @@ export function MapSearchSheet({
               <AppText variant="caption" color="textTertiary">
                 {EXPLORE_KIND_LABEL[item.kind]}
               </AppText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {searching && venues.length > 0 ? (
+        <View style={styles.block}>
+          <AppText variant="label" color="textSecondary">
+            Mekânlar
+          </AppText>
+          {venues.map((venue) => (
+            <Pressable
+              key={venue.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${venue.name} mekânını aç`}
+              onPress={() => {
+                haptics.tap();
+                onVenuePick?.(venue);
+              }}
+              style={({ pressed }) => [
+                styles.row,
+                {
+                  backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent',
+                  borderColor: theme.colors.divider,
+                },
+              ]}
+            >
+              <View style={[styles.icon, { backgroundColor: theme.colors.surfaceMuted }]}>
+                <Ionicons name="storefront-outline" size={17} color={theme.colors.primaryDeep} />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="body" numberOfLines={1}>
+                  {venue.name}
+                </AppText>
+                <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                  {venue.district ?? 'Trabzon'}
+                </AppText>
+              </View>
+              <AppText variant="caption" color="textTertiary">
+                Mekân
+              </AppText>
+              {venue.is_verified ? (
+                <Ionicons name="checkmark-circle" size={15} color={theme.colors.info} />
+              ) : null}
             </Pressable>
           ))}
         </View>

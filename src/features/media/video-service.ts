@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 
-import { releaseTempFile, loadLegacyFileSystem } from './local-file';
+import { releaseTempFile, loadLegacyFileSystem, localFileSize } from './local-file';
 
 /**
  * Video hazırlama yardımcıları.
@@ -686,7 +686,9 @@ async function encodeForUpload(
   const native = await readNativeMeta(compressor, source.uri);
   const meta = normalizeMeta(source, native);
   const longSide = Math.max(meta.width ?? 0, meta.height ?? 0);
-  const needsResize = maxLongSide > 0 && longSide > maxLongSide;
+  // Hafif aşan kaynaklarda (örn. 2048px) yeniden kodlama yalnızca bekletir;
+  // kalite kazancı görünmez. %10 tolerans uygulanır.
+  const needsResize = maxLongSide > 0 && longSide > maxLongSide * 1.1;
 
   const output = scaledSize(meta.width, meta.height, maxLongSide);
   const qualityBitrate = bitrateFor(output?.width ?? null, output?.height ?? null, meta.durationMs);
@@ -695,7 +697,7 @@ async function encodeForUpload(
   // kodlamak yükleme süresini kısaltır ve görünür kalite kaybı yaratmaz.
   const sourceBitrate =
     meta.size !== null && durationSeconds !== null ? (meta.size * 8) / durationSeconds : null;
-  const wasteful = sourceBitrate !== null && sourceBitrate > qualityBitrate * 1.1;
+  const wasteful = sourceBitrate !== null && sourceBitrate > qualityBitrate * 1.5;
   // Depo sınırı yalnızca `targetBytes` verildiğinde devreye girer.
   const fitsStorage =
     targetBytes === null || (meta.size !== null && meta.size <= targetBytes);
@@ -725,10 +727,17 @@ async function encodeForUpload(
       const uri = await runExclusiveNativeVideo(() =>
         compressWithStallGuard(compressor, source.uri, bitrate, maxSize, report),
       );
-      const encodedNative = await readNativeMeta(compressor, uri);
+      // Kodlama çıktısının meta'sı yeniden probelanmaz: süre kaynakla aynı,
+      // boyut bilinen hedef; yalnızca dosya boyutu stat ile ölçülür. Böylece
+      // her geçişte bir native köprü turu kazanırız.
+      const outputSize = scaledSize(meta.width, meta.height, maxSize);
+      const encodedSize = await localFileSize(uri);
       return {
         uri,
-        ...normalizeMeta({ uri, ...meta }, encodedNative),
+        size: encodedSize,
+        durationMs: meta.durationMs,
+        width: outputSize?.width ?? meta.width,
+        height: outputSize?.height ?? meta.height,
         compressed: true,
         compressorUnavailable: false,
         exceedsLimit: false,
@@ -1012,7 +1021,7 @@ let ffmpegKitPromise: Promise<FFmpegKitModule | null> | null = null;
  * ffmpeg-kit'i tembel ve güvenli yükler. Modül bu derlemede yoksa (eski
  * dev client) `null` döner; çağıran orijinal dosyayla devam eder.
  */
-function loadFFmpegKit(): Promise<FFmpegKitModule | null> {
+export function loadFFmpegKit(): Promise<FFmpegKitModule | null> {
   if (Platform.OS === 'web') {
     return Promise.resolve(null);
   }

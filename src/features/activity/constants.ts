@@ -67,7 +67,9 @@ export const CHECKIN_VENUE_CATEGORIES: {
     key: 'hastane',
     label: 'Sağlık',
     icon: 'medkit-outline',
-    dbSlugs: ['saglik', 'eczane'],
+    // 'eczane' kasıtlı yok: eczane kayıtları nöbetçi eczane özelliğinin
+    // kendi haritasında (/eczaneler/harita) gösterilir, check-in akışına girmez.
+    dbSlugs: ['saglik'],
   },
   {
     key: 'muze',

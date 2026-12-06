@@ -4,7 +4,6 @@ import {
   useQuery,
   useQueryClient,
   type InfiniteData,
-  type QueryClient,
 } from '@tanstack/react-query';
 
 import {
@@ -18,8 +17,11 @@ import {
   fetchPostLikers,
   fetchProfilePosts,
   fetchSavedPosts,
+  pinFeedPost,
   setPostArchived,
+  setPostCommentsLocked,
   sharePost,
+  unpinFeedPost,
   togglePostLike,
   togglePostSave,
   updatePost,
@@ -49,11 +51,11 @@ function nextFeedPage(lastPage: FeedPage): FeedCursor | undefined {
   };
 }
 
-function mapPostInPages(
-  data: InfiniteFeed | undefined,
+function mapPostInPages<T extends InfiniteData<{ items: FeedPost[] }, unknown> | undefined>(
+  data: T,
   postId: string,
   fn: (post: FeedPost) => FeedPost,
-) {
+): T {
   if (!data) {
     return data;
   }
@@ -68,7 +70,7 @@ function mapPostInPages(
       items: page.items.map((item) => (item.id === postId ? fn(item) : item)),
     };
   });
-  return changed ? { ...data, pages } : data;
+  return (changed ? { ...data, pages } : data) as T;
 }
 
 /** Akis listelerinde (tumu/yakinimda/takip/populer) tek bir gonderiyi gunceller. */
@@ -78,6 +80,12 @@ function patchPostEverywhere(
   fn: (post: FeedPost) => FeedPost,
 ) {
   queryClient.setQueriesData<InfiniteFeed>({ queryKey: ['feed', 'list'] }, (data) =>
+    mapPostInPages(data, postId, fn),
+  );
+
+  // Keşfet ızgarası da aynı sayfalı yapı — beğeni/kaydetme iyimser
+  // güncellemeleri keşfete de yansısın (görüntüleyicideki aksiyonlar).
+  queryClient.setQueriesData<InfiniteFeed>({ queryKey: ['explore', 'grid'] }, (data) =>
     mapPostInPages(data, postId, fn),
   );
 
@@ -108,7 +116,10 @@ export function findCachedPost(
     return own;
   }
 
-  const lists = queryClient.getQueriesData<InfiniteFeed>({ queryKey: ['feed', 'list'] });
+  const lists = [
+    ...queryClient.getQueriesData<InfiniteFeed>({ queryKey: ['feed', 'list'] }),
+    ...queryClient.getQueriesData<InfiniteFeed>({ queryKey: ['explore', 'grid'] }),
+  ];
   for (const [, data] of lists) {
     const found = data?.pages.flatMap((page) => page.items).find((item) => item.id === postId);
     if (found) {
@@ -138,20 +149,6 @@ export function useFeed(filter: FeedFilter, city: string | null) {
     queryFn: ({ pageParam }) => unwrap(fetchFeed({ filter, city, cursor: pageParam, limit: 16 })),
     initialPageParam: null as FeedCursor | null,
     getNextPageParam: nextFeedPage,
-    staleTime: 30_000,
-  });
-}
-
-/**
- * Keşfet sekmesinin 'popular' akışını uygulama açılırken arka planda ısıtır
- * (`prefetchReelsFeed` kalıbı): sekmeye ilk basışta ızgara beklemeden gelir.
- */
-export function prefetchExploreFeed(queryClient: QueryClient) {
-  return queryClient.prefetchInfiniteQuery({
-    queryKey: feedQueryKeys.feed('popular', null),
-    queryFn: ({ pageParam }) =>
-      unwrap(fetchFeed({ filter: 'popular', city: null, cursor: pageParam, limit: 16 })),
-    initialPageParam: null as FeedCursor | null,
     staleTime: 30_000,
   });
 }
@@ -202,6 +199,7 @@ export function useCreatePost() {
       media: PostMediaInput[];
       visibility: PostVisibility;
       city: string | null;
+      commentsLocked?: boolean;
     }) => unwrap(createPost(input)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['feed', 'list'] });
@@ -221,7 +219,22 @@ export function useUpdatePost() {
       visibility?: PostVisibility;
       topics?: string[];
       location?: { kind: string; id: string } | 'clear';
+      commentsLocked?: boolean;
     }) => unwrap(updatePost(input)),
+    onSuccess: (post) => {
+      patchPostEverywhere(queryClient, post.id, () => post);
+      void queryClient.invalidateQueries({ queryKey: ['feed', 'list'] });
+    },
+  });
+}
+
+/** Gönderi sahibinin yorum kilidini açıp kapatması (kart menüsünden). */
+export function useSetCommentsLocked() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ postId, locked }: { postId: string; locked: boolean }) =>
+      unwrap(setPostCommentsLocked(postId, locked)),
     onSuccess: (post) => {
       patchPostEverywhere(queryClient, post.id, () => post);
       void queryClient.invalidateQueries({ queryKey: ['feed', 'list'] });
@@ -272,6 +285,61 @@ export function useSetPostArchived() {
       // Aktif sekme anında tazelenir; diğer sekmeler stale işaretlenir ve
       // açıldıklarında yeniden çekilir.
       void queryClient.invalidateQueries({ queryKey: ['feed', 'profile'] });
+      void queryClient.invalidateQueries({ queryKey: ['feed', 'list'] });
+    },
+  });
+}
+
+/**
+ * Gönderiyi 'all' akışının başına sabitler veya sabitlemeyi kaldırır —
+ * yalnız admin/yetkili. `hours` null = süresiz, aksi halde saat bazlı.
+ */
+export function usePinFeedPost() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ postId, hours }: { postId: string; hours: number | null }) =>
+      unwrap(pinFeedPost(postId, hours)),
+    onSuccess: (_data, { postId }) => {
+      queryClient.setQueriesData<InfiniteFeed>({ queryKey: ['feed', 'list'] }, (data) => {
+        if (!data) return data;
+        return {
+          ...data,
+          pages: data.pages.map((page, index) =>
+            index === 0
+              ? {
+                  ...page,
+                  items: page.items.map((item) =>
+                    item.id === postId ? { ...item, pinned: true } : item,
+                  ),
+                }
+              : page,
+          ),
+        };
+      });
+      void queryClient.invalidateQueries({ queryKey: ['feed', 'list'] });
+    },
+  });
+}
+
+export function useUnpinFeedPost() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (postId: string) => unwrap(unpinFeedPost(postId)),
+    onSuccess: (_data, postId) => {
+      queryClient.setQueriesData<InfiniteFeed>({ queryKey: ['feed', 'list'] }, (data) => {
+        if (!data) return data;
+        return {
+          ...data,
+          pages: data.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) =>
+              item.id === postId ? { ...item, pinned: false } : item,
+            ),
+          })),
+        };
+      });
       void queryClient.invalidateQueries({ queryKey: ['feed', 'list'] });
     },
   });

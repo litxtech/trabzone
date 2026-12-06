@@ -54,6 +54,7 @@ import {
 } from '@/features/feed/video/feed-video-store';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useFollowingIds, useToggleFollow } from '@/features/profile/hooks/use-follow';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 import { prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { openInAppShare } from '@/features/share/in-app/share-store';
 import { tabBarHidden } from '@/features/navigation/tab-bar-anim';
@@ -566,10 +567,17 @@ const ExploreViewerPage = memo(function ExploreViewerPage({
         <ExploreMediaStage post={post} active={active} warm={warm} muted={muted} width={width} />
       </View>
 
-      {/* Alt bilgi: yazar + gövde solda, aksiyon rayı sağda. */}
+      {/* Alt bilgi: yazar + gövde solda, aksiyon rayı sağda. Karartı
+          yalnızca panel bölgesine yoğunlaşır; medyanın üst ~%60'ı
+          karartılmaz (ReelItem scrim deseni). */}
       <LinearGradient
-        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.55)', 'rgba(0,0,0,0.88)']}
-        locations={[0, 0.45, 1]}
+        colors={[
+          'rgba(0,0,0,0)',
+          'rgba(0,0,0,0.05)',
+          'rgba(0,0,0,0.18)',
+          'rgba(0,0,0,0.9)',
+        ]}
+        locations={[0, 0.5, 0.72, 1]}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
@@ -601,6 +609,7 @@ const ExploreViewerPage = memo(function ExploreViewerPage({
                   {post.author_is_verified ? (
                     <Ionicons name="checkmark-circle" size={14} color="#FFFFFF" />
                   ) : null}
+                  {post.author_is_supporter ? <SupporterBadge size={14} /> : null}
                   {!post.is_mine ? (
                     <Pressable
                       accessibilityRole="button"
@@ -726,18 +735,24 @@ const ExploreViewerPage = memo(function ExploreViewerPage({
 /* ------------------------------------------------------------------ */
 
 export function ExploreViewer({ posts, initialIndex, onClose, onLoadMore }: ExploreViewerProps) {
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const queryClient = useQueryClient();
   const listRef = useRef<FlatList<FeedPost>>(null);
 
-  const [height, setHeight] = useState(0);
+  // Sayfa yüksekliği kapsayıcı yerine pencereden türetilir: yorum kartının
+  // klavyesi Screen'in klavye payını açınca kapsayıcı küçülür; yükseklik
+  // sabit kalırsa liste yeniden hizalanmaz ve medya yukarı kaymaz.
+  const height = Math.max(0, Math.round(windowHeight - insets.top));
   const [activeId, setActiveId] = useState<string | null>(
     () => posts[initialIndex]?.id ?? posts[0]?.id ?? null,
   );
   const [commentsPostId, setCommentsPostId] = useState<string | null>(null);
   const [commentsReady, setCommentsReady] = useState(false);
+  // Kaydırma boyunca aktif sayfa baskılanır: parmağın değdiği anda akan
+  // video durur, sesi kesilir (momentum bitişini beklemez).
+  const [dragging, setDragging] = useState(false);
 
   const muted = useFeedVideoMuted();
   const toggleMuted = useCallback(() => {
@@ -933,13 +948,62 @@ export function ExploreViewer({ posts, initialIndex, onClose, onLoadMore }: Expl
       if (height <= 0) {
         return;
       }
+      if (dragReset.current) {
+        clearTimeout(dragReset.current);
+        dragReset.current = null;
+      }
       const index = Math.round(event.nativeEvent.contentOffset.y / height);
       const post = posts[index];
       if (post) {
         setActiveId(post.id);
       }
+      setDragging(false);
     },
     [height, posts],
+  );
+
+  // Reels deseni: kaydırma ortasında gelen sayfa %55 görünürlüğü aşınca
+  // aktif sayılır; giden video momentum bitişini beklemeden duraklar ve
+  // sesi kesilir. Görünürlük geri dönerse (iptal edilen kaydırma) eski
+  // video kaldığı yerden devam eder.
+  const onViewableItemsChanged = useCallback(
+    ({ viewableItems }: { viewableItems: { isViewable: boolean; item: FeedPost }[] }) => {
+      const first = viewableItems.find((entry) => entry.isViewable && entry.item);
+      if (first?.item?.id) {
+        setActiveId(first.item.id);
+        setDragging(false);
+      }
+    },
+    [],
+  );
+
+  /* eslint-disable react-hooks/immutability -- zamanlayıcı ref'i olay
+     handler'larında bilinçli mutate edilir; UI iş parçacığı yazımı yok. */
+  const dragReset = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onScrollBeginDrag = useCallback(() => setDragging(true), []);
+  const onMomentumScrollBegin = useCallback(() => {
+    if (dragReset.current) {
+      clearTimeout(dragReset.current);
+      dragReset.current = null;
+    }
+  }, []);
+  const onScrollEndDrag = useCallback(() => {
+    // Momentum'suz bırakma (yarıda kesilen kaydırma): snap animasyonu
+    // momentum olayı üretmezse ses kilitli kalmasın diye baskı kısa
+    // gecikmeyle kaldırılır; gerçek fling'de momentum başlangıcı iptal eder.
+    if (dragReset.current) {
+      clearTimeout(dragReset.current);
+    }
+    dragReset.current = setTimeout(() => {
+      dragReset.current = null;
+      setDragging(false);
+    }, 320);
+  }, []);
+  /* eslint-enable react-hooks/immutability */
+
+  const viewabilityConfig = useMemo(
+    () => ({ viewAreaCoveragePercentThreshold: 55, minimumViewTime: 80 }),
+    [],
   );
 
   /* ------------------------------ Aksiyonlar ------------------------------ */
@@ -1015,7 +1079,7 @@ export function ExploreViewer({ posts, initialIndex, onClose, onLoadMore }: Expl
     ({ item, index }: { item: FeedPost; index: number }) => (
       <ExploreViewerPage
         post={item}
-        active={item.id === activeId}
+        active={item.id === activeId && !dragging}
         warm={activeIndex >= 0 && Math.abs(index - activeIndex) === 1}
         muted={muted}
         width={width}
@@ -1036,6 +1100,7 @@ export function ExploreViewer({ posts, initialIndex, onClose, onLoadMore }: Expl
     [
       activeId,
       activeIndex,
+      dragging,
       followingSet,
       handleComment,
       handleFollow,
@@ -1065,15 +1130,7 @@ export function ExploreViewer({ posts, initialIndex, onClose, onLoadMore }: Expl
 
   return (
     <GestureDetector gesture={dismissPan}>
-      <Animated.View
-        style={[StyleSheet.absoluteFill, dragStyle]}
-        onLayout={(event) => {
-          const next = Math.round(event.nativeEvent.layout.height);
-          if (next > 0 && next !== height) {
-            setHeight(next);
-          }
-        }}
-      >
+      <Animated.View style={[StyleSheet.absoluteFill, dragStyle]}>
       <View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000' }]} />
       {height > 0 ? (
         <FlatList
@@ -1092,7 +1149,12 @@ export function ExploreViewer({ posts, initialIndex, onClose, onLoadMore }: Expl
           maxToRenderPerBatch={2}
           windowSize={3}
           removeClippedSubviews={false}
+          onMomentumScrollBegin={onMomentumScrollBegin}
           onMomentumScrollEnd={onMomentumScrollEnd}
+          onScrollBeginDrag={onScrollBeginDrag}
+          onScrollEndDrag={onScrollEndDrag}
+          onViewableItemsChanged={onViewableItemsChanged}
+          viewabilityConfig={viewabilityConfig}
           onEndReachedThreshold={0.6}
           onEndReached={() => {
             if (activeIndex >= 0 && posts.length - activeIndex <= 3) {
@@ -1130,6 +1192,7 @@ export function ExploreViewer({ posts, initialIndex, onClose, onLoadMore }: Expl
             visible={commentsPostId === commentsPost.id}
             postId={commentsPost.id}
             commentCount={commentsPost.comment_count}
+            commentsLocked={Boolean(commentsPost.comments_locked) && !commentsPost.is_mine}
             onClose={() => setCommentsPostId(null)}
           />
         </Suspense>

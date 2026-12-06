@@ -287,6 +287,7 @@ export type VideoLiker = {
   avatar_path: string | null;
   city: string | null;
   is_verified: boolean;
+  is_supporter?: boolean;
   is_founder?: boolean;
   liked_at: string;
 };

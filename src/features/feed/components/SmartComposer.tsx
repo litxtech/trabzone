@@ -552,10 +552,22 @@ export function SmartComposer({
   return (
     <Animated.View style={enterStyle}>
       <LinearGradient
-        colors={theme.scheme === 'dark' ? theme.gradients.darkGlass : theme.gradients.glass}
+        // Koyu semada kart siyah zemine oturur (arka planla ayni ton);
+        // cam gorunum yalnizca acik semada kalir.
+        colors={
+          theme.scheme === 'dark'
+            ? [theme.colors.background, theme.colors.background]
+            : theme.gradients.glass
+        }
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[styles.card, theme.shadows.card, { borderColor: theme.colors.glassBorder }]}
+        style={[
+          styles.card,
+          // Koyu semada kart saf siyah: gölge görünmez, gradyan+gölge
+          // birleşimi iOS'ta maliyetli offscreen çizim uyarısı üretir.
+          theme.scheme === 'dark' ? null : theme.shadows.card,
+          { borderColor: theme.colors.glassBorder },
+        ]}
       >
         {/* Cam yüzeyin üst kenarındaki ince ışık çizgisi. */}
         <View
@@ -591,7 +603,7 @@ export function SmartComposer({
               Trabzone topluluğuyla paylaş
             </AppText>
           </View>
-          {postedFlash ? (
+          {voiceOpen ? null : postedFlash ? (
             <View style={[styles.postedBadge, { backgroundColor: theme.colors.successSoft }]}>
               <Ionicons name="checkmark" size={12} color={theme.colors.success} />
               <AppText variant="caption" color="success">
@@ -618,7 +630,7 @@ export function SmartComposer({
               <Ionicons name="create-outline" size={16} color={theme.colors.textSecondary} />
             </Pressable>
           )}
-          {onDismiss ? (
+          {onDismiss && !voiceOpen ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Paylaşım alanını kapat"
@@ -638,11 +650,15 @@ export function SmartComposer({
           ) : null}
         </View>
 
+        {voiceOpen ? <VoicePostSheet visibility={visibility} onClose={() => setVoiceOpen(false)} /> : <>
         <View
           style={[
             styles.inputBox,
             {
-              backgroundColor: theme.colors.inputBackground,
+              backgroundColor:
+                theme.scheme === 'dark'
+                  ? theme.colors.background
+                  : theme.colors.inputBackground,
               borderColor: inputFocused ? theme.colors.primary : theme.colors.border,
               borderWidth: inputFocused ? 1.5 : StyleSheet.hairlineWidth,
             },
@@ -874,6 +890,7 @@ export function SmartComposer({
             ))}
           </ScrollView>
         ) : null}
+        </>}
       </LinearGradient>
 
       {/* Tam ekran önizleme: görseller feed'in ortak görüntüleyicisinde,
@@ -914,7 +931,6 @@ export function SmartComposer({
           />
         ) : null}
       </Modal>
-      {voiceOpen ? <VoicePostSheet onClose={() => setVoiceOpen(false)} /> : null}
     </Animated.View>
   );
 }

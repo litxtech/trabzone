@@ -1,9 +1,11 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { FlashList } from '@shopify/flash-list';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Pressable,
   ScrollView,
@@ -13,13 +15,13 @@ import {
   useWindowDimensions,
 } from 'react-native';
 
-import { AppText, Badge, Button, Skeleton, QuickRefreshControl } from '@/components/ui';
+import { AppText, Button, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
 import {
   useDeleteRealEstateSavedSearch,
   useExploreBootstrap,
   useMyListings,
-  useRealEstateList,
+  useRealEstateExplore,
   useRealEstateSavedSearches,
   useSaveRealEstateSearch,
   useSetRealEstateSearchNotify,
@@ -27,14 +29,19 @@ import {
 } from '@/features/explore/hooks/use-explore';
 import type { RealEstateListing, RealEstateSavedSearch } from '@/features/explore/types';
 import { formatMoney } from '@/features/explore/utils/format';
-import { AdPlacementSlot, interleaveRows, useAdPlacement } from '@/features/ads';
+import { AdPlacementSlot, interleaveRows, useAdPlacement, type AdRow } from '@/features/ads';
 import { MapSheet } from '@/features/map/components/MapSheet';
 import {
   EMPTY_RE_FILTERS,
   RealEstateFilterSheet,
   type RealEstateFilters,
 } from '@/features/real-estate/components/RealEstateFilterSheet';
-import { ListingCard } from '@/features/real-estate/components/ListingCard';
+import { ExploreTile } from '@/features/real-estate/components/ExploreTile';
+import {
+  SHOW_SAMPLE_LISTINGS,
+  sampleRealEstateListings,
+} from '@/features/real-estate/data/sample-listings';
+import { perf } from '@/perf';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
@@ -56,7 +63,10 @@ const SORT_OPTIONS: { key: RealEstateFilters['sort']; label: string }[] = [
 ];
 
 const CONTENT_MAX_WIDTH = 1080;
-const GRID_GAP = 10;
+const GRID_GAP = 6;
+/** Her 8. ilan iki sütun kaplar: ızgaraya Instagram-explore ritmi katar. */
+const BIG_TILE_EVERY = 8;
+const BIG_TILE_AT = 3;
 
 export default function RealEstateHomeScreen() {
   const { theme, scheme } = useTheme();
@@ -75,7 +85,6 @@ export default function RealEstateHomeScreen() {
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [filters, setFilters] = useState<RealEstateFilters>(EMPTY_RE_FILTERS);
-  const [showAll, setShowAll] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
@@ -99,16 +108,6 @@ export default function RealEstateHomeScreen() {
     filters.category != null ||
     activeFilterCount > 0;
 
-  const listMode = isFiltering || showAll;
-  const browse = !listMode;
-
-  const newest = useRealEstateList({ sort: 'new', limit: 10 }, { enabled: browse });
-  const rent = useRealEstateList({ sort: 'new', listing_kind: 'rent', limit: 8 }, { enabled: browse });
-  const sale = useRealEstateList({ sort: 'new', listing_kind: 'sale', limit: 8 }, { enabled: browse });
-  const favorites = useRealEstateList(
-    { sort: 'new', favorites: true, limit: 8 },
-    { enabled: browse },
-  );
   const myListings = useMyListings();
   const savedSearches = useRealEstateSavedSearches();
   const saveSearch = useSaveRealEstateSearch();
@@ -119,7 +118,6 @@ export default function RealEstateHomeScreen() {
   const listParams = useMemo(() => {
     const params: Record<string, unknown> = {
       sort: filters.sort,
-      limit: 30,
     };
     if (filters.listingKind) params.listing_kind = filters.listingKind;
     if (filters.category) params.category = filters.category;
@@ -136,18 +134,25 @@ export default function RealEstateHomeScreen() {
     return params;
   }, [debounced, filters]);
 
-  const results = useRealEstateList(listParams, { enabled: listMode });
-  const resultItems = useMemo(() => results.data?.items ?? [], [results.data?.items]);
+  // Keşfet ızgarası: sayfanın tamamı tek bir sonsuz liste; filtreler
+  // aynı parametre nesnesiyle RPC'ye taşınır.
+  const results = useRealEstateExplore(listParams);
+  const resultItems = useMemo(() => {
+    const items = results.data?.pages.flatMap((page) => page.items) ?? [];
+    // TEST: örnek ilanlar yalnızca filtre/arama yokken ızgaraya karışır;
+    // arama sonucunda sahte kayıtlar "bulunamadı" detayına düşmesin diye.
+    return SHOW_SAMPLE_LISTINGS && !isFiltering
+      ? [...items, ...sampleRealEstateListings()]
+      : items;
+  }, [results.data?.pages, isFiltering]);
+  const total = results.data?.pages[0]?.total ?? null;
 
   const pageWidth = Math.min(width, CONTENT_MAX_WIDTH);
   const columns = pageWidth >= 900 ? 3 : 2;
-  const cardWidth = Math.floor(
-    (pageWidth - theme.layout.screenPadding * 2 - GRID_GAP * (columns - 1)) / columns,
-  );
 
   const ads = useAdPlacement('real_estate_list', resultItems.length, {
     columns,
-    enabled: listMode,
+    enabled: true,
     contextDistrict:
       districts.find((district) => district.id === filters.districtId)?.name ?? null,
   });
@@ -167,7 +172,7 @@ export default function RealEstateHomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      void client.invalidateQueries({ queryKey: ['explore', 're-list'] });
+      void client.invalidateQueries({ queryKey: ['explore', 're-explore'] });
       void client.invalidateQueries({ queryKey: ['explore', 're-saved'] });
       void client.invalidateQueries({ queryKey: ['explore', 'my-listings'] });
     }, [client]),
@@ -190,7 +195,6 @@ export default function RealEstateHomeScreen() {
 
   const clearAll = () => {
     setFilters(EMPTY_RE_FILTERS);
-    setShowAll(false);
     setSearch('');
     setDebounced('');
   };
@@ -285,7 +289,6 @@ export default function RealEstateHomeScreen() {
   const selectedCategory = categoryOptions.find((item) => item.slug === filters.category) ?? null;
   const districtName =
     districts.find((district) => district.id === filters.districtId)?.name ?? null;
-  const total = listMode ? (results.data?.total ?? null) : (newest.data?.total ?? null);
 
   const resultTitle =
     [filters.listingKind ? KIND_TABS.find((tab) => tab.key === filters.listingKind)?.label : null,
@@ -320,27 +323,53 @@ export default function RealEstateHomeScreen() {
     setFilters((current) => ({ ...current, sort }));
   };
 
-  return (
-    <>
-      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-      <Screen
-        edges={['top', 'left', 'right', 'bottom']}
-        scroll
-        padded
-        contentContainerStyle={styles.page}
-        refreshControl={
-          <QuickRefreshControl
-            refreshing={listMode ? results.isRefetching : newest.isRefetching}
-            onRefresh={() => {
-              void client.invalidateQueries({ queryKey: ['explore', 're-list'] });
-              void client.invalidateQueries({ queryKey: ['explore', 'my-listings'] });
-              void client.invalidateQueries({ queryKey: ['explore', 're-saved'] });
-            }}
-            tintColor={theme.colors.primary}
-            colors={[theme.colors.primary]}
-          />
-        }
-      >
+  const renderRow = ({ item: row }: { item: AdRow<RealEstateListing> }) => {
+    if (row.type === 'ad') {
+      return (
+        <AdPlacementSlot
+          slot={ads.slotAt(row.after)}
+          placement="real_estate_list"
+          onHide={ads.hide}
+          style={styles.adRow}
+        />
+      );
+    }
+    const hero = row.index % BIG_TILE_EVERY === BIG_TILE_AT && columns > 1;
+    return (
+      <View style={styles.tileWrap}>
+        <ExploreTile
+          listing={row.item}
+          hero={hero}
+          onPress={() => openListing(row.item)}
+          onToggleFavorite={() => toggleFavorite(row.item)}
+        />
+      </View>
+    );
+  };
+
+  const overrideItemLayout = (
+    layout: { span?: number },
+    row: AdRow<RealEstateListing>,
+    _index: number,
+    maxColumns: number,
+  ) => {
+    if (row.type === 'ad') {
+      layout.span = maxColumns;
+      return;
+    }
+    if (row.index % BIG_TILE_EVERY === BIG_TILE_AT && maxColumns > 1) {
+      layout.span = Math.min(2, maxColumns);
+    }
+  };
+
+  const handleEndReached = () => {
+    if (results.hasNextPage && !results.isFetchingNextPage) {
+      void results.fetchNextPage();
+    }
+  };
+
+  const listHeader = (
+    <View style={styles.headerStack}>
         {/* Üst çubuk: geri, başlık ve yalnızca ilan sahibine anlamlı ikonlar. */}
         <View style={styles.headerRow}>
           <Pressable
@@ -375,29 +404,29 @@ export default function RealEstateHomeScreen() {
             </AppText>
           </View>
 
-          {myActiveCount > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="İlanlarım"
-              hitSlop={6}
-              onPress={() => navigate('/marketplace/real-estate/my-listings')}
-              style={({ pressed }) => [
-                styles.round,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="albums-outline" size={19} color={theme.colors.text} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="İlanlarım"
+            hitSlop={6}
+            onPress={() => navigate('/marketplace/real-estate/my-listings')}
+            style={({ pressed }) => [
+              styles.round,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                opacity: pressed ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="albums-outline" size={19} color={theme.colors.text} />
+            {myActiveCount > 0 ? (
               <View style={[styles.countDot, { backgroundColor: theme.colors.primaryDeep }]}>
                 <AppText variant="caption" color="#FFFFFF" style={styles.countDotText}>
                   {myActiveCount}
                 </AppText>
               </View>
-            </Pressable>
-          ) : null}
+            ) : null}
+          </Pressable>
 
           <Pressable
             accessibilityRole="button"
@@ -534,260 +563,156 @@ export default function RealEstateHomeScreen() {
           />
         </View>
 
-        {listMode ? (
-          <>
-            <View style={styles.resultsHead}>
-              <View style={styles.flex}>
-                <AppText variant="h3" numberOfLines={1}>
-                  {isFiltering ? resultTitle : 'Tüm ilanlar'}
-                </AppText>
-                <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-                  {results.isFetching
-                    ? 'Güncelleniyor…'
-                    : [`${results.data?.total ?? 0} ilan`, ...summaryParts].join(' · ')}
-                </AppText>
-              </View>
-              {isFiltering ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Bu aramayı kaydet"
-                  onPress={() => {
-                    setSaveLabel(resultTitle);
-                    setSaveOpen(true);
-                  }}
-                  style={[styles.clearChip, { backgroundColor: theme.colors.primarySoft }]}
-                >
-                  <Ionicons name="bookmark-outline" size={13} color={theme.colors.primaryDeep} />
-                  <AppText variant="caption" color="primaryDeep">
-                    Kaydet
-                  </AppText>
-                </Pressable>
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={isFiltering ? 'Filtreleri temizle' : 'Listeyi kapat'}
-                onPress={() => {
-                  if (isFiltering) {
-                    clearAll();
-                    return;
-                  }
-                  setShowAll(false);
-                }}
-                style={[styles.clearChip, { backgroundColor: theme.colors.surfaceMuted }]}
-              >
-                <Ionicons name="close" size={13} color={theme.colors.textSecondary} />
-                <AppText variant="caption" color="textSecondary">
-                  {isFiltering ? 'Temizle' : 'Kapat'}
-                </AppText>
-              </Pressable>
-            </View>
-
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.hScroll}
-              contentContainerStyle={styles.chipRow}
+        <View style={styles.resultsHead}>
+          <View style={styles.flex}>
+            <AppText variant="h3" numberOfLines={1}>
+              {isFiltering ? resultTitle : 'Keşfet'}
+            </AppText>
+            <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+              {results.isFetching
+                ? 'Güncelleniyor…'
+                : [`${total ?? 0} ilan`, ...summaryParts].join(' · ')}
+            </AppText>
+          </View>
+          {isFiltering ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Bu aramayı kaydet"
+              onPress={() => {
+                setSaveLabel(resultTitle);
+                setSaveOpen(true);
+              }}
+              style={[styles.clearChip, { backgroundColor: theme.colors.primarySoft }]}
             >
-              {SORT_OPTIONS.map((option) => (
-                <Chip
-                  key={option.key}
-                  label={option.label}
-                  active={filters.sort === option.key}
-                  onPress={() => setSort(option.key)}
-                />
-              ))}
-            </ScrollView>
+              <Ionicons name="bookmark-outline" size={13} color={theme.colors.primaryDeep} />
+              <AppText variant="caption" color="primaryDeep">
+                Kaydet
+              </AppText>
+            </Pressable>
+          ) : null}
+          {isFiltering ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Filtreleri temizle"
+              onPress={clearAll}
+              style={[styles.clearChip, { backgroundColor: theme.colors.surfaceMuted }]}
+            >
+              <Ionicons name="close" size={13} color={theme.colors.textSecondary} />
+              <AppText variant="caption" color="textSecondary">
+                Temizle
+              </AppText>
+            </Pressable>
+          ) : null}
+        </View>
 
-            {results.isLoading ? (
-              <GridSkeleton cardWidth={cardWidth} />
-            ) : resultItems.length > 0 ? (
-              <View style={styles.grid}>
-                {resultRows.map((row) =>
-                  row.type === 'ad' ? (
-                    <AdPlacementSlot
-                      key={row.key}
-                      slot={ads.slotAt(row.after)}
-                      placement="real_estate_list"
-                      onHide={ads.hide}
-                      style={styles.adRow}
-                    />
-                  ) : (
-                    <ListingCard
-                      key={row.key}
-                      listing={row.item}
-                      width={cardWidth}
-                      onPress={() => openListing(row.item)}
-                      onToggleFavorite={() => toggleFavorite(row.item)}
-                    />
-                  ),
-                )}
-              </View>
-            ) : (
-              <View
-                style={[
-                  styles.emptyCard,
-                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-                ]}
-              >
-                <View style={[styles.emptyIcon, { backgroundColor: theme.colors.primarySoft }]}>
-                  <Ionicons name="search-outline" size={24} color={theme.colors.primaryDeep} />
-                </View>
-                <AppText variant="h3" align="center">
-                  {isFiltering ? 'Uygun ilan bulunamadı' : 'Henüz ilan yok'}
-                </AppText>
-                <AppText variant="body" color="textSecondary" align="center">
-                  {isFiltering
-                    ? 'Filtreleri gevşetmeyi veya haritada alan çizmeyi dene.'
-                    : 'Yayınlanmış ilan bulunmuyor. İlk ilanı sen oluşturabilirsin.'}
-                </AppText>
-                <View style={styles.emptyActions}>
-                  <Button
-                    label={isFiltering ? 'Filtreleri temizle' : 'İlan oluştur'}
-                    onPress={isFiltering ? clearAll : openCreate}
-                    style={styles.flex}
-                    size="sm"
-                  />
-                  <Button
-                    label={isFiltering ? 'Haritada dene' : 'Haritada keşfet'}
-                    variant="outline"
-                    onPress={openMap}
-                    style={styles.flex}
-                    size="sm"
-                  />
-                </View>
-              </View>
-            )}
-          </>
-        ) : (
-          <>
-            {newest.isLoading ? (
-              <GridSkeleton cardWidth={cardWidth} />
-            ) : (newest.data?.items.length ?? 0) > 0 ? (
-              <View style={styles.section}>
-                <SectionHead
-                  title="Öne çıkanlar"
-                  subtitle="Trabzon'da son yayınlanan ilanlar"
-                  onMore={() => setShowAll(true)}
-                />
-                <View style={styles.grid}>
-                  {newest.data?.items.map((listing) => (
-                    <ListingCard
-                      key={listing.id}
-                      listing={listing}
-                      width={cardWidth}
-                      onPress={() => openListing(listing)}
-                      onToggleFavorite={() => toggleFavorite(listing)}
-                    />
-                  ))}
-                </View>
-              </View>
-            ) : (
-              <EmptyDiscover onCreate={openCreate} onExploreMap={openMap} />
-            )}
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.hScroll}
+          contentContainerStyle={styles.chipRow}
+        >
+          {SORT_OPTIONS.map((option) => (
+            <Chip
+              key={option.key}
+              label={option.label}
+              active={filters.sort === option.key}
+              onPress={() => setSort(option.key)}
+            />
+          ))}
+        </ScrollView>
+    </View>
+  );
 
-            {(rent.data?.items.length ?? 0) > 0 ? (
-              <GridSection
-                title="Kiralık konutlar"
-                subtitle="Aylık kiralık daire, villa ve müstakil evler"
-                items={rent.data?.items ?? []}
-                cardWidth={cardWidth}
-                onMore={() => {
-                  setFilters((current) => ({ ...current, listingKind: 'rent', category: null }));
-                }}
-                onOpen={openListing}
-                onFavorite={toggleFavorite}
-              />
-            ) : null}
+  const emptyState = results.isLoading ? (
+    <ExploreSkeleton />
+  ) : (
+    <View
+      style={[
+        styles.emptyCard,
+        { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+      ]}
+    >
+      <View style={[styles.emptyIcon, { backgroundColor: theme.colors.primarySoft }]}>
+        <Ionicons
+          name={isFiltering ? 'search-outline' : 'home-outline'}
+          size={24}
+          color={theme.colors.primaryDeep}
+        />
+      </View>
+      <AppText variant="h3" align="center">
+        {isFiltering ? 'Uygun ilan bulunamadı' : 'Trabzon’da ilk ilanı sen ver'}
+      </AppText>
+      <AppText variant="body" color="textSecondary" align="center">
+        {isFiltering
+          ? 'Filtreleri gevşetmeyi veya haritada alan çizmeyi dene.'
+          : 'Şu anda yayında ilan yok. İlanını oluşturduğun an yayınlanır; adresin gizli kalır.'}
+      </AppText>
+      <View style={styles.emptyActions}>
+        <Button
+          label={isFiltering ? 'Filtreleri temizle' : 'İlan oluştur'}
+          onPress={isFiltering ? clearAll : openCreate}
+          style={styles.flex}
+          size="sm"
+        />
+        <Button
+          label="Haritada keşfet"
+          variant="outline"
+          onPress={openMap}
+          style={styles.flex}
+          size="sm"
+        />
+      </View>
+      {!isFiltering ? (
+        <View style={styles.trustRow}>
+          <TrustItem icon="flash-outline" label="Anında yayın" />
+          <TrustItem icon="eye-off-outline" label="Gizli konum" />
+          <TrustItem icon="pricetag-outline" label="Ücretsiz ilan" />
+        </View>
+      ) : null}
+    </View>
+  );
 
-            {(sale.data?.items.length ?? 0) > 0 ? (
-              <GridSection
-                title="Satılık ve ticari"
-                subtitle="Satılık konut, işyeri ve arsa ilanları"
-                items={sale.data?.items ?? []}
-                cardWidth={cardWidth}
-                onMore={() => {
-                  setFilters((current) => ({ ...current, listingKind: 'sale', category: null }));
-                }}
-                onOpen={openListing}
-                onFavorite={toggleFavorite}
-              />
-            ) : null}
+  const listFooter = results.isFetchingNextPage ? (
+    <ActivityIndicator color={theme.colors.primary} style={styles.footerSpinner} />
+  ) : null;
 
-            {(favorites.data?.items.length ?? 0) > 0 ? (
-              <GridSection
-                title="Favorilerin"
-                subtitle="Kalbe dokunarak kaydettiğin ilanlar"
-                items={favorites.data?.items ?? []}
-                cardWidth={cardWidth}
-                onOpen={openListing}
-                onFavorite={toggleFavorite}
-              />
-            ) : null}
-
-            {myListings.data && myListings.data.items.length > 0 ? (
-              <View style={styles.section}>
-                <SectionHead
-                  title="İlanlarım"
-                  subtitle="Yayın, taslak ve doğrulama durumları"
-                  onMore={() => navigate('/marketplace/real-estate/my-listings')}
-                />
-                <View
-                  style={[
-                    styles.myCard,
-                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-                  ]}
-                >
-                  {myListings.data.items.slice(0, 3).map((item, index) => (
-                    <Pressable
-                      key={item.id}
-                      accessibilityRole="button"
-                      accessibilityLabel={item.title}
-                      onPress={() => navigate(`/marketplace/real-estate/${item.id}`)}
-                      style={({ pressed }) => [
-                        styles.myRow,
-                        index > 0
-                          ? { borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.border }
-                          : null,
-                        { opacity: pressed ? 0.7 : 1 },
-                      ]}
-                    >
-                      <View style={styles.flex}>
-                        <AppText variant="bodyStrong" numberOfLines={1}>
-                          {item.title}
-                        </AppText>
-                        <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-                          {formatMoney(item.price_cents, item.currency)} · {item.category_name}
-                        </AppText>
-                      </View>
-                      <MyListingBadge status={item.status} eids={item.eids_status} />
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-
-            {(newest.data?.items.length ?? 0) > 0 ? (
-              <View
-                style={[
-                  styles.cta,
-                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-                ]}
-              >
-                <View style={[styles.ctaIcon, { backgroundColor: theme.colors.primarySoft }]}>
-                  <Ionicons name="add" size={20} color={theme.colors.primaryDeep} />
-                </View>
-                <View style={styles.flex}>
-                  <AppText variant="bodyStrong">İlanın var mı?</AppText>
-                  <AppText variant="caption" color="textTertiary" numberOfLines={2}>
-                    İlanın anında yayınlanır; onay beklemez.
-                  </AppText>
-                </View>
-                <Button label="İlan ver" size="sm" fullWidth={false} onPress={openCreate} />
-              </View>
-            ) : null}
-          </>
-        )}
+  return (
+    <>
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <Screen edges={['top', 'left', 'right', 'bottom']} padded={false}>
+        <FlashList
+          style={styles.flex}
+          data={resultRows}
+          renderItem={renderRow}
+          keyExtractor={(row) => row.key}
+          getItemType={(row) => row.type}
+          masonry
+          numColumns={columns}
+          optimizeItemArrangement={false}
+          overrideItemLayout={overrideItemLayout}
+          drawDistance={Math.max(perf.listDrawDistance, 500)}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.listContent}
+          onEndReached={handleEndReached}
+          onEndReachedThreshold={0.6}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={emptyState}
+          ListFooterComponent={listFooter}
+          refreshControl={
+            <QuickRefreshControl
+              refreshing={results.isRefetching}
+              onRefresh={() => {
+                void client.invalidateQueries({ queryKey: ['explore', 're-explore'] });
+                void client.invalidateQueries({ queryKey: ['explore', 'my-listings'] });
+                void client.invalidateQueries({ queryKey: ['explore', 're-saved'] });
+              }}
+              tintColor={theme.colors.primary}
+              colors={[theme.colors.primary]}
+            />
+          }
+        />
       </Screen>
 
       <RealEstateFilterSheet
@@ -1001,134 +926,14 @@ function LinkChip({
   );
 }
 
-function SectionHead({
-  title,
-  subtitle,
-  onMore,
-}: {
-  title: string;
-  subtitle: string;
-  onMore?: () => void;
-}) {
-  const { theme } = useTheme();
+function ExploreSkeleton() {
   return (
-    <View style={styles.sectionHead}>
-      <View style={styles.flex}>
-        <AppText variant="h3" numberOfLines={1}>
-          {title}
-        </AppText>
-        <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-          {subtitle}
-        </AppText>
-      </View>
-      {onMore ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${title} tümünü gör`}
-          onPress={onMore}
-          style={({ pressed }) => [
-            styles.moreChip,
-            { backgroundColor: theme.colors.surfaceMuted, opacity: pressed ? 0.7 : 1 },
-          ]}
-        >
-          <AppText variant="caption" color="textSecondary">
-            Tümü
-          </AppText>
-          <Ionicons name="chevron-forward" size={12} color={theme.colors.textTertiary} />
-        </Pressable>
-      ) : null}
-    </View>
-  );
-}
-
-function GridSection({
-  title,
-  subtitle,
-  items,
-  cardWidth,
-  onMore,
-  onOpen,
-  onFavorite,
-}: {
-  title: string;
-  subtitle: string;
-  items: RealEstateListing[];
-  cardWidth: number;
-  onMore?: () => void;
-  onOpen: (listing: RealEstateListing) => void;
-  onFavorite: (listing: RealEstateListing) => void;
-}) {
-  return (
-    <View style={styles.section}>
-      <SectionHead title={title} subtitle={subtitle} onMore={onMore} />
-      <View style={styles.grid}>
-        {items.map((listing) => (
-          <ListingCard
-            key={listing.id}
-            listing={listing}
-            width={cardWidth}
-            onPress={() => onOpen(listing)}
-            onToggleFavorite={() => onFavorite(listing)}
-          />
-        ))}
-      </View>
-    </View>
-  );
-}
-
-function GridSkeleton({ cardWidth }: { cardWidth: number }) {
-  return (
-    <View style={styles.grid}>
-      {[0, 1, 2, 3].map((index) => (
-        <View key={index} style={{ width: cardWidth }}>
-          <Skeleton height={152} radius={16} />
-          <Skeleton height={14} radius={7} style={styles.skeletonLine} />
-          <Skeleton height={14} radius={7} width="60%" />
+    <View style={styles.skeletonWrap}>
+      {[0, 1, 2, 3, 4, 5].map((index) => (
+        <View key={index} style={styles.skeletonCell}>
+          <Skeleton style={styles.skeletonTile} radius={14} />
         </View>
       ))}
-    </View>
-  );
-}
-
-function EmptyDiscover({
-  onCreate,
-  onExploreMap,
-}: {
-  onCreate: () => void;
-  onExploreMap: () => void;
-}) {
-  const { theme } = useTheme();
-  return (
-    <View
-      style={[
-        styles.emptyCard,
-        { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
-      ]}
-    >
-      <View style={[styles.emptyIcon, { backgroundColor: theme.colors.primarySoft }]}>
-        <Ionicons name="home-outline" size={24} color={theme.colors.primaryDeep} />
-      </View>
-      <AppText variant="h3" align="center">
-        Trabzon’da ilk ilanı sen ver
-      </AppText>
-      <AppText variant="body" color="textSecondary" align="center">
-        Şu anda yayında ilan yok. İlanını oluşturduğun an yayınlanır; adresin gizli kalır.
-      </AppText>
-      <View style={styles.emptyActions}>
-        <Button label="İlan oluştur" onPress={onCreate} style={styles.flex} size="sm" />
-        <Button
-          label="Haritada keşfet"
-          variant="outline"
-          onPress={onExploreMap}
-          style={styles.flex}
-          size="sm"
-        />
-      </View>
-      <View style={styles.trustRow}>
-        <TrustItem icon="flash-outline" label="Anında yayın" />
-        <TrustItem icon="eye-off-outline" label="Gizli konum" />
-        <TrustItem icon="pricetag-outline" label="Ücretsiz ilan" />
-      </View>
     </View>
   );
 }
@@ -1145,32 +950,29 @@ function TrustItem({ icon, label }: { icon: keyof typeof Ionicons.glyphMap; labe
   );
 }
 
-function MyListingBadge({ status, eids }: { status: string; eids?: string | null }) {
-  const map: Record<string, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }> =
-    {
-      published: { label: 'Yayında', tone: 'success' },
-      pending_verification: { label: 'Doğrulama', tone: 'warning' },
-      pending_moderation: { label: 'Moderasyon', tone: 'warning' },
-      draft: { label: 'Taslak', tone: 'neutral' },
-      rejected: { label: 'Reddedildi', tone: 'danger' },
-      expired: { label: 'Süresi doldu', tone: 'warning' },
-      removed: { label: 'Kaldırıldı', tone: 'danger' },
-    };
-  const entry = map[status] ?? { label: status, tone: 'neutral' as const };
-  if (eids === 'verified' && status === 'published') {
-    return <Badge label="EİDS ✓" tone="success" />;
-  }
-  return <Badge label={entry.label} tone={entry.tone} />;
-}
-
 const styles = StyleSheet.create({
-  page: {
+  listContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+  },
+  headerStack: {
+    gap: 12,
+    paddingTop: 2,
+    paddingBottom: 10,
     width: '100%',
     maxWidth: CONTENT_MAX_WIDTH,
     alignSelf: 'center',
-    gap: 12,
+  },
+  tileWrap: { margin: GRID_GAP / 2 },
+  adRow: { margin: GRID_GAP / 2 },
+  footerSpinner: { paddingVertical: 16 },
+  skeletonWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     paddingTop: 2,
   },
+  skeletonCell: { width: '50%', padding: GRID_GAP / 2 },
+  skeletonTile: { width: '100%', aspectRatio: 0.8 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   headerText: { flex: 1, gap: 1 },
   round: {
@@ -1272,45 +1074,6 @@ const styles = StyleSheet.create({
     height: 28,
     borderRadius: 14,
   },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: GRID_GAP },
-  adRow: { width: '100%' },
-  section: { gap: 10, paddingTop: 8 },
-  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  moreChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    paddingHorizontal: 10,
-    height: 28,
-    borderRadius: 14,
-  },
-  myCard: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  myRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 11,
-    paddingHorizontal: 13,
-  },
-  cta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 8,
-    padding: 12,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    width: '100%',
-    maxWidth: 720,
-    alignSelf: 'center',
-  },
-  ctaIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   emptyCard: {
     alignItems: 'center',
     gap: 8,
@@ -1338,7 +1101,6 @@ const styles = StyleSheet.create({
     paddingTop: 6,
   },
   trustItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  skeletonLine: { marginTop: 8, width: '85%' },
   sheetLoading: { gap: 10 },
   savedRow: {
     flexDirection: 'row',

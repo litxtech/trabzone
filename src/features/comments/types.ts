@@ -26,6 +26,10 @@ export type CommentNode = {
   is_mine: boolean;
   can_edit: boolean;
   can_delete: boolean;
+  /** Gönderi sahibi tarafından sabitlenmiş üst-seviye yorum mu? */
+  pinned?: boolean;
+  /** İzleyen kişi bu yorumu sabitleyebilir mi (gönderi sahibi ya da admin)? */
+  can_pin?: boolean;
   moderation_status: string;
   author_id: string;
   author_username: string;

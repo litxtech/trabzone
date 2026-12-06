@@ -13,6 +13,7 @@ import type { LiveNewsNotificationPreferences } from '@/features/live-news/types
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from '@/utils/router';
 import { toMessage } from '@/utils/error-message';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const DEFAULTS: LiveNewsNotificationPreferences = {
   followed_people: true,
@@ -29,6 +30,14 @@ const DEFAULTS: LiveNewsNotificationPreferences = {
  * ilçe bildirimi doğrulama tamamlanmadan gönderilmez.
  */
 export default function LiveNewsNotificationSettingsScreen() {
+  return (
+    <FeatureGate feature="module.live_news" title="Anlık haber bildirimleri">
+      <LiveNewsNotificationSettingsScreenInner />
+    </FeatureGate>
+  );
+}
+
+function LiveNewsNotificationSettingsScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const preferences = useLiveNewsPreferences();
@@ -76,8 +85,8 @@ export default function LiveNewsNotificationSettingsScreen() {
           <Card padding={0}>
             <ToggleRow
               icon="people-outline"
-              title="Takip ettiğim kişiler"
-              description="Takip ettiğin kullanıcı yeni bir anlık gelişme paylaştığında bildir."
+              title="Bağlantı kurduğum kişiler"
+              description="Bağlantı kurduğun kullanıcı yeni bir anlık gelişme paylaştığında bildir."
               value={prefs.followed_people}
               onValueChange={(value) => update({ followed_people: value })}
             />

@@ -4,12 +4,21 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 
 import {
   ActionSheet,
   AppText,
   Avatar,
+  Badge,
   Button,
   Card,
   Logo,
@@ -48,6 +57,7 @@ import type { ModerationTarget } from '@/features/moderation/types';
 import { detectLinkPlatform, sanitizeProfileLinks } from '@/features/profile/utils/profile-links';
 import { ChildProtectedBadge } from '@/features/safety/components/ChildProtectedBadge';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { useProfileSafetyFlags } from '@/features/safety/hooks/use-safety';
@@ -56,6 +66,7 @@ import {
   useContentViewRegistration,
 } from '@/features/views/use-content-views';
 import { useTheme } from '@/theme/ThemeProvider';
+import { isNewMember } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
@@ -273,8 +284,34 @@ export default function PublicProfileScreen() {
     });
   };
 
+  // Sayfa tek ScrollView'da akar; sekmelerin kendi kaydırması yok. Sona
+  // yaklaşıldığında sayaç artar — Check-in sekmesi bir sonraki sayfayı
+  // ister (6'şar grup, aşağı indikçe yüklenir).
+  const [tabsBottomSignal, setTabsBottomSignal] = useState(0);
+  const tabsBottomAt = useRef(0);
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const now = Date.now();
+      if (
+        contentOffset.y + layoutMeasurement.height >= contentSize.height - 480 &&
+        now - tabsBottomAt.current > 800
+      ) {
+        tabsBottomAt.current = now;
+        setTabsBottomSignal((tick) => tick + 1);
+      }
+    },
+    [],
+  );
+
   return (
-    <Screen edges={['top', 'left', 'right']} scroll contentContainerStyle={styles.page}>
+    <Screen
+      edges={['top', 'left', 'right']}
+      scroll
+      onScroll={handleScroll}
+      scrollEventThrottle={160}
+      contentContainerStyle={styles.page}
+    >
       <ScreenHeader
         title={profile ? `@${profile.username}` : 'Profil'}
         onBack={() => router.back()}
@@ -290,7 +327,7 @@ export default function PublicProfileScreen() {
                 { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
               ]}
             >
-              <Ionicons name="ellipsis-horizontal" size={18} color={theme.colors.text} />
+              <Ionicons name="menu-outline" size={20} color={theme.colors.text} />
             </Pressable>
           ) : (
             <View style={styles.menuSpacer} />
@@ -444,7 +481,7 @@ export default function PublicProfileScreen() {
               >
                 <Ionicons name="person-add-outline" size={13} color={theme.colors.textSecondary} />
                 <AppText variant="caption" color="textSecondary">
-                  Seni takip ediyor
+                  Seni bağlantılarına ekledi
                 </AppText>
               </View>
             ) : null}
@@ -466,7 +503,11 @@ export default function PublicProfileScreen() {
                   member={{ number: profile.founder_number, joinedAt: profile.founder_joined_at }}
                 />
               ) : null}
+              {profile.is_supporter ? <SupporterBadge size={17} /> : null}
               {safetyFlags?.is_child_protected ? <ChildProtectedBadge /> : null}
+              {isNewMember(profile.created_at) ? (
+                <Badge label="Yeni" tone="success" />
+              ) : null}
             </View>
             <AppText variant="body" color="textSecondary">
               @{profile.username}
@@ -492,7 +533,7 @@ export default function PublicProfileScreen() {
                 <AppText variant="caption" color="textSecondary" style={styles.flex}>
                   {profile.visibility === 'private'
                     ? 'Bu hesap gizli. Detayları görmek için arkadaş olman gerekiyor.'
-                    : 'Bu hesap yalnızca takipçilerine açık. Takip ederek içerikleri görebilirsin.'}
+                    : 'Bu hesap yalnızca bağlantılarına açık. Bağlantı kurarak içerikleri görebilirsin.'}
                 </AppText>
               </View>
             ) : displayBio ? (
@@ -567,7 +608,7 @@ export default function PublicProfileScreen() {
               <>
                 <View style={styles.actions}>
                   <Button
-                    label={profile.i_follow ? 'Takibi bırak' : 'Takip et'}
+                    label={profile.i_follow ? 'Bağlantıyı kes' : 'Bağlantı kur'}
                     variant={profile.i_follow ? 'outline' : 'primary'}
                     onPress={toggleFollowAction}
                     loading={toggleFollow.isPending}
@@ -821,6 +862,7 @@ export default function PublicProfileScreen() {
               username={profile.username}
               userId={profile.id}
               isOwner={Boolean(profile.is_me)}
+              bottomSignal={tabsBottomSignal}
             />
           )}
 
@@ -836,17 +878,33 @@ export default function PublicProfileScreen() {
         visible={menuOpen}
         title={profile ? `@${profile.username}` : undefined}
         items={[
+          ...(profile?.is_me
+            ? [
+                { key: 'activity', label: 'Hareketler', icon: 'pulse-outline' as const },
+                { key: 'settings', label: 'Ayarlar', icon: 'settings-outline' as const },
+              ]
+            : []),
           { key: 'share', label: 'Profili paylaş', icon: 'share-social-outline' },
           ...(canModerate && profile && !profile.is_me
             ? [{ key: 'moderate', label: 'Moderasyon', icon: 'shield-half-outline' as const }]
             : []),
-          { key: 'report', label: 'Profili bildir', icon: 'flag-outline', destructive: true },
-          { key: 'block', label: 'Engelle', icon: 'ban-outline', destructive: true },
+          ...(profile && !profile.is_me
+            ? [
+                { key: 'report', label: 'Profili bildir', icon: 'flag-outline' as const, destructive: true },
+                { key: 'block', label: 'Engelle', icon: 'ban-outline' as const, destructive: true },
+              ]
+            : []),
         ]}
         onClose={() => setMenuOpen(false)}
         onSelect={(key) => {
           if (key === 'share') {
             void shareProfile();
+          } else if (key === 'activity') {
+            setMenuOpen(false);
+            router.push('/activity' as never);
+          } else if (key === 'settings') {
+            setMenuOpen(false);
+            router.push('/settings' as never);
           } else if (key === 'moderate' && profile) {
             setModTarget({
               kind: 'user',

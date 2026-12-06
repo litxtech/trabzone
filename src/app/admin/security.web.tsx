@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Clipboard from 'expo-clipboard';
-import { useState, type ComponentProps } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useState, type ComponentProps } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
@@ -33,11 +34,26 @@ export default function AdminSecurityScreen() {
   const overview = useSecurityOverview();
   const sessions = useAdminSessions();
   const revoke = useRevokeSession();
-  const [tab, setTab] = useState<'sessions' | 'signals' | 'events'>('sessions');
+  // `?tab=` parametresi: panel araması derin bağlantıyla sekmeye indirir.
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const tabParam = Array.isArray(params.tab) ? params.tab[0] : params.tab;
+  const [tab, setTab] = useState<'sessions' | 'signals' | 'events'>(() =>
+    tabParam === 'signals' || tabParam === 'events' ? tabParam : 'sessions',
+  );
+  useEffect(() => {
+    if (tabParam === 'sessions' || tabParam === 'signals' || tabParam === 'events') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTab(tabParam);
+    }
+  }, [tabParam]);
   const [target, setTarget] = useState<AdminSession | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [mfaOpen, setMfaOpen] = useState(false);
-  const [enrollment, setEnrollment] = useState<{ factorId: string; secret: string; uri: string } | null>(null);
+  const [enrollment, setEnrollment] = useState<{
+    factorId: string;
+    secret: string;
+    uri: string;
+  } | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [mfaError, setMfaError] = useState<string | null>(null);
   const [policyOpen, setPolicyOpen] = useState(false);
@@ -192,17 +208,65 @@ export default function AdminSecurityScreen() {
       }
     >
       <StatGrid>
-        <StatCard label="Aktif oturum" value={String(stats?.active_sessions ?? 0)} icon="key-outline" hint="Son 30 gün içinde aktif" />
-        <StatCard label="Sonlandırılan (7 gün)" value={String(stats?.revoked_sessions_7d ?? 0)} icon="log-out-outline" tone="warning" hint="Manuel veya otomatik" />
-        <StatCard label="Başarısız giriş (24 sa)" value={String(stats?.failed_logins_24h ?? 0)} icon="alert-circle-outline" tone={stats?.failed_logins_24h ? 'danger' : 'success'} hint="Şüpheli denemeler" />
-        <StatCard label="Rate limit ihlali" value={String(stats?.rate_limit_hits_24h ?? 0)} icon="speedometer-outline" tone={stats?.rate_limit_hits_24h ? 'warning' : 'primary'} hint="Kötüye kullanım sinyali" />
-        <StatCard label="Kritik açık şikâyet" value={String(stats?.open_critical_reports ?? 0)} icon="shield-half-outline" tone={stats?.open_critical_reports ? 'danger' : 'success'} hint="Çocuk güvenliği dahil" />
-        <StatCard label="Askıdaki hesap" value={String(stats?.suspended_accounts ?? 0)} icon="pause-circle-outline" hint="Aktif olmayan hesaplar" />
-        <StatCard label="Doğrulanmamış personel oturumu" value={String(stats?.unverified_staff_sessions ?? 0)} icon="warning-outline" tone={stats?.unverified_staff_sessions ? 'warning' : 'success'} hint="MFA bekleyen" />
-        <StatCard label="Oturum süresi" value={`${overview.data?.session_hours ?? 0} sa`} icon="time-outline" hint="Zorunlu yeniden kimlik doğrulama" />
+        <StatCard
+          label="Aktif oturum"
+          value={String(stats?.active_sessions ?? 0)}
+          icon="key-outline"
+          hint="Son 30 gün içinde aktif"
+        />
+        <StatCard
+          label="Sonlandırılan (7 gün)"
+          value={String(stats?.revoked_sessions_7d ?? 0)}
+          icon="log-out-outline"
+          tone="warning"
+          hint="Manuel veya otomatik"
+        />
+        <StatCard
+          label="Başarısız giriş (24 sa)"
+          value={String(stats?.failed_logins_24h ?? 0)}
+          icon="alert-circle-outline"
+          tone={stats?.failed_logins_24h ? 'danger' : 'success'}
+          hint="Şüpheli denemeler"
+        />
+        <StatCard
+          label="Rate limit ihlali"
+          value={String(stats?.rate_limit_hits_24h ?? 0)}
+          icon="speedometer-outline"
+          tone={stats?.rate_limit_hits_24h ? 'warning' : 'primary'}
+          hint="Kötüye kullanım sinyali"
+        />
+        <StatCard
+          label="Kritik açık şikâyet"
+          value={String(stats?.open_critical_reports ?? 0)}
+          icon="shield-half-outline"
+          tone={stats?.open_critical_reports ? 'danger' : 'success'}
+          hint="Çocuk güvenliği dahil"
+        />
+        <StatCard
+          label="Askıdaki hesap"
+          value={String(stats?.suspended_accounts ?? 0)}
+          icon="pause-circle-outline"
+          hint="Aktif olmayan hesaplar"
+        />
+        <StatCard
+          label="Doğrulanmamış personel oturumu"
+          value={String(stats?.unverified_staff_sessions ?? 0)}
+          icon="warning-outline"
+          tone={stats?.unverified_staff_sessions ? 'warning' : 'success'}
+          hint="MFA bekleyen"
+        />
+        <StatCard
+          label="Oturum süresi"
+          value={`${overview.data?.session_hours ?? 0} sa`}
+          icon="time-outline"
+          hint="Zorunlu yeniden kimlik doğrulama"
+        />
       </StatGrid>
 
-      <AdminSection title="Oturum ve sinyal merkezi" subtitle="IP adresleri maskelenir; erişim denetim kaydına yazılır.">
+      <AdminSection
+        title="Oturum ve sinyal merkezi"
+        subtitle="IP adresleri maskelenir; erişim denetim kaydına yazılır."
+      >
         <FilterChips
           options={[
             { key: 'sessions' as const, label: 'Oturumlar' },
@@ -248,7 +312,10 @@ export default function AdminSecurityScreen() {
               </AppText>
             ) : (
               overview.data?.signals.map((signal) => (
-                <View key={signal.user_id} style={[styles.signalRow, { borderColor: theme.colors.divider }]}>
+                <View
+                  key={signal.user_id}
+                  style={[styles.signalRow, { borderColor: theme.colors.divider }]}
+                >
                   <View style={[styles.signalIcon, { backgroundColor: theme.colors.warningSoft }]}>
                     <Ionicons name="warning-outline" size={16} color={theme.colors.warning} />
                   </View>
@@ -277,16 +344,24 @@ export default function AdminSecurityScreen() {
               </AppText>
             ) : (
               overview.data?.events.map((event) => (
-                <View key={String(event.id)} style={[styles.eventRow, { borderColor: theme.colors.divider }]}>
+                <View
+                  key={String(event.id)}
+                  style={[styles.eventRow, { borderColor: theme.colors.divider }]}
+                >
                   <View style={{ flex: 1 }}>
                     <AppText variant="caption" style={{ fontWeight: '600' }}>
                       {event.action_label}
                     </AppText>
                     <AppText variant="caption" color="textTertiary">
-                      {event.actor_name ?? 'Sistem'} · {event.target_type ?? '—'} · {formatDateTimeTr(event.created_at)}
+                      {event.actor_name ?? 'Sistem'} · {event.target_type ?? '—'} ·{' '}
+                      {formatDateTimeTr(event.created_at)}
                     </AppText>
                   </View>
-                  <AppText variant="caption" color="textTertiary" style={{ fontFamily: 'monospace' }}>
+                  <AppText
+                    variant="caption"
+                    color="textTertiary"
+                    style={{ fontFamily: 'monospace' }}
+                  >
                     {event.action_code}
                   </AppText>
                 </View>
@@ -328,7 +403,10 @@ export default function AdminSecurityScreen() {
         ) : (
           <View style={{ gap: 7 }}>
             {mfaStatus.data?.verified.map((factor) => (
-              <View key={factor.id} style={[styles.mfaFactor, { borderColor: theme.colors.divider }]}>
+              <View
+                key={factor.id}
+                style={[styles.mfaFactor, { borderColor: theme.colors.divider }]}
+              >
                 <VerifiedBadge name="checkmark-circle" size={17} color={theme.colors.success} />
                 <View style={{ flex: 1 }}>
                   <AppText variant="caption" style={{ fontWeight: '600' }}>
@@ -360,7 +438,8 @@ export default function AdminSecurityScreen() {
               Kritik işlemlerde MFA zorunluluğu
             </AppText>
             <AppText variant="caption" color="textTertiary">
-              Açıkken özellik değiştirme, rol atama ve oturum sonlandırma gibi işlemler AAL2 oturumu ister.
+              Açıkken özellik değiştirme, rol atama ve oturum sonlandırma gibi işlemler AAL2 oturumu
+              ister.
             </AppText>
           </View>
           {canManage ? (
@@ -373,7 +452,10 @@ export default function AdminSecurityScreen() {
               onPress={() => setPolicyOpen(true)}
             />
           ) : (
-            <Badge label={overview.data?.mfa_required ? 'Açık' : 'Kapalı'} tone={overview.data?.mfa_required ? 'success' : 'neutral'} />
+            <Badge
+              label={overview.data?.mfa_required ? 'Açık' : 'Kapalı'}
+              tone={overview.data?.mfa_required ? 'success' : 'neutral'}
+            />
           )}
         </View>
       </AdminSection>
@@ -394,14 +476,10 @@ export default function AdminSecurityScreen() {
           label="Kritik işlemlerde yeniden kimlik doğrulama"
           value="Aktif"
         />
-        <SecurityLine
-          icon="eye-off-outline"
-          label="IP adresi gösterimi"
-          value="Maskeli"
-        />
+        <SecurityLine icon="eye-off-outline" label="IP adresi gösterimi" value="Maskeli" />
         <AppText variant="caption" color="textTertiary">
-          Oturum sonlandırma ve güvenlik ayarları yalnızca `security.manage` yetkisiyle yapılır.
-          Tüm kararlar gerekçe ve denetim kaydı gerektirir.
+          Oturum sonlandırma ve güvenlik ayarları yalnızca `security.manage` yetkisiyle yapılır. Tüm
+          kararlar gerekçe ve denetim kaydı gerektirir.
         </AppText>
       </AdminSection>
 
@@ -448,7 +526,12 @@ export default function AdminSecurityScreen() {
             ) : enrollment ? (
               <>
                 <View style={styles.qrWrap}>
-                  <QRCode value={enrollment.uri} size={176} backgroundColor="#FFFFFF" color="#0B2A6B" />
+                  <QRCode
+                    value={enrollment.uri}
+                    size={176}
+                    backgroundColor="#FFFFFF"
+                    color="#0B2A6B"
+                  />
                 </View>
                 <View style={{ gap: 4 }}>
                   <AppText variant="caption" color="textSecondary">
@@ -463,7 +546,10 @@ export default function AdminSecurityScreen() {
                     }}
                     style={[styles.secretBox, { backgroundColor: theme.colors.surfaceMuted }]}
                   >
-                    <AppText variant="caption" style={{ fontFamily: 'monospace', letterSpacing: 1 }}>
+                    <AppText
+                      variant="caption"
+                      style={{ fontFamily: 'monospace', letterSpacing: 1 }}
+                    >
                       {enrollment.secret}
                     </AppText>
                     <Ionicons name="copy-outline" size={14} color={theme.colors.textTertiary} />
@@ -584,10 +670,35 @@ function SecurityLine({
 
 const styles = StyleSheet.create({
   empty: { alignItems: 'center', justifyContent: 'center', gap: 7, paddingVertical: 30 },
-  signalRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth },
-  signalIcon: { width: 30, height: 30, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  eventRow: { flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 7, borderTopWidth: StyleSheet.hairlineWidth, flexWrap: 'wrap' },
-  securityLine: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  signalRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'flex-start',
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  signalIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  eventRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    paddingVertical: 7,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexWrap: 'wrap',
+  },
+  securityLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   mfaEmpty: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -596,7 +707,13 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 12,
   },
-  mfaIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  mfaIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   mfaFactor: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -613,7 +730,13 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   mfaSheetHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  mfaClose: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  mfaClose: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   mfaLoading: { alignItems: 'center', paddingVertical: 24 },
   qrWrap: { alignSelf: 'center', padding: 12, backgroundColor: '#FFFFFF', borderRadius: 12 },
   secretBox: {

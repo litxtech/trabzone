@@ -72,8 +72,70 @@ function externalToVenue(place: ExternalPlaceSuggestion, from: { lat: number; ln
   };
 }
 
+// Sağlık/eczane sağlayıcıları: yoğun bölgelerde listeyi doldurup kafe/
+// restoran/işletmeleri ezmesin diye sona itilir (server/place-nearby.js
+// ile aynı kural).
+const LOW_TIER_TYPES = new Set([
+  'pharmacy', 'hospital', 'clinic', 'doctors', 'dentist', 'veterinary', 'healthcare',
+]);
+const LOW_TIER_RE =
+  /eczane|pharmacy|saglik|hastane|medkit|hospital|clinic|doktor|nobetci|medikal|medical|health/i;
+
+function venueLowTier(venue: NearbyVenue): boolean {
+  const types = venue.external?.types;
+  if (types?.some((type) => LOW_TIER_TYPES.has(type.toLowerCase()))) {
+    return true;
+  }
+  return LOW_TIER_RE.test(nameKey(`${venue.icon ?? ''} ${venue.categoryLabel ?? ''}`));
+}
+
+/**
+ * Tek kategorinin listeyi doldurmasını önler: kategoriler round-robin
+ * sırayla dizilir (en yakın temsilciler önce), sağlık sağlayıcıları
+ * sona taşınır. `mixed` istekte (kategori çipi seçilmedi) sağlık kotası
+ * uygulanır; kullanıcı yalnız 'Sağlık' çipini seçtiyse kota devre dışı
+ * kalır — tüm sonuçlar zaten bu gruptandır.
+ */
+function diversifyVenues(venues: NearbyVenue[], mixed: boolean): NearbyVenue[] {
+  const normal: NearbyVenue[] = [];
+  const low: NearbyVenue[] = [];
+  for (const venue of venues) {
+    (venueLowTier(venue) ? low : normal).push(venue);
+  }
+  const buckets = new Map<string, NearbyVenue[]>();
+  for (const venue of normal) {
+    const key = nameKey(venue.categoryLabel ?? '') || 'diger';
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.push(venue);
+    } else {
+      buckets.set(key, [venue]);
+    }
+  }
+  const ordered: NearbyVenue[] = [];
+  for (let idx = 0; ; idx += 1) {
+    let added = false;
+    for (const bucket of buckets.values()) {
+      const venue = bucket[idx];
+      if (venue) {
+        ordered.push(venue);
+        added = true;
+      }
+    }
+    if (!added) {
+      break;
+    }
+  }
+  const lowCap = mixed && normal.length > 0 ? Math.max(2, Math.floor(40 * 0.15)) : low.length;
+  return [...ordered, ...low.slice(0, lowCap)];
+}
+
 /** Aynı işletme iki listede varsa Trabzone kaydı kazanır (çift kayıt yok). */
-function mergeVenues(internal: NearbyVenue[], external: NearbyVenue[]): NearbyVenue[] {
+function mergeVenues(
+  internal: NearbyVenue[],
+  external: NearbyVenue[],
+  mixed: boolean,
+): NearbyVenue[] {
   const out = [...internal];
   for (const venue of external) {
     const dup = out.find(
@@ -85,7 +147,8 @@ function mergeVenues(internal: NearbyVenue[], external: NearbyVenue[]): NearbyVe
       out.push(venue);
     }
   }
-  return out.sort((a, b) => a.distanceM - b.distanceM);
+  out.sort((a, b) => a.distanceM - b.distanceM);
+  return diversifyVenues(out, mixed);
 }
 
 type CacheEntry = { venues: NearbyVenue[]; fetchedAt: number };
@@ -184,6 +247,7 @@ export function useNearbyVenues(input: {
     let effectiveRadius = radii[radii.length - 1] ?? 1000;
     let externalFailed = false;
 
+    const mixed = categories.length === 0;
     const alive = () => !controller.signal.aborted && id === requestId.current;
     // Her kaynak hazır olduğunda listeyi anında güncelle: iç kayıtlar
     // ~100-300ms'de görünür, dış sonuçlar geldiğinde birleşir.
@@ -192,7 +256,7 @@ export function useNearbyVenues(input: {
         return;
       }
       setState({
-        venues: mergeVenues(internalRef.venues, externalRef.venues ?? []),
+        venues: mergeVenues(internalRef.venues, externalRef.venues ?? [], mixed),
         loading,
         effectiveRadius,
         externalFailed,
@@ -219,7 +283,7 @@ export function useNearbyVenues(input: {
       externalFailed = !external.ok && external.reason !== 'too_short';
       publish(false, true);
       cache.set(cacheKey, {
-        venues: mergeVenues(internalRef.venues, externalRef.venues ?? []),
+        venues: mergeVenues(internalRef.venues, externalRef.venues ?? [], mixed),
         fetchedAt: Date.now(),
       });
     });

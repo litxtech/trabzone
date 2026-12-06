@@ -83,6 +83,13 @@ export const NOTIFICATION_KIND_GROUPS: { title: string; rows: NotificationKindRo
         icon: 'sparkles-outline',
         kinds: ['new_member', 'new_member_digest'],
       },
+      {
+        id: 'help',
+        label: 'Dost Zorda',
+        description: 'Yardım çağrıları, teklifler ve dayanışma duyuruları',
+        icon: 'heart-half-outline',
+        kinds: ['help'],
+      },
     ],
   },
   {
@@ -139,7 +146,7 @@ export const NOTIFICATION_KIND_GROUPS: { title: string; rows: NotificationKindRo
       {
         id: 'live_news',
         label: 'Anlık gelişmeler',
-        description: 'Takip ettiğin kişiler ve seçtiğin ilçe',
+        description: 'Bağlantı kurduğun kişiler ve seçtiğin ilçe',
         icon: 'flash-outline',
         kinds: ['live_news', 'live_news_verified'],
       },
@@ -227,7 +234,7 @@ export const NOTIFICATION_CHANNEL_LINKS: {
   {
     id: 'live_news_detail',
     label: 'Anlık haber ayrıntıları',
-    description: 'Takip edilen kişiler, ilçe ve doğrulama',
+    description: 'Bağlantı kurulan kişiler, ilçe ve doğrulama',
     icon: 'options-outline',
     href: '/settings/live-news',
   },

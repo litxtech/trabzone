@@ -40,7 +40,8 @@ export default function MarketPlacesScreen() {
   );
 
   const categories = useMemo(
-    () => bootstrap.data?.place_categories ?? [],
+    () =>
+      (bootstrap.data?.place_categories ?? []).filter((entry) => entry.slug !== 'eczane'),
     [bootstrap.data?.place_categories],
   );
   const districts = bootstrap.data?.districts ?? [];

@@ -1,10 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image as ExpoImage } from 'expo-image';
 import type { FlashListRef } from '@shopify/flash-list';
+import { useIsFocused } from 'expo-router';
 import { useRouter } from '@/utils/router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,8 +23,8 @@ import { DiscoverPersonCard } from '@/features/discovery/components/DiscoverPers
 import { ExploreGrid } from '@/features/discovery/components/ExploreGrid';
 import { ExploreViewer } from '@/features/discovery/components/ExploreViewer';
 import { useTabScrollTop } from '@/features/navigation/tab-scroll';
+import { useExploreFeed, useExploreNewCount } from '@/features/discovery/hooks/use-explore';
 import { exploreMediaUrls, isExplorePost, isVisualMedia } from '@/features/discovery/utils/explore-media';
-import { useFeed } from '@/features/feed/hooks/use-feed';
 import type { FeedPost } from '@/features/feed/services/feed-service';
 import { PROVINCES } from '@/features/profile/constants/regions';
 import { useFollowingIds, useToggleFollow } from '@/features/profile/hooks/use-follow';
@@ -31,6 +33,7 @@ import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat'
 
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const SORTS: { key: DiscoverSort; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
   { key: 'popular', label: 'Popüler', icon: 'flame-outline' },
@@ -38,7 +41,18 @@ const SORTS: { key: DiscoverSort; label: string; icon: React.ComponentProps<type
   { key: 'city', label: 'Şehir', icon: 'location-outline' },
 ];
 
+/** "Yeni gönderiler" hapının ekranda kalma süresi — bildirim gibi kısa. */
+const PILL_SHOW_MS = 5000;
+
 export default function DiscoverScreen() {
+  return (
+    <FeatureGate feature="tab.discover" title="Keşfet">
+      <DiscoverScreenInner />
+    </FeatureGate>
+  );
+}
+
+function DiscoverScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const { data: profile } = useMyProfile();
@@ -73,7 +87,7 @@ export default function DiscoverScreen() {
 
   // Öneri akışı: mevcut feed_list'in "popular" sıralaması. Yalnızca fotoğraf
   // veya video taşıyan klasik gönderiler ızgaraya girer.
-  const feed = useFeed('popular', null);
+  const feed = useExploreFeed();
   const explorePosts = useMemo(() => {
     const all = feed.data?.pages.flatMap((page) => page.items) ?? [];
     // Sayfalar arası skor kayması seyrek de olsa aynı gönderiyi iki kez
@@ -183,6 +197,81 @@ export default function DiscoverScreen() {
   }, [showPeople]);
   useTabScrollTop('discover', scrollToTop);
 
+  // Arka plan yenilik algılaması: listenin en yeni gönderisinden sonra gelen
+  // uygun içerik 45 sn'de bir sayılır. Liste kaydırma sırasında aniden
+  // değişmez; hap dokununca (veya yenileyince) refetch yeni sıralamayı
+  // uygular. Overlay/görüntüleyici açıkken yoklama durur.
+  const focused = useIsFocused();
+  // Uygulama arka plandayken hap sorgusu da durur — boşa istek atılmaz.
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) =>
+      setAppActive(next === 'active'),
+    );
+    return () => sub.remove();
+  }, []);
+  const newestSeen = useMemo(() => {
+    let latest = 0;
+    for (const post of explorePosts) {
+      const ts = Date.parse(post.created_at);
+      if (Number.isFinite(ts) && ts > latest) {
+        latest = ts;
+      }
+    }
+    return latest > 0 ? new Date(latest).toISOString() : null;
+  }, [explorePosts]);
+  // Hap/yenileme dokunuşunda basamak sunucunun saydığı en yeni adaya
+  // çekilir: ilk sayfaya giremeyen veya istemci filtrelerinde elenen
+  // gönderiler yüzünden hap yapışkan kalmaz; sonrasında gelen gerçek
+  // yenilikler yine sayılır.
+  const [ackUntil, setAckUntil] = useState<string | null>(null);
+  const effectiveSince = useMemo(() => {
+    const latest = Math.max(
+      newestSeen ? Date.parse(newestSeen) : 0,
+      ackUntil ? Date.parse(ackUntil) : 0,
+    );
+    return latest > 0 ? new Date(latest).toISOString() : null;
+  }, [newestSeen, ackUntil]);
+  const newPillEnabled = focused && appActive && viewerIndex === null && !showPeople;
+  const newCountData = useExploreNewCount(effectiveSince, newPillEnabled).data;
+  const newPostCount = newCountData?.count ?? 0;
+
+  // Hap bildirim gibi davranır: sayım arttığında birkaç saniyeliğine
+  // görünür, sonra kendiliğinden kalkar — medya üstünde kalıcı durmaz.
+  // Aynı sayım tekrar hap göstermez; yeni artış gelirse yeniden çıkar.
+  const [pill, setPill] = useState<{ count: number; hidden: boolean }>({
+    count: 0,
+    hidden: false,
+  });
+  // Render sırasında durum ayarı (React'in önerdiği prev-karşılaştırma
+  // kalıbı): sayım yükselirse hap yeniden görünür, düşerse/sıfırlanırsa
+  // gizli kalır — sonraki artışta tekrar çıkabilir.
+  if (newPostCount > pill.count) {
+    setPill({ count: newPostCount, hidden: false });
+  } else if (newPostCount < pill.count) {
+    setPill({ count: newPostCount, hidden: true });
+  }
+  const pillVisible = newPostCount > 0 && !pill.hidden;
+  useEffect(() => {
+    if (!pillVisible) {
+      return;
+    }
+    const timer = setTimeout(() => setPill((s) => ({ ...s, hidden: true })), PILL_SHOW_MS);
+    return () => clearTimeout(timer);
+  }, [pillVisible]);
+
+  const refreshExplore = useCallback(() => {
+    setAckUntil(newCountData?.newest ?? effectiveSince);
+    void feed.refetch();
+  }, [feed, newCountData, effectiveSince]);
+
+  const applyNewPosts = useCallback(() => {
+    haptics.tap();
+    setPill((s) => ({ ...s, hidden: true }));
+    gridRef.current?.scrollToTop({ animated: true });
+    refreshExplore();
+  }, [refreshExplore]);
+
   /**
    * Instagram tarzı ince arama satırı: yumuşak gri pill içinde büyüteç +
    * metin alanı; sağdaki kare düğme kişi katmanıyla ızgara arasında geçiş
@@ -283,11 +372,33 @@ export default function DiscoverScreen() {
           contentContainerStyle={{ paddingBottom: theme.layout.tabBarOverlay + 24 }}
           onEndReached={loadMoreExplore}
           onRetry={() => void feed.refetch()}
-          onRefresh={() => void feed.refetch()}
+          onRefresh={refreshExplore}
           onOpenPost={openPost}
           playbackSuspended={viewerIndex !== null || showPeople}
           header={<View style={styles.headerCardWrap}>{headerCard}</View>}
         />
+
+        {/* Yeni içerik hapı: sayım artınca kısa süre görünür; dokununca
+            başa sarar + refetch yeni sıralamayı uygular (Instagram kalıbı). */}
+        {pillVisible && newPostCount > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${newPostCount} yeni gönderi — göster`}
+            onPress={applyNewPosts}
+            style={({ pressed }) => [
+              styles.newPill,
+              {
+                backgroundColor: theme.colors.primary,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="arrow-up" size={13} color="#FFFFFF" />
+            <AppText variant="caption" color="#FFFFFF">
+              Yeni gönderiler
+            </AppText>
+          </Pressable>
+        ) : null}
 
         {showPeople ? (
           <View style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.background }]}>
@@ -516,6 +627,20 @@ export default function DiscoverScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   body: { flex: 1 },
+  // Yeni gönderi bildirimi: arama satırının altında, ızgaranın üstünde
+  // merkezde yüzen küçük hap (başlık kartı ~50px yer kaplar).
+  newPill: {
+    position: 'absolute',
+    top: 56,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    zIndex: 3,
+  },
   // Arama satırı ızgara başlığında ekran kenar payıyla hizalanır.
   headerCardWrap: { paddingHorizontal: 14, marginTop: 4, marginBottom: 10 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },

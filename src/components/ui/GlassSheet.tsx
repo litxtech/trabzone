@@ -16,6 +16,8 @@ export type GlassSheetProps = {
   title?: string;
   subtitle?: string;
   children: ReactNode;
+  /** 'none' verilirse panel animasyonsuz anında açılır (titreme olmaz). */
+  animationType?: 'slide' | 'fade' | 'none';
 };
 
 /**
@@ -23,7 +25,14 @@ export type GlassSheetProps = {
  * glass/glassBorder token'ları + iOS'ta gerçek blur ile çizilir; modern ve
  * içeriği bastırmayan bir görünüm verir.
  */
-export function GlassSheet({ visible, onClose, title, subtitle, children }: GlassSheetProps) {
+export function GlassSheet({
+  visible,
+  onClose,
+  title,
+  subtitle,
+  children,
+  animationType = 'slide',
+}: GlassSheetProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const blurTint = theme.scheme === 'dark' ? 'dark' : 'light';
@@ -41,7 +50,7 @@ export function GlassSheet({ visible, onClose, title, subtitle, children }: Glas
     <Modal
       visible={visible}
       transparent
-      animationType="slide"
+      animationType={animationType}
       onRequestClose={close}
       statusBarTranslucent
     >

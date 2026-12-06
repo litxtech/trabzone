@@ -16,6 +16,7 @@ import type { DiscoverProfile } from '@/features/discovery/services/discover-ser
 import { useDiscoverPeople } from '@/features/discovery/hooks/use-discover';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -285,6 +286,7 @@ function NewChatContent({ initialMode, onClose, onOpenConversation }: NewChatCon
                       {person.is_founder ? (
                         <FounderBadge size={14} username={person.username} displayName={name} />
                       ) : null}
+                      {person.is_supporter ? <SupporterBadge size={14} /> : null}
                     </View>
                     <AppText variant="caption" color="textTertiary" numberOfLines={1}>
                       @{person.username}

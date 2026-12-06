@@ -777,8 +777,8 @@ function DeletedAccountDossier({ data }: { data: DeletedAccountDetail }) {
         {data.city ? <DossierRow label="Şehir" value={data.city} /> : null}
         {data.phone ? <DossierRow label="Telefon" value={data.phone} /> : null}
         <DossierRow
-          label="Takip"
-          value={`${data.followers_count ?? 0} takipçi · ${data.following_count ?? 0} takip`}
+          label="Bağlantılar"
+          value={`${data.followers_count ?? 0} bağlantı · ${data.following_count ?? 0} kurulan`}
         />
         {data.is_verified ? <DossierRow label="Rozet" value="Doğrulanmış hesap" /> : null}
       </DossierBlock>

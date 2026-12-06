@@ -51,6 +51,7 @@ export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldPro
       secure = false,
       containerStyle,
       tapToEdit = false,
+      style,
       onFocus,
       onBlur,
       ...rest
@@ -124,6 +125,7 @@ export const TextField = forwardRef<ComponentRef<typeof TextInput>, TextFieldPro
               theme.typography.body,
               { color: theme.colors.text },
               multiline && styles.inputMultiline,
+              style,
             ]}
             placeholderTextColor={theme.colors.textTertiary}
             selectionColor={theme.colors.primary}

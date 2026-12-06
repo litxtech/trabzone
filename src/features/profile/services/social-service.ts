@@ -111,7 +111,7 @@ export async function followUser(userId: string): Promise<Result<null>> {
     return fail(appError('session_missing'));
   }
   if (me === userId) {
-    return fail(appError('invalid_input', 'Kendini takip edemezsin.'));
+    return fail(appError('invalid_input', 'Kendinle bağlantı kuramazsın.'));
   }
 
   const { error } = await supabase
@@ -259,6 +259,7 @@ export type FriendRequestItem = {
   last_name: string;
   avatar_path: string | null;
   is_verified: boolean;
+  is_supporter?: boolean;
 };
 
 export async function fetchFriendRequests(): Promise<Result<FriendRequestItem[]>> {

@@ -20,6 +20,9 @@ export type Activity = {
   /** Bağlı işletme kaydı (check-in); serbest metin etiketi place_label'da kalır. */
   place_id?: string | null;
   place_name?: string | null;
+  /** Mekânın bağlı olduğu ilçe/şehir — check-in gruplaması için. */
+  place_district?: string | null;
+  place_city?: string | null;
   place_cover_path?: string | null;
   place_category?: string | null;
   share_location: boolean;
@@ -44,6 +47,14 @@ export type ActivityEntry = {
   post: FeedPost;
   activity: Activity;
 };
+
+/** "Kadıköy, İstanbul" — ilçe/şehir etiketi; mekân bağlı değilse null. */
+export function activityPlaceRegion(activity: Activity): string | null {
+  const parts = [activity.place_district, activity.place_city]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value));
+  return parts.length > 0 ? parts.join(', ') : null;
+}
 
 export type ActivityJoinRequest = {
   id: string;

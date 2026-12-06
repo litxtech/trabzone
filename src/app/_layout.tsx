@@ -50,6 +50,11 @@ function RootNavigator() {
           animation: reduceMotion ? 'none' : 'slide_from_right',
           animationDuration: perf.screenTransitionMs,
           gestureEnabled: !reduceMotion,
+          // Instagram-tarzi interaktif geri kaydirma: parmak ekranin her
+          // yerinden baslayabilir, gecis parmagi takip eder ((app) stack'le
+          // ayni davranis — settings gibi root sayfalarda da calisir).
+          fullScreenGestureEnabled: !reduceMotion,
+          animationMatchesGesture: !reduceMotion,
         }}
       >
         {/* Acilistaki oturum gecisleri animasyonsuz: splash'ten uygulamaya

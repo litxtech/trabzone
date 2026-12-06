@@ -45,6 +45,7 @@ import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat'
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatRelativeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 type FilterTab = 'all' | 'requests' | 'interactions' | 'system';
 
@@ -77,6 +78,7 @@ const KIND_METAS: Record<NotificationKind, KindMeta> = {
   community_post: { icon: 'megaphone', badgeBg: '#F59E0B', badgeIconColor: '#FFFFFF' },
   konsey_join: { icon: 'people', badgeBg: '#8B5CF6', badgeIconColor: '#FFFFFF' },
   konsey_hot: { icon: 'flame', badgeBg: '#EF4444', badgeIconColor: '#FFFFFF' },
+  help: { icon: 'heart-half', badgeBg: '#0EA5E9', badgeIconColor: '#FFFFFF' },
 };
 
 function metaForKind(kind: NotificationKind): KindMeta {
@@ -105,6 +107,14 @@ function getTimeGroup(dateStr: string): string {
 type Permission = Awaited<ReturnType<typeof currentPermission>>;
 
 export default function NotificationsScreen() {
+  return (
+    <FeatureGate feature="module.notifications" title="Bildirimler">
+      <NotificationsScreenInner />
+    </FeatureGate>
+  );
+}
+
+function NotificationsScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -318,7 +328,9 @@ export default function NotificationsScreen() {
     const actorName = notification.actor_username
       ? `${notification.actor_first_name ?? ''} ${notification.actor_last_name ?? ''}`.trim() ||
         notification.actor_username
-      : null;
+      : notification.kind === 'security'
+        ? 'Trabzone Review'
+        : null;
     const kindMeta = metaForKind(notification.kind);
     const unreadItem = !notification.read_at;
 
@@ -440,7 +452,7 @@ export default function NotificationsScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={
-                followingSet.has(notification.entity_id) ? 'Takiptesin' : 'Geri Takip Et'
+                followingSet.has(notification.entity_id) ? 'Bağlantın' : 'Bağlantı kur'
               }
               disabled={toggleFollow.isPending}
               onPress={() => toggleMemberFollow(notification)}
@@ -462,7 +474,7 @@ export default function NotificationsScreen() {
                 color={followingSet.has(notification.entity_id) ? 'text' : '#FFFFFF'}
                 style={styles.btnText}
               >
-                {followingSet.has(notification.entity_id) ? 'Takiptesin' : 'Geri Takip'}
+                {followingSet.has(notification.entity_id) ? 'Bağlantın' : 'Bağlantı kur'}
               </AppText>
             </Pressable>
           ) : isNewMember && notification.entity_id ? (
@@ -693,7 +705,7 @@ export default function NotificationsScreen() {
             Henüz bildirim yok
           </AppText>
           <AppText variant="caption" color="textSecondary" align="center" style={styles.emptyDesc}>
-            Gönderilerine gelen beğeniler, yorumlar ve takipçilerin burada listelenecek.
+            Gönderilerine gelen beğeniler, yorumlar ve bağlantıların burada listelenecek.
           </AppText>
         </View>
       ) : (

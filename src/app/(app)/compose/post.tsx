@@ -11,6 +11,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Switch,
   TextInput,
   View,
   useWindowDimensions,
@@ -51,6 +52,7 @@ import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const MAX_MEDIA = 10;
 const MAX_BODY = 4000;
@@ -199,6 +201,14 @@ function readSavedDraft(raw: string | null): SavedPostDraft | null {
 }
 
 export default function ComposePostScreen() {
+  return (
+    <FeatureGate feature="social.post_create" title="Gönderi">
+      <ComposePostScreenInner />
+    </FeatureGate>
+  );
+}
+
+function ComposePostScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{
@@ -291,6 +301,9 @@ function ComposePostForm({
   const [visibilityInput, setVisibility] = useState<PostVisibility>(
     existing?.visibility ?? 'public',
   );
+  // Gönderi sahibi paylaşım anında yorumları kapatabilir; düzenleme
+  // ekranında mevcut kilit durumuyla başlar.
+  const [commentsLocked, setCommentsLocked] = useState(existing?.comments_locked ?? false);
   const [locationInput, setLocation] = useState<ComposerLocation | null>(null);
   // Kısıtlanmış (18 yaş altı) hesapta görünürlük ve konum sunucuda zorunlu
   // olarak kapatılır; arayüz de aynı kuralı önceden uygular.
@@ -617,7 +630,7 @@ function ComposePostForm({
         return;
       }
       updatePost.mutate(
-        { postId: editingId, body: trimmed || null, visibility, topics },
+        { postId: editingId, body: trimmed || null, visibility, topics, commentsLocked },
         {
           onSuccess: () => {
             haptics.success();
@@ -663,6 +676,7 @@ function ComposePostForm({
         locationTag,
         mapPin,
         topics: topics.length > 0 ? topics : null,
+        commentsLocked,
       },
       title: trimmed.split('\n')[0]?.slice(0, 80) ?? '',
       thumbnailUri: assets[0]?.thumbnailUri ?? assets[0]?.uri ?? null,
@@ -685,6 +699,7 @@ function ComposePostForm({
     assets,
     body,
     city,
+    commentsLocked,
     draftKey,
     editingId,
     existingMedia,
@@ -836,7 +851,7 @@ function ComposePostForm({
       <ScreenHeader
         title={editingId ? 'Gönderiyi düzenle' : 'Yeni gönderi'}
         subtitle={editingId ? 'Metni ve görünürlüğü güncelle' : 'Topluluğunla bir şey paylaş'}
-        left={
+        left={voiceOpen ? <View /> :
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Paylaşımdan vazgeç"
@@ -849,7 +864,7 @@ function ComposePostForm({
             </AppText>
           </Pressable>
         }
-        right={
+        right={voiceOpen ? <View /> :
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={editingId ? 'Gönderiyi kaydet' : 'Gönderiyi paylaş'}
@@ -905,6 +920,7 @@ function ComposePostForm({
         ) : null}
       </View>
 
+      {voiceOpen ? <VoicePostSheet visibility={visibility} onClose={() => setVoiceOpen(false)} /> : <>
       {(() => {
         const input = (
           <TextInput
@@ -1153,6 +1169,25 @@ function ComposePostForm({
         </View>
       ) : null}
 
+      {!isCommunity ? (
+        <View style={[styles.switchRow, { borderColor: theme.colors.border }]}>
+          <View style={styles.switchText}>
+            <AppText variant="bodyStrong">Yorumları kapat</AppText>
+            <AppText variant="caption" color="textSecondary">
+              Gönderi sahibi dışında kimse yorum yazamasın
+            </AppText>
+          </View>
+          <Switch
+            value={commentsLocked}
+            onValueChange={(value) => {
+              haptics.selection();
+              setCommentsLocked(value);
+            }}
+            trackColor={{ true: theme.colors.primary }}
+          />
+        </View>
+      ) : null}
+
       {!editingId && !restricted && !isCommunity ? (
         <ComposerLocationRow
           value={location}
@@ -1236,7 +1271,7 @@ function ComposePostForm({
         ) : null}
       </Modal>
 
-      {voiceOpen ? <VoicePostSheet onClose={() => setVoiceOpen(false)} /> : null}
+      </>}
     </Screen>
   );
 }
@@ -1391,6 +1426,15 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   optionGroup: { gap: 8, marginTop: 22 },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    padding: 13,
+    borderRadius: 12,
+    marginTop: 12,
+  },
+  switchText: { flex: 1, gap: 1 },
   segmentRow: { flexDirection: 'row', gap: 8 },
   restrictedNote: {
     flexDirection: 'row',

@@ -209,6 +209,8 @@ type BrandWordmarkProps = {
    * cizilir (feed basligi gibi on plana cikan kullanimlar icin).
    */
   live?: boolean;
+  /** false ise sondaki marka noktasi hic cizilmez. */
+  dot?: boolean;
 };
 
 /**
@@ -223,6 +225,7 @@ export function BrandWordmark({
   color,
   accentColor,
   live = false,
+  dot = true,
 }: BrandWordmarkProps) {
   const { theme, scheme } = useTheme();
   const baseColor = color ?? theme.colors.text;
@@ -290,7 +293,7 @@ export function BrandWordmark({
       >
         {renderLetters()}
       </Text>
-      {live ? (
+      {!dot ? null : live ? (
         <LiveBrandDot size={size} accent={accent} />
       ) : (
         <Text

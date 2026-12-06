@@ -33,6 +33,7 @@ import type { MapPoint } from '@/features/map/types';
 import { pickMedia } from '@/features/media/media-picker';
 import { publicMediaUrl, uploadMedia } from '@/features/media/media-service';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
+import { usePlaceContributors } from '@/features/explore/hooks/use-explore';
 import {
   useAddVenueMedia,
   useToggleVenueFollow,
@@ -495,6 +496,8 @@ function OverviewTab({
   points: MapPoint[];
   onDirections: () => void;
 }) {
+  const contributors = usePlaceContributors(venue.id);
+  const founder = contributors.data?.added_by;
   return (
     <View>
       <View style={[styles.mapWrap, { borderColor: theme.colors.border }]}>
@@ -530,6 +533,29 @@ function OverviewTab({
         <AppText variant="caption" color="textTertiary" style={styles.lastNote}>
           Son check-in {formatRelativeTr(venue.last_checkin_at)}
         </AppText>
+      ) : null}
+      {founder ? (
+        <View
+          style={[
+            styles.rowItem,
+            {
+              backgroundColor: theme.colors.surfaceMuted,
+              borderRadius: 10,
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+              marginTop: 4,
+              alignItems: 'center',
+            },
+          ]}
+        >
+          <Ionicons name="sparkles-outline" size={14} color={theme.colors.primaryDeep} />
+          <AppText variant="caption" color="textSecondary" style={styles.rowText}>
+            Bu mekânı Trabzone’a kazandıran:{' '}
+            <AppText variant="caption" color="primaryDeep">
+              @{founder.username}
+            </AppText>
+          </AppText>
+        </View>
       ) : null}
     </View>
   );

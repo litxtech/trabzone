@@ -60,6 +60,8 @@ export type ReportTargetType =
   | 'room'
   | 'story'
   | 'listing'
+  | 'caps'
+  | 'help_request'
   | 'other';
 
 export type ChildReasonCode =

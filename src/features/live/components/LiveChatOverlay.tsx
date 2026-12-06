@@ -256,11 +256,11 @@ function CommentProfileSheet({
   const followsMe = view?.follows_me ?? false;
 
   const relationLabel = isFriend
-    ? 'Arkadaşsınız'
+    ? 'Bağlantısınız'
     : iFollow
-      ? 'Takip ediyorsun'
+      ? 'Bağlantı kurdun'
       : followsMe
-        ? 'Seni takip ediyor'
+        ? 'Seni bağlantılarına ekledi'
         : null;
 
   // RN Modal KULLANILMAZ: Android'de ayrı pencere açar ve altındaki
@@ -311,19 +311,19 @@ function CommentProfileSheet({
             </AppText>
           ) : null}
 
-          {/* İstatistikler: takipçi / takip edilen / gönderi */}
+          {/* İstatistikler: bağlantı / bağlantı kurulan / gönderi */}
           <View style={styles.statsRow}>
             <View style={styles.statItem}>
               <AppText variant="bodyStrong">{followers}</AppText>
               <AppText variant="caption" color="textTertiary">
-                Takipçi
+                Bağlantı
               </AppText>
             </View>
             {following !== null ? (
               <View style={styles.statItem}>
                 <AppText variant="bodyStrong">{following}</AppText>
                 <AppText variant="caption" color="textTertiary">
-                  Takip
+                  Kurulan
                 </AppText>
               </View>
             ) : null}

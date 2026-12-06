@@ -1,12 +1,13 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useScreenActive } from '@/hooks/use-screen-active';
 
-import type { ActivityEntry, ActivitySort } from '../types';
+import type { ActivityDuration, ActivityEntry, ActivityItem, ActivitySort } from '../types';
 import {
   cancelJoin,
   createActivity,
   endActivity,
+  fetchUserCheckinHistory,
   joinActivity,
   listActivities,
   listJoinRequests,
@@ -14,21 +15,36 @@ import {
   listVenuePeople,
   respondJoinRequest,
 } from '../services/activity-service';
-import type { ActivityDuration, ActivityItem } from '../types';
+
 
 export const activityKeys = {
   all: ['activity'] as const,
-  list: (sort: ActivitySort) => ['activity', 'list', sort] as const,
+  list: (sort: ActivitySort, coords?: { lat: number; lng: number } | null) =>
+    [
+      'activity',
+      'list',
+      sort,
+      (coords?.lat ?? 0).toFixed(3),
+      (coords?.lng ?? 0).toFixed(3),
+    ] as const,
   mine: ['activity', 'mine'] as const,
+  userHistory: (username: string) => ['activity', 'user-history', username] as const,
   joins: (postId: string) => ['activity', 'joins', postId] as const,
   venue: (placeId: string) => ['activity', 'venue', placeId] as const,
 };
 
-export function useActivities(sort: ActivitySort = 'new', coords?: { lat: number; lng: number } | null) {
+export function useActivities(
+  sort: ActivitySort = 'new',
+  coords?: { lat: number; lng: number } | null,
+  options?: { enabled?: boolean },
+) {
   // Ekran arkasındayken dakikalık tazeleme çalışmasın.
   const active = useScreenActive();
   return useInfiniteQuery({
-    queryKey: activityKeys.list(sort),
+    // Koordinat key'in parçası: haritada kamera kayınca 'nearby' listesi
+    // eski merkezde kalmaz; keepPreviousData ile pinler tazelenirken
+    // kaybolup geri gelmez.
+    queryKey: activityKeys.list(sort, coords),
     queryFn: async ({ pageParam }) => {
       const result = await listActivities({
         sort,
@@ -46,11 +62,23 @@ export function useActivities(sort: ActivitySort = 'new', coords?: { lat: number
     // Aktiviteler dakikalar içinde eskir; kısa stale-time canlı tutar.
     staleTime: 30_000,
     refetchInterval: active ? 60_000 : false,
+    placeholderData: keepPreviousData,
+    enabled: options?.enabled ?? true,
   });
 }
 
-/** Mekân sayfasındaki "şu an burada" bölümü: görünür aktif check-in'ler. */
-export function useVenuePeople(placeId: string | null, enabled = true) {
+/**
+ * Mekân sayfasındaki "şu an burada" bölümü: görünür aktif check-in'ler.
+ * `pollMs`: detay ekranları 60 sn'de tazeler; feed'deki aktivite kartları
+ * `false` geçer — kart başına sürekli RPC yerine mount'ta tek okuma yapılır
+ * (aynı mekân queryKey üzerinden dedupe edilir; katıl/bitir mutasyonları
+ * `activityKeys.all` invalidasyonuyla zaten tazeler).
+ */
+export function useVenuePeople(
+  placeId: string | null,
+  enabled = true,
+  pollMs: number | false = 60_000,
+) {
   // Ekran arkasındayken dakikalık tazeleme çalışmasın.
   const active = useScreenActive();
   return useQuery({
@@ -64,7 +92,38 @@ export function useVenuePeople(placeId: string | null, enabled = true) {
       return result.data;
     },
     staleTime: 30_000,
-    refetchInterval: active ? 60_000 : false,
+    refetchInterval: pollMs === false ? false : active ? pollMs : false,
+  });
+}
+
+/**
+ * Profil Check-in sekmesi: hesabın görünür check-in geçmişi. 6'şarlık
+ * sayfalar halinde gelir — sayfa sonuna yaklaşıldıkça `fetchNextPage` ile
+ * bir sonraki grup istenir; tüm geçmiş tek seferde yüklenmez.
+ */
+const USER_HISTORY_PAGE = 6;
+
+export function useUserCheckinHistory(username: string | null, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: activityKeys.userHistory(username ?? 'none'),
+    enabled: enabled && Boolean(username),
+    queryFn: async ({ pageParam }) => {
+      const result = await fetchUserCheckinHistory(
+        username as string,
+        USER_HISTORY_PAGE,
+        pageParam,
+      );
+      if (!result.ok) {
+        throw result.error;
+      }
+      return result.data;
+    },
+    initialPageParam: 0,
+    getNextPageParam: (page, pages) => {
+      const loaded = pages.reduce((sum, item) => sum + item.items.length, 0);
+      return loaded < page.total ? loaded : undefined;
+    },
+    staleTime: 60_000,
   });
 }
 

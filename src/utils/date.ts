@@ -82,6 +82,18 @@ export function formatDayLabelTr(value: string | Date | null | undefined): strin
   return formatDateTr(date);
 }
 
+/** Kaydın üzerinden bu süre geçene kadar üye "yeni" sayılır (1 hafta). */
+export const NEW_MEMBER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Son 1 hafta içinde kaydolan üye — Tanış listesi ve profilde "Yeni" rozeti. */
+export function isNewMember(createdAt: string | Date | null | undefined): boolean {
+  const date = toDate(createdAt);
+  if (!date) {
+    return false;
+  }
+  return Date.now() - date.getTime() < NEW_MEMBER_WINDOW_MS;
+}
+
 /** "5 dk önce", "3 sa önce", "2 gün önce" */
 export function formatRelativeTr(value: string | Date | null | undefined): string {
   const date = toDate(value);

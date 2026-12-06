@@ -136,6 +136,12 @@ export default function MarketMyListingsScreen() {
             İlanlarını yönet, fiyat ve durum güncelle
           </AppText>
         </View>
+        <IconButton
+          name="wallet-outline"
+          variant="soft"
+          accessibilityLabel="Kazançlarım"
+          onPress={() => router.push('/wallet' as never)}
+        />
         <Button
           label="Yeni"
           size="sm"
@@ -299,6 +305,7 @@ export default function MarketMyListingsScreen() {
         title={menuTarget?.title}
         items={[
           { key: 'edit', label: 'İlanı düzenle', icon: 'create-outline' },
+          { key: 'copy', label: 'Kopya oluştur', icon: 'copy-outline' },
           ...(menuTarget?.status === 'active'
             ? [
                 {
@@ -324,6 +331,11 @@ export default function MarketMyListingsScreen() {
           }
           if (key === 'edit') {
             router.push({ pathname: '/marketplace/create', params: { id: selected.id } } as never);
+          } else if (key === 'copy') {
+            router.push({
+              pathname: '/marketplace/create',
+              params: { copy: selected.id },
+            } as never);
           } else if (key === 'sold') {
             updateStatus(selected, 'sold');
           } else if (key === 'archive') {

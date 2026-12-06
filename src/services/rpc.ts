@@ -48,6 +48,7 @@ const TOKENS: Record<string, Mapping> = {
   invalid_media_path: { code: 'invalid_input', message: 'Medya yüklemesi doğrulanamadı.' },
   invalid_visibility: { code: 'invalid_input', message: 'Geçersiz görünürlük seçimi.' },
   invalid_comment: { code: 'invalid_input', message: 'Yorum 1-1000 karakter olmalı.' },
+  pin_limit: { code: 'invalid_input', message: 'En fazla 4 yorum sabitlenebilir.' },
   invalid_parent: { code: 'invalid_input', message: 'Yanıtlanan yorum bulunamadı.' },
   invalid_filter: { code: 'invalid_input', message: 'Geçersiz akış filtresi.' },
   invalid_kind: { code: 'invalid_input', message: 'Geçersiz içerik türü.' },
@@ -117,6 +118,20 @@ const TOKENS: Record<string, Mapping> = {
   account_restricted: {
     code: 'forbidden',
     message: 'Hesabın kısıtlı olduğu için canlı yayın başlatamazsın.',
+  },
+  checkin_banned: {
+    code: 'forbidden',
+    message:
+      'Check-in paylaşımın topluluk kuralları nedeniyle kısıtlandı. Daha sonra tekrar dene.',
+  },
+  ban_not_found: { code: 'not_found', message: 'Kısıtlama kaydı bulunamadı.' },
+  ban_already_active: {
+    code: 'duplicate',
+    message: 'Kullanıcının bu özellik için zaten aktif bir kısıtlaması var.',
+  },
+  invalid_feature: {
+    code: 'invalid_input',
+    message: 'Bu özellik için kısıtlama uygulanamıyor.',
   },
   comment_banned: {
     code: 'forbidden',
@@ -581,7 +596,7 @@ const TOKENS: Record<string, Mapping> = {
 
   // --- Trabzonspor Maç Arenası ---------------------------------------------
   account_inactive: { code: 'forbidden', message: 'Hesabın aktif değil. Bu işlemi yapamazsın.' },
-  comments_locked: { code: 'forbidden', message: 'Bu maçın yorumları moderasyon nedeniyle kilitlendi.' },
+  comments_locked: { code: 'forbidden', message: 'Bu içerik yorumlara kapalı.' },
   comment_not_found: { code: 'not_found', message: 'Yorum bulunamadı. Silinmiş olabilir.' },
   content_not_found: { code: 'not_found', message: 'İçerik bulunamadı veya herkese açık değil.' },
   invalid_content_type: { code: 'invalid_input', message: 'Geçersiz içerik türü.' },
@@ -704,6 +719,11 @@ const TOKENS: Record<string, Mapping> = {
     code: 'subscription_required',
     message:
       'Bu özellik için abonelik gerekiyor. Abonelik ekranından devam edebilirsin.',
+  },
+  message_daily_limit: {
+    code: 'message_daily_limit',
+    message:
+      'Günlük 100 mesaj hakkın doldu. Sınırsız mesaj için Destekçi aboneliğini başlatabilirsin.',
   },
 
   // --- Şu An Trabzon'da ----------------------------------------------------

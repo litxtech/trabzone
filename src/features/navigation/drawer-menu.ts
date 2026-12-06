@@ -104,6 +104,7 @@ export const DEFAULT_DRAWER_ITEMS: DrawerItem[] = [
     hint: 'Konumunu paylaş · çevreni keşfet',
     icon: 'location-outline',
     href: '/checkin',
+    module: 'checkin',
     tone: 'primary',
   }),
   link('map', 'kesfet', 10, {
@@ -160,6 +161,14 @@ export const DEFAULT_DRAWER_ITEMS: DrawerItem[] = [
     module: 'konsey',
     tone: 'primary',
   }),
+  link('dost-zorda', 'topluluk', 65, {
+    label: 'Dost Zorda',
+    hint: 'Topluluk yardımlaşması · yardım iste veya yardım et',
+    icon: 'heart-half-outline',
+    href: '/help',
+    module: 'help',
+    tone: 'primary',
+  }),
   link('ride', 'yolculuk', 70, {
     label: 'Yolculuk Paylaşımı',
     hint: 'Ara · Paylaş · Rezervasyon',
@@ -167,6 +176,12 @@ export const DEFAULT_DRAWER_ITEMS: DrawerItem[] = [
     href: '/ride',
     module: 'ride',
     tone: 'primary',
+  }),
+  link('ride-safety', 'yolculuk', 80, {
+    label: 'Güvenlik merkezi',
+    icon: 'shield-half-outline',
+    href: '/ride/safety',
+    module: 'ride',
   }),
   link('pharmacy', 'saglik', 90, {
     label: 'Eczaneler',
@@ -183,39 +198,7 @@ export const DEFAULT_DRAWER_ITEMS: DrawerItem[] = [
     href: '/deprem',
     module: 'earthquake',
   }),
-  link('support', 'destek', 110, {
-    label: 'Yardım ve Destek',
-    icon: 'headset-outline',
-    href: '/support',
-    tone: 'primary',
-  }),
-  link('my-requests', 'destek', 120, {
-    label: 'Başvurularım',
-    icon: 'clipboard-outline',
-    href: '/support/my-requests',
-    badge: 'safety',
-  }),
-  link('privacy', 'destek', 130, {
-    label: 'Güvenlik ve gizlilik',
-    icon: 'shield-checkmark-outline',
-    href: '/settings/privacy',
-  }),
-  link('child-safety', 'destek', 140, {
-    label: 'Çocuk güvenliği ayarları',
-    icon: 'lock-closed-outline',
-    href: '/settings/child-safety',
-  }),
-  link('child-safety-policy', 'destek', 150, {
-    label: 'Çocuk güvenliği politikası',
-    icon: 'document-text-outline',
-    href: '/policy/child-safety',
-  }),
-  link('ride-safety', 'destek', 160, {
-    label: 'Güvenlik merkezi',
-    icon: 'shield-half-outline',
-    href: '/ride/safety',
-  }),
-  link('settings', 'destek', 170, {
+  link('settings', 'saglik', 105, {
     label: 'Ayarlar',
     hint: 'Profil · Gizlilik · Görünüm',
     icon: 'settings-outline',
@@ -231,7 +214,14 @@ const ITEM_TYPES = new Set<DrawerItemType>(['link', 'store', 'share']);
  * farklı olarak sunucu yapılandırması veya varsayılan kaydı bunları geri
  * getiremez; girişler yalnızca kod değişikliğiyle döner.
  */
-const DRAWER_REMOVED_IDS = new Set<string>([]);
+const DRAWER_REMOVED_IDS = new Set<string>([
+  // Caps girişi profil hamburgerine taşındı; ana menüde sunucu
+  // yapılandırmasıyla bile geri gelmez.
+  'caps',
+  // Check-in Dünyam (keşif/puan/rozet) kişisel istatistik ekranı olduğu
+  // için profil hamburgerine taşındı; ana menüde geri gelmez.
+  'checkin-world',
+]);
 
 /** Sunucudan gelen tek bir öğe kaydını doğrular/normalize eder. */
 function normalizeItem(raw: unknown): DrawerItem | null {
@@ -287,7 +277,10 @@ export function resolveDrawerItems(remoteItems: DrawerItem[]): DrawerItem[] {
   const merged = DEFAULT_DRAWER_ITEMS.map((item) => {
     const override = remote.get(item.id);
     if (!override) return item;
-    return { ...item, ...override, type: item.type };
+    // 'settings' konumu ürün kararıyla sabitlendi (Deprem Merkezi altı);
+    // uzak yapılandırma etiketi/ipucu değiştirebilir ama bölümü değil.
+    const section = item.id === 'settings' ? item.section : override.section;
+    return { ...item, ...override, section, type: item.type };
   });
   const custom = remoteItems.filter(
     (item) => !DEFAULT_DRAWER_ITEMS.some((base) => base.id === item.id),

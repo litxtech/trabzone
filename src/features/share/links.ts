@@ -17,7 +17,9 @@ export type ShareKind =
   | 'listing'
   | 'estate'
   | 'live'
-  | 'earthquake';
+  | 'earthquake'
+  | 'poll'
+  | 'caps';
 
 const SEGMENTS: Record<ShareKind, string> = {
   post: 'gonderi',
@@ -28,6 +30,8 @@ const SEGMENTS: Record<ShareKind, string> = {
   estate: 'emlak',
   live: 'gelisme',
   earthquake: 'deprem',
+  poll: 'anket',
+  caps: 'caps',
 };
 
 /** `/p/...` adresindeki tür adlarını kanonik türlere çevirir. */
@@ -55,6 +59,9 @@ const TYPE_ALIASES: Record<string, ShareKind> = {
   breaking: 'live',
   deprem: 'earthquake',
   earthquake: 'earthquake',
+  anket: 'poll',
+  poll: 'poll',
+  caps: 'caps',
 };
 
 /** Deprem kimliği kaynak önekli kanonik kimliktir (ör. `afad-597506`). */
@@ -118,6 +125,16 @@ export function earthquakeShareLink(id: string): string {
   return shareLink('earthquake', id);
 }
 
+/** Kullanıcı anketi: `/p/anket/{poll_id}`. */
+export function pollShareLink(id: string): string {
+  return shareLink('poll', id);
+}
+
+/** Caps: `/p/caps/{caps_id}`. */
+export function capsShareLink(id: string): string {
+  return shareLink('caps', id);
+}
+
 /**
  * Süreli canlı konum bağlantısı (`/ride/share/{token}`).
  *
@@ -168,6 +185,10 @@ export function resolveShareRoute(type: string, key: string): string | null {
       return `/marketplace/real-estate/${id}`;
     case 'live':
       return `/anlik-haber/${id}`;
+    case 'poll':
+      return `/poll/${id}`;
+    case 'caps':
+      return `/caps/${id}`;
     default:
       return null;
   }

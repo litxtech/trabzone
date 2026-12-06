@@ -25,6 +25,7 @@ export type MapLayerKey =
   | 'posts'
   | 'stories'
   | 'heatmap'
+  | 'checkins'
   | 'help'
   | 'history'
   | 'traffic'
@@ -49,6 +50,7 @@ export type MapPointKind =
   | 'post'
   | 'help'
   | 'capital'
+  | 'checkin'
   | 'cluster';
 
 export type MapPoint = {
@@ -72,6 +74,8 @@ export type MapPoint = {
   tone?: 'primary' | 'accent' | 'success' | 'warning' | 'danger' | 'info';
   /** Kategoriye özel Ionicons adı. */
   icon?: string | null;
+  /** Kategoriye özel emoji glifi (pin/annotation içi modern simge). */
+  emoji?: string | null;
   /** Etiketli işaretlerde dolgu rengi (ör. deprem büyüklük ölçeği); tondan önceliklidir. */
   color?: string | null;
   /** `color` verildiğinde etiket yazı rengi. */

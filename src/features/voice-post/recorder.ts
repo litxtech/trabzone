@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
+import { konseyAudio } from '@/features/konsey/audio/konsey-audio';
 import { releaseTempFile } from '@/features/media/local-file';
 import {
   useExpoAudioModule,
@@ -31,7 +32,7 @@ export type VoicePostRecorderState = {
   take: VoicePostTake | null;
   /** Son tamamlanan kaydın üstüne yazılmasını engellemek için artan sayaç. */
   takeId: number;
-  start: () => Promise<boolean>;
+  start: (stillHeld?: () => boolean) => Promise<boolean>;
   togglePause: () => void;
   finish: () => Promise<VoicePostTake | null>;
   discard: () => Promise<void>;
@@ -124,6 +125,12 @@ function useVoicePostRecorderNative(audio: ExpoAudioModule): VoicePostRecorderSt
   const phaseRef = useRef(phase);
   const takeRef = useRef(take);
   const wasRecordingRef = useRef(false);
+  const finishing = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -147,17 +154,23 @@ function useVoicePostRecorderNative(audio: ExpoAudioModule): VoicePostRecorderSt
     if (samplesRef.current.length > 4000) {
       samplesRef.current.splice(0, samplesRef.current.length - 4000);
     }
-    setLivePeaks(resamplePeaks(samplesRef.current));
-  }, [state.metering, phase]);
+    // The live meter shows recent samples; the saved waveform covers the whole take.
+    const recent = samplesRef.current.slice(-VOICE_POST_PEAKS);
+    setLivePeaks([...Array<number>(VOICE_POST_PEAKS - recent.length).fill(0), ...recent]);
+  }, [state.metering, state.durationMillis, phase]);
 
   const buildTake = useCallback(async (): Promise<VoicePostTake | null> => {
+    const elapsed = recorder.getStatus().durationMillis;
     try {
       await recorder.stop();
     } catch {
       // Durdurma hatası dosyayı geçersiz kılmaz; uri varsa yine de döneriz.
     }
+    // Kayıt için yapılan ses modu sıfırlaması konsey oda sesini ezer —
+    // oturum açıksa profil geri kurulur.
+    void konseyAudio.reassertAudioProfile();
     const uri = recorder.uri ?? state.url;
-    const durationMs = Math.max(0, Math.round(state.durationMillis));
+    const durationMs = Math.max(0, Math.round(elapsed || state.durationMillis));
     const size = state.fileSize > 0 ? state.fileSize : null;
     if (!uri) {
       return null;
@@ -172,10 +185,10 @@ function useVoicePostRecorderNative(audio: ExpoAudioModule): VoicePostRecorderSt
     };
   }, [recorder, state.durationMillis, state.fileSize, state.url]);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (stillHeld: () => boolean = () => true) => {
     try {
       const permission = await audio.requestRecordingPermissionsAsync();
-      if (!permission.granted) {
+      if (!permission.granted || !mounted.current || !stillHeld()) {
         return false;
       }
       await setAudioModeAsync({
@@ -183,9 +196,17 @@ function useVoicePostRecorderNative(audio: ExpoAudioModule): VoicePostRecorderSt
         playsInSilentMode: true,
       });
       samplesRef.current = [];
+      setLivePeaks([]);
       lastSampleAtRef.current = 0;
+      if (!mounted.current || !stillHeld()) return false;
       await recorder.prepareToRecordAsync();
+      if (!mounted.current || !stillHeld()) {
+        await recorder.stop();
+        if (recorder.uri) void releaseTempFile(recorder.uri);
+        return false;
+      }
       recorder.record({ forDuration: VOICE_POST_MAX_SECONDS });
+      phaseRef.current = 'recording';
       setPhase('recording');
       return true;
     } catch {
@@ -216,14 +237,25 @@ function useVoicePostRecorderNative(audio: ExpoAudioModule): VoicePostRecorderSt
   }, [recorder]);
 
   const finish = useCallback(async (): Promise<VoicePostTake | null> => {
-    const result = await buildTake();
-    samplesRef.current = [];
-    setPhase('idle');
-    if (result) {
-      setTake(result);
-      setTakeId((value) => value + 1);
+    if (finishing.current || phaseRef.current === 'idle') return null;
+    finishing.current = true;
+    try {
+      const result = await buildTake();
+      if (!mounted.current) {
+        if (result) void releaseTempFile(result.uri);
+        return null;
+      }
+      if (result) {
+        setTake(result);
+        setTakeId((value) => value + 1);
+      }
+      return result;
+    } finally {
+      finishing.current = false;
+      phaseRef.current = 'idle';
+      samplesRef.current = [];
+      if (mounted.current) setPhase('idle');
     }
-    return result;
   }, [buildTake]);
 
   const discard = useCallback(async () => {
@@ -234,6 +266,7 @@ function useVoicePostRecorderNative(audio: ExpoAudioModule): VoicePostRecorderSt
     } catch {
       // Dosya silme yine de denenir.
     }
+    void konseyAudio.reassertAudioProfile();
     const uri = recorder.uri ?? state.url;
     if (uri) {
       void releaseTempFile(uri);

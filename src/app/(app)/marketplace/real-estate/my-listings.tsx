@@ -1,10 +1,23 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, FlatList, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Badge, Button, Screen, ScreenHeader, Skeleton } from '@/components/ui';
+import {
+  ActionSheet,
+  AppText,
+  Badge,
+  Button,
+  IconButton,
+  Screen,
+  ScreenHeader,
+  Skeleton,
+} from '@/components/ui';
 import { StorageImage } from '@/features/explore/components/StorageImage';
-import { useDeleteRealEstateListing, useMyListings } from '@/features/explore/hooks/use-explore';
+import {
+  useDeleteRealEstateListing,
+  useMyListings,
+  useSetRealEstateStatus,
+} from '@/features/explore/hooks/use-explore';
 import type { MyListing } from '@/features/explore/types';
 import { formatMoney, formatRelative } from '@/features/explore/utils/format';
 import { listingStatusLabel } from '@/features/real-estate/labels';
@@ -12,15 +25,17 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { ViewCount } from '@/features/views/components/ViewCount';
 import { useRouter } from '@/utils/router';
 
-type FilterKey = 'all' | 'draft' | 'pending' | 'published' | 'rejected';
+type FilterKey = 'all' | 'draft' | 'pending' | 'published' | 'rejected' | 'sold' | 'closed';
 
 const FILTERS: { key: FilterKey; label: string; statuses: string[] | null }[] = [
   { key: 'all', label: 'Tümü', statuses: null },
   { key: 'draft', label: 'Taslak', statuses: ['draft', 'rejected'] },
   { key: 'pending', label: 'Doğrulama', statuses: ['pending_verification', 'pending_moderation'] },
   { key: 'published', label: 'Yayında', statuses: ['published'] },
-  { key: 'rejected', label: 'Reddedilen', statuses: ['rejected'] },
+  { key: 'sold', label: 'Satıldı', statuses: ['sold'] },
+  { key: 'closed', label: 'Kaldırıldı', statuses: ['archived', 'expired', 'removed'] },
 ];
+
 export default function MyRealEstateListingsScreen() {
   const router = useRouter();
   const { theme } = useTheme();
@@ -36,40 +51,24 @@ export default function MyRealEstateListingsScreen() {
 
   const counts = useMemo(() => {
     const all = listings.data?.items ?? [];
-    return {
-      all: all.length,
-      draft: all.filter((item) => ['draft', 'rejected'].includes(item.status)).length,
-      pending: all.filter((item) =>
-        ['pending_verification', 'pending_moderation'].includes(item.status),
-      ).length,
-      published: all.filter((item) => item.status === 'published').length,
-      rejected: all.filter((item) => item.status === 'rejected').length,
-    };
+    const countsByKey = new Map<FilterKey, number>();
+    for (const entry of FILTERS) {
+      countsByKey.set(
+        entry.key,
+        entry.statuses
+          ? all.filter((item) => entry.statuses?.includes(item.status)).length
+          : all.length,
+      );
+    }
+    return countsByKey;
   }, [listings.data?.items]);
 
-  return (
-    <Screen edges={['top', 'left', 'right']} scroll>
-      <ScreenHeader
-        title="İlanlarım"
-        subtitle="Yayın, taslak ve doğrulama durumları"
-        onBack={() => router.back()}
-      />
-
-      <View style={styles.summary}>
-        <Summary label="Toplam" value={counts.all} tone={theme.colors.primaryDeep} />
-        <Summary label="Yayında" value={counts.published} tone={theme.colors.success} />
-        <Summary label="Doğrulama" value={counts.pending} tone={theme.colors.warning} />
-        <Summary label="Taslak" value={counts.draft} tone={theme.colors.textSecondary} />
-      </View>
-
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.chips}
-      >
+  const header = (
+    <View style={styles.headerBlock}>
+      <View style={styles.chipRow}>
         {FILTERS.map((item) => {
           const active = filter === item.key;
+          const count = counts.get(item.key) ?? 0;
           return (
             <Pressable
               key={item.key}
@@ -87,49 +86,77 @@ export default function MyRealEstateListingsScreen() {
               <AppText variant="caption" color={active ? 'onPrimary' : 'textSecondary'}>
                 {item.label}
               </AppText>
+              <AppText variant="caption" color={active ? 'onPrimary' : 'textTertiary'}>
+                {count}
+              </AppText>
             </Pressable>
           );
         })}
-      </ScrollView>
+      </View>
+    </View>
+  );
+
+  return (
+    <Screen edges={['top', 'left', 'right']}>
+      <ScreenHeader
+        title="İlanlarım"
+        onBack={() => router.back()}
+        right={
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <IconButton
+              name="wallet-outline"
+              variant="soft"
+              accessibilityLabel="Kazançlarım"
+              onPress={() => router.push('/wallet' as never)}
+            />
+            <IconButton
+              name="add"
+              variant="soft"
+              accessibilityLabel="Yeni ilan oluştur"
+              onPress={() => router.push('/marketplace/real-estate/create' as never)}
+            />
+          </View>
+        }
+      />
 
       {listings.isLoading ? (
         <View style={styles.skeleton}>
-          <Skeleton height={88} radius={16} />
-          <Skeleton height={88} radius={16} />
-          <Skeleton height={88} radius={16} />
-        </View>
-      ) : items.length === 0 ? (
-        <View style={styles.empty}>
-          <View style={[styles.emptyIcon, { backgroundColor: theme.colors.primarySoft }]}>
-            <Ionicons name="albums-outline" size={26} color={theme.colors.primaryDeep} />
-          </View>
-          <AppText variant="h3" align="center">
-            Bu filtrede ilan yok
-          </AppText>
-          <AppText variant="body" color="textSecondary" align="center">
-            Yeni bir emlak ilanı oluşturarak Trabzon’daki alıcılara ulaş.
-          </AppText>
-          <Button
-            label="İlan oluştur"
-            onPress={() => router.push('/marketplace/real-estate/create' as never)}
-            style={styles.emptyButton}
-          />
+          <Skeleton height={76} radius={12} />
+          <Skeleton height={76} radius={12} />
+          <Skeleton height={76} radius={12} />
+          <Skeleton height={76} radius={12} />
         </View>
       ) : (
-        <View style={styles.list}>
-          {items.map((item) => (
-            <ListingRow key={item.id} item={item} />
-          ))}
-        </View>
-      )}
-
-      <View style={styles.footer}>
-        <Button
-          label="Yeni ilan oluştur"
-          variant="secondary"
-          onPress={() => router.push('/marketplace/real-estate/create' as never)}
+        <FlatList
+          data={items}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => <ListingRow item={item} />}
+          ListHeaderComponent={header}
+          ItemSeparatorComponent={() => (
+            <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          )}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <View style={[styles.emptyIcon, { backgroundColor: theme.colors.primarySoft }]}>
+                <Ionicons name="albums-outline" size={26} color={theme.colors.primaryDeep} />
+              </View>
+              <AppText variant="h3" align="center">
+                Bu filtrede ilan yok
+              </AppText>
+              <AppText variant="body" color="textSecondary" align="center">
+                Yeni bir emlak ilanı oluşturarak Trabzon’daki alıcılara ulaş.
+              </AppText>
+              <Button
+                label="İlan oluştur"
+                onPress={() => router.push('/marketplace/real-estate/create' as never)}
+                style={styles.emptyButton}
+              />
+            </View>
+          }
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
         />
-      </View>
+      )}
     </Screen>
   );
 }
@@ -138,8 +165,17 @@ function ListingRow({ item }: { item: MyListing }) {
   const router = useRouter();
   const { theme } = useTheme();
   const remove = useDeleteRealEstateListing();
+  const setStatus = useSetRealEstateStatus();
+  const [menuOpen, setMenuOpen] = useState(false);
   const status = listingStatusLabel(item.status);
   const editable = ['draft', 'rejected', 'published', 'expired', 'archived'].includes(item.status);
+
+  const changeStatus = (next: 'sold' | 'archived' | 'published') => {
+    setStatus.mutate(
+      { id: item.id, status: next },
+      { onError: (error) => Alert.alert('İlan güncellenemedi', error.message) },
+    );
+  };
 
   const confirmDelete = () => {
     Alert.alert(
@@ -164,15 +200,7 @@ function ListingRow({ item }: { item: MyListing }) {
       accessibilityRole="button"
       accessibilityLabel={item.title}
       onPress={() => router.push(`/marketplace/real-estate/${item.id}` as never)}
-      style={({ pressed }) => [
-        styles.row,
-        theme.shadows.xs,
-        {
-          backgroundColor: theme.colors.surface,
-          borderColor: theme.colors.border,
-          opacity: pressed ? 0.9 : 1,
-        },
-      ]}
+      style={({ pressed }) => [styles.row, { opacity: pressed ? 0.7 : 1 }]}
     >
       <View style={[styles.thumb, { backgroundColor: theme.colors.surfaceMuted }]}>
         <StorageImage
@@ -181,149 +209,131 @@ function ListingRow({ item }: { item: MyListing }) {
           style={StyleSheet.absoluteFill}
         />
         {!item.cover_path ? (
-          <Ionicons name="home-outline" size={22} color={theme.colors.textTertiary} />
+          <Ionicons name="home-outline" size={20} color={theme.colors.textTertiary} />
         ) : null}
       </View>
+
       <View style={styles.rowBody}>
         <View style={styles.rowTop}>
-          <AppText variant="bodyStrong" numberOfLines={2} style={styles.flex}>
+          <AppText variant="bodyStrong" numberOfLines={1} style={styles.flex}>
             {item.title}
           </AppText>
           <Badge label={status.label} tone={status.tone} />
         </View>
         <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-          {[item.district, item.neighborhood].filter(Boolean).join(', ') || 'Trabzon'} ·{' '}
-          {item.category_name}
+          {[item.district, item.neighborhood].filter(Boolean).join(', ') || 'Trabzon'}
         </AppText>
         <View style={styles.rowMeta}>
-          <AppText variant="bodyStrong" color="primaryDeep">
+          <AppText variant="bodyStrong" color="primaryDeep" numberOfLines={1}>
             {formatMoney(item.price_cents, item.currency)}
           </AppText>
-          <View style={styles.metaRight}>
-            <ViewCount
-              type="real_estate_listing"
-              id={item.id}
-              size={12}
-              showLabel
-              label="görüntüleme"
-            />
-            <AppText variant="caption" color="textTertiary">
-              {formatRelative(item.updated_at)}
-            </AppText>
-          </View>
+          <ViewCount
+            type="real_estate_listing"
+            id={item.id}
+            size={11}
+            showLabel={false}
+          />
+          <Ionicons name="heart-outline" size={11} color={theme.colors.textTertiary} />
+          <AppText variant="caption" color="textTertiary">
+            {item.favorite_count}
+          </AppText>
+          <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+            {formatRelative(item.updated_at)}
+          </AppText>
         </View>
         {item.rejection_reason ? (
-          <AppText variant="caption" color="danger" numberOfLines={2}>
+          <AppText variant="caption" color="danger" numberOfLines={1}>
             {item.rejection_reason}
           </AppText>
         ) : null}
-        <View style={styles.actionRow}>
-          {editable ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="İlanı düzenle"
-              onPress={(event) => {
-                event.stopPropagation();
-                router.push(`/marketplace/real-estate/create?id=${item.id}` as never);
-              }}
-              style={[styles.actionButton, { backgroundColor: theme.colors.primarySoft }]}
-            >
-              <Ionicons name="create-outline" size={14} color={theme.colors.primaryDeep} />
-              <AppText variant="caption" color="primaryDeep">
-                Düzenle
-              </AppText>
-            </Pressable>
-          ) : null}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="İlanı sil"
-            disabled={remove.isPending}
-            onPress={(event) => {
-              event.stopPropagation();
-              confirmDelete();
-            }}
-            style={[
-              styles.actionButton,
-              {
-                backgroundColor: theme.colors.dangerSoft,
-                opacity: remove.isPending ? 0.5 : 1,
-              },
-            ]}
-          >
-            <Ionicons name="trash-outline" size={14} color={theme.colors.danger} />
-            <AppText variant="caption" color="danger">
-              Sil
-            </AppText>
-          </Pressable>
-        </View>
       </View>
+
+      <View style={styles.actions}>
+        <IconButton
+          name="ellipsis-horizontal"
+          variant="soft"
+          size={17}
+          accessibilityLabel="İlan işlemleri"
+          disabled={remove.isPending || setStatus.isPending}
+          onPress={() => setMenuOpen(true)}
+          style={styles.actionIcon}
+        />
+      </View>
+
+      <ActionSheet
+        visible={menuOpen}
+        title={item.title}
+        items={[
+          ...(editable
+            ? [{ key: 'edit', label: 'İlanı düzenle', icon: 'create-outline' as const }]
+            : []),
+          { key: 'copy', label: 'Kopya oluştur', icon: 'copy-outline' as const },
+          ...(item.status === 'published'
+            ? [
+                {
+                  key: 'sold',
+                  label: 'Satıldı olarak işaretle',
+                  icon: 'checkmark-done-outline' as const,
+                },
+                { key: 'archive', label: 'Yayından kaldır', icon: 'eye-off-outline' as const },
+              ]
+            : []),
+          ...(['sold', 'archived', 'expired'].includes(item.status)
+            ? [{ key: 'relist', label: 'Tekrar yayınla', icon: 'refresh-outline' as const }]
+            : []),
+          { key: 'delete', label: 'İlanı sil', icon: 'trash-outline' as const, destructive: true },
+        ]}
+        onClose={() => setMenuOpen(false)}
+        onSelect={(key) => {
+          setMenuOpen(false);
+          if (key === 'edit') {
+            router.push(`/marketplace/real-estate/create?id=${item.id}` as never);
+          } else if (key === 'copy') {
+            router.push(`/marketplace/real-estate/create?copy=${item.id}` as never);
+          } else if (key === 'sold') {
+            changeStatus('sold');
+          } else if (key === 'archive') {
+            changeStatus('archived');
+          } else if (key === 'relist') {
+            changeStatus('published');
+          } else if (key === 'delete') {
+            confirmDelete();
+          }
+        }}
+      />
     </Pressable>
   );
 }
 
-function Summary({ label, value, tone }: { label: string; value: number; tone: string }) {
-  const { theme } = useTheme();
-  return (
-    <View style={[styles.summaryCell, { borderColor: theme.colors.border }]}>
-      <AppText variant="h3" color={tone}>
-        {value}
-      </AppText>
-      <AppText variant="caption" color="textTertiary">
-        {label}
-      </AppText>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  summary: { flexDirection: 'row', gap: 8, paddingTop: 4 },
-  summaryCell: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderRadius: 13,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  chips: { gap: 7, paddingVertical: 12, alignItems: 'center' },
+  headerBlock: { paddingBottom: 8 },
+  chipRow: { flexDirection: 'row', gap: 6, paddingTop: 4, paddingBottom: 8 },
   chip: {
-    paddingHorizontal: 12,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  list: { gap: 9 },
-  row: {
     flexDirection: 'row',
-    gap: 10,
-    padding: 10,
-    borderRadius: 17,
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    height: 30,
+    borderRadius: 15,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  listContent: { paddingBottom: 24 },
+  divider: { height: StyleSheet.hairlineWidth },
+  row: { flexDirection: 'row', gap: 11, paddingVertical: 11, alignItems: 'center' },
   thumb: {
-    width: 78,
-    height: 92,
-    borderRadius: 12,
+    width: 60,
+    height: 60,
+    borderRadius: 11,
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rowBody: { flex: 1, gap: 5 },
-  rowTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
-  rowMeta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  metaRight: { alignItems: 'flex-end', gap: 1 },
-  actionRow: { flexDirection: 'row', gap: 7 },
-  actionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 9,
-    alignSelf: 'flex-start',
-  },
-  empty: { alignItems: 'center', gap: 9, paddingVertical: 36, paddingHorizontal: 24 },
+  rowBody: { flex: 1, gap: 3, minWidth: 0 },
+  rowTop: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  actions: { gap: 4, alignItems: 'center' },
+  actionIcon: { width: 34, height: 34 },
+  empty: { alignItems: 'center', gap: 9, paddingVertical: 44, paddingHorizontal: 24 },
   emptyIcon: {
     width: 54,
     height: 54,
@@ -332,7 +342,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   emptyButton: { maxWidth: 240 },
-  skeleton: { gap: 9 },
-  footer: { paddingTop: 16 },
+  skeleton: { gap: 9, paddingTop: 12 },
   flex: { flex: 1 },
 });

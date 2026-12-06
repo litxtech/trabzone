@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -31,6 +32,31 @@ const GROUP_LABELS: Record<string, string> = {
   legal: 'Hukuki',
   konsey: 'Konsey',
   community: 'Topluluk Masası',
+  subscription: 'Abonelik',
+  feed: 'Akış',
+  live: 'Canlı yayın',
+  live_news: 'Anlık haber',
+  poll: 'Anketler',
+  polls: 'Anketler',
+  caps: 'Caps',
+  map: 'Harita',
+  explore: 'Keşfet ve mekânlar',
+  ride: 'Yolculuk',
+  help: 'Dost Zorda',
+  pharmacy: 'Eczane',
+  earthquake: 'Deprem',
+  real_estate: 'Emlak',
+  ads: 'Reklam',
+  content: 'İçerik',
+  news: 'Haberler',
+  campaign: 'Bildirim kampanyaları',
+  campaigns: 'Bildirim kampanyaları',
+  moderation: 'Moderasyon',
+  reports: 'Şikâyetler',
+  demo: 'Demo',
+  founder: 'Kurucu üyeler',
+  menu: 'Menü',
+  splash: 'Açılış ekranı',
 };
 
 export default function AdminSettingsScreen() {
@@ -39,7 +65,16 @@ export default function AdminSettingsScreen() {
   const canManage = (me.data?.permissions ?? []).includes('settings.manage');
   const settings = useSettings();
   const [search, setSearch] = useState('');
+  // `?group=` parametresi: panel araması ayar grubuna derin bağlanır.
+  const params = useLocalSearchParams<{ group?: string }>();
+  const groupParam = Array.isArray(params.group) ? params.group[0] : params.group;
   const [group, setGroup] = useState<string>('all');
+  useEffect(() => {
+    if (groupParam) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setGroup(groupParam);
+    }
+  }, [groupParam]);
   const [editing, setEditing] = useState<AppSetting | null>(null);
 
   const groups = useMemo(() => {
@@ -72,7 +107,7 @@ export default function AdminSettingsScreen() {
   return (
     <AdminPage
       title="Uygulama Ayarları"
-      subtitle="Merkezi yapılandırma: içerik kuralları, saklama süreleri, özellik eşikleri ve güvenlik parametreleri."
+      subtitle="Uygulamanın genel kuralları buradan değiştirilir: saklama süreleri, limitler, eşikler ve güvenlik değerleri."
       refreshing={settings.isRefetching}
       onRefresh={() => void settings.refetch()}
       actions={
@@ -82,11 +117,11 @@ export default function AdminSettingsScreen() {
         />
       }
     >
-      <AdminSection title="Ayarları ara" subtitle="Anahtar veya açıklama ile filtreleyin.">
+      <AdminSection title="Ayarları ara" subtitle="Adını ya da açıklamasını yazarak bul.">
         <AdminToolbar>
           <View style={{ flexGrow: 1, flexBasis: 260, minWidth: 220 }}>
             <TextField
-              placeholder="Ayar anahtarı ara…"
+              placeholder="Ayar ara — ad veya açıklama…"
               value={search}
               onChangeText={setSearch}
               leftIcon="search-outline"
@@ -108,7 +143,8 @@ export default function AdminSettingsScreen() {
         <View style={[styles.errorCard, { backgroundColor: theme.colors.dangerSoft }]}>
           <Ionicons name="alert-circle-outline" size={18} color={theme.colors.danger} />
           <AppText variant="caption" color="danger" style={{ flex: 1 }}>
-            Ayarlar yüklenemedi. `settings.view` yetkinizi kontrol edin.
+            Ayarlar yüklenemedi. Yenilemeyi deneyin; sorun sürerse hesabınızın bu sayfa için
+            görüntüleme yetkisi olmayabilir.
           </AppText>
           <Button
             label="Yenile"
@@ -174,18 +210,20 @@ function SettingRow({
     <View style={[styles.settingRow, { borderColor: theme.colors.divider }]}>
       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-          <AppText variant="caption" style={{ fontWeight: '700', fontFamily: 'monospace' }}>
-            {setting.key}
+          <AppText variant="bodyStrong" numberOfLines={2}>
+            {setting.description ?? setting.key}
           </AppText>
           {setting.is_public ? (
-            <Badge label="genel" tone="neutral" />
+            <Badge label="Herkes görebilir" tone="neutral" />
           ) : (
-            <Badge label="sunucu" tone="accent" />
+            <Badge label="Yalnızca yönetim" tone="accent" />
           )}
         </View>
-        <AppText variant="caption" color="textTertiary" numberOfLines={2}>
-          {setting.description ?? 'Açıklama yok.'}
-        </AppText>
+        {setting.description ? (
+          <AppText variant="caption" color="textTertiary" style={{ fontFamily: 'monospace' }}>
+            {setting.key}
+          </AppText>
+        ) : null}
         <AppText variant="caption" color="textTertiary">
           {formatDateTimeTr(setting.updated_at)} · {setting.updated_by_name ?? 'Sistem'}
         </AppText>
@@ -346,7 +384,7 @@ function SettingEditor({
               <TextField
                 label={
                   type === 'json'
-                    ? 'JSON değeri'
+                    ? 'Değer (JSON)'
                     : type === 'number'
                       ? 'Sayısal değer'
                       : 'Metin değeri'

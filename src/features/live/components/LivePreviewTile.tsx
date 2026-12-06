@@ -1,42 +1,32 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar } from '@/components/ui';
 import { LiveElapsedText } from '@/features/live/components/LiveElapsedText';
-import { LiveRoomMedia } from '@/features/live/components/LiveRoomMedia';
-import { INITIAL_LIVE_MEDIA_STATE, type LiveMediaState } from '@/features/live/components/live-media-types';
-import { useLiveStreamToken } from '@/features/live/hooks/use-live';
 import type { LiveStreamCard } from '@/features/live/types';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
-import { useState } from 'react';
 
 const TILE_WIDTH = 148;
 const TILE_HEIGHT = 208;
 
 /**
- * Feed'deki sessiz canlı yayın kartı: LiveKit odasına yalnızca abone olur,
- * ses izi kapalıdır (muted). Dokununca tam ekran yayın açılır.
- * Medya katmanı `pointerEvents="none"` olduğu için dokunuşlar kartın
- * kendisine düşer.
+ * Feed'deki canlı yayın penceresi: yayına bağlanmadan buzlu cam üstünde
+ * yayıncı avatarını ve yayın başlığını gösterir. Ses ve video önizlemesi
+ * yoktur — LiveKit odasına hiç bağlanmaz. Dokununca tam ekran yayın açılır.
  */
 export function LivePreviewTile({
   stream,
   onPress,
-  enabled = true,
 }: {
   stream: LiveStreamCard;
   onPress: () => void;
-  /**
-   * Ekran odakta değilken false verilir: LiveKit odası ve video kod
-   * çözümü tamamen kapanır (arka planda çalışan WebRTC en büyük ısınma
-   * kaynağıydı); avatar geri düşüşü görünür kalır, odakta yeniden bağlanır.
-   */
-  enabled?: boolean;
 }) {
   const { theme } = useTheme();
-  const token = useLiveStreamToken(stream.id, enabled);
-  const [, setMedia] = useState<LiveMediaState>(INITIAL_LIVE_MEDIA_STATE);
+  const blurTint = theme.scheme === 'dark' ? 'dark' : 'light';
 
   const hostName =
     `${stream.host_first_name} ${stream.host_last_name}`.trim() || stream.host_username;
@@ -56,28 +46,27 @@ export function LivePreviewTile({
         {
           width: TILE_WIDTH,
           height: TILE_HEIGHT,
-          borderColor: theme.colors.border,
+          borderColor: 'rgba(255,255,255,0.16)',
           opacity: pressed ? 0.85 : 1,
         },
       ]}
     >
-      {/* Avatar, video karesi gelene kadar arkada kalır; LiveRoomMedia
-          sahnesi kare yoksa hiçbir şey çizmez. */}
-      <View style={[StyleSheet.absoluteFill, styles.fallback]} pointerEvents="none">
-        <Avatar uri={avatarUrl} name={hostName} size={56} />
-      </View>
-      {enabled && token.data ? (
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
-          <LiveRoomMedia
-            serverUrl={token.data.url}
-            token={token.data.token}
-            role="viewer"
-            muted
-            onStateChange={setMedia}
-          />
-        </View>
-      ) : null}
+      {/* Buzlu pencere zemini: Tanış kartlarıyla aynı cam katmanı. */}
+      <BlurView intensity={48} tint={blurTint} style={StyleSheet.absoluteFill} />
+      <LinearGradient
+        colors={['rgba(229,72,77,0.22)', `${theme.colors.surfaceMuted}99`]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <Ionicons
+        name="radio"
+        size={92}
+        color="rgba(255,255,255,0.10)"
+        style={styles.watermark}
+      />
 
+      {/* Üst rozetler: CANLI + geçen süre */}
       <View style={styles.topRow} pointerEvents="none">
         <View style={styles.liveBadgeRow}>
           <View style={styles.liveBadge}>
@@ -87,22 +76,37 @@ export function LivePreviewTile({
           </View>
           <LiveElapsedText startedAt={stream.started_at} />
         </View>
+        {viewers > 0 ? (
+          <View style={styles.viewerChip}>
+            <Ionicons name="eye" size={10} color="rgba(255,255,255,0.9)" />
+            <AppText variant="caption" color="rgba(255,255,255,0.9)" style={styles.badgeText}>
+              {viewers}
+            </AppText>
+          </View>
+        ) : null}
       </View>
 
+      {/* Ortada büyük avatar: buzlu zeminden halka ile ayrışır. */}
+      <View style={styles.avatarWrap} pointerEvents="none">
+        <View style={styles.avatarRing}>
+          <Avatar uri={avatarUrl} name={hostName} size={60} />
+        </View>
+      </View>
+
+      {/* Alt karartı + yayın başlığı + yayıncı */}
+      <LinearGradient
+        colors={['rgba(4,8,18,0)', 'rgba(4,8,18,0.55)', 'rgba(4,8,18,0.92)']}
+        locations={[0.35, 0.7, 1]}
+        style={styles.scrim}
+        pointerEvents="none"
+      />
       <View style={styles.bottom} pointerEvents="none">
-        <AppText variant="label" color="#FFFFFF" numberOfLines={1}>
+        <AppText variant="bodyStrong" color="#FFFFFF" numberOfLines={2}>
+          {stream.title || 'Canlı yayın'}
+        </AppText>
+        <AppText variant="caption" color="rgba(255,255,255,0.75)" numberOfLines={1}>
           {hostName}
         </AppText>
-        <View style={styles.metaRow}>
-          <AppText variant="caption" color="rgba(255,255,255,0.75)">
-            {stream.title || 'Canlı yayın'}
-          </AppText>
-          {viewers > 0 ? (
-            <AppText variant="caption" color="rgba(255,255,255,0.75)">
-              · {viewers} izleyici
-            </AppText>
-          ) : null}
-        </View>
       </View>
     </Pressable>
   );
@@ -112,12 +116,10 @@ const styles = StyleSheet.create({
   tile: {
     borderRadius: 18,
     overflow: 'hidden',
-    // Tam şeffaf koyu cam: yayın karesi/video arkasından görünür.
     backgroundColor: 'rgba(11,16,32,0.4)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.16)',
   },
-  fallback: { alignItems: 'center', justifyContent: 'center' },
+  watermark: { position: 'absolute', right: -14, top: '30%' },
   topRow: {
     position: 'absolute',
     top: 10,
@@ -134,6 +136,32 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   liveBadgeText: { fontWeight: '700', letterSpacing: 0.8 },
+  viewerChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  badgeText: { fontWeight: '600' },
+  avatarWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarRing: {
+    borderRadius: 40,
+    borderWidth: 2.5,
+    borderColor: 'rgba(255,255,255,0.85)',
+    padding: 3,
+  },
+  scrim: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '58%' },
   bottom: {
     position: 'absolute',
     left: 10,
@@ -141,5 +169,4 @@ const styles = StyleSheet.create({
     bottom: 10,
     gap: 2,
   },
-  metaRow: { flexDirection: 'row', gap: 4 },
 });

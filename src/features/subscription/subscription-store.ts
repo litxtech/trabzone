@@ -12,6 +12,9 @@ type SubscriptionState = {
   /** Bu oturumda bitiş ekranı bir kez gösterildi mi (deneme/üyelik bitiş anı). */
   expiredPromptedKey: string | null;
   markExpiredPrompted: (key: string) => void;
+  /** `subscription.enabled` bayrağı; kapalıyken kapı asla açılmaz. */
+  featureEnabled: boolean;
+  setFeatureEnabled: (enabled: boolean) => void;
   refresh: () => Promise<void>;
   setStatus: (status: SupporterStatus | null) => void;
   openGate: () => void;
@@ -27,6 +30,8 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   gateVisible: false,
   expiredPromptedKey: null,
   markExpiredPrompted: (key) => set({ expiredPromptedKey: key }),
+  featureEnabled: true,
+  setFeatureEnabled: (enabled) => set({ featureEnabled: enabled }),
 
   refresh: async () => {
     if (refreshPromise) {
@@ -50,7 +55,11 @@ export const useSubscriptionStore = create<SubscriptionState>()((set, get) => ({
   },
 
   setStatus: (status) => set({ status, loaded: true }),
-  openGate: () => set({ gateVisible: true }),
+  openGate: () => {
+    if (get().featureEnabled) {
+      set({ gateVisible: true });
+    }
+  },
   closeGate: () => set({ gateVisible: false }),
 }));
 

@@ -19,6 +19,14 @@ let installed = false;
  *   tekrar basar. Gerçek bağlantı yokluğunda RoomEvent.Disconnected
  *   düşer ve oturum katmanı taze tokenla yeniden katılır — görünürlük
  *   kaybolmaz, yalnızca spam azalır.
+ * - "Local fingerprint does not match identity" / "unable to set offer":
+ *   reconnect sırasında publisher PC yeniden kurulurken havada kalan
+ *   negotiate'in eski PC'nin offer'ını yeni PC'ye basması — tek seferlik
+ *   yarış; motor tam reconnect ile toparlanır.
+ * - "PC manager is closed": yayın bitirilip oda kapatıldıktan sonra
+ *   havada kalan `onLocalTrackPublished` onayı kapalı PC yöneticisine
+ *   düşer — kapanış yarışı, yayıncı tarafında tek seferlik; oturum
+ *   zaten sonlanmış olduğu için işlevsel etkisi yoktur.
  * Diğer LiveKit loglarına dokunulmaz.
  */
 export function installLiveKitLogFilter(lk?: LiveKitClient): void {
@@ -30,6 +38,9 @@ export function installLiveKitLogFilter(lk?: LiveKitClient): void {
     'leave request while trying to (re)connect',
     'error reading from signal stream',
     'Websocket connection could not be established',
+    'Local fingerprint does not match identity',
+    'unable to set offer',
+    'PC manager is closed',
   ];
   type LoglevelLike = {
     methodFactory: (
@@ -54,7 +65,9 @@ export function installLiveKitLogFilter(lk?: LiveKitClient): void {
         }
         return (msg: unknown, context?: unknown) => {
           const text =
-            typeof msg === 'string' ? msg : ((msg as { message?: string })?.message ?? '');
+            (typeof msg === 'string' ? msg : ((msg as { message?: string })?.message ?? '')) +
+            ((context as { message?: string })?.message ?? '') +
+            ((context as { error?: { message?: string } })?.error?.message ?? '');
           if (TRANSIENT.some((fragment) => text.includes(fragment))) {
             console.debug(`[${String(loggerName)}]`, msg, context ?? '');
             return;

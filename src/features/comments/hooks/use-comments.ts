@@ -17,7 +17,9 @@ import {
   deleteComment,
   fetchCommentPage,
   fetchCommentReplies,
+  pinComment,
   toggleCommentLike,
+  unpinComment,
   updateComment,
 } from '../services/comment-service';
 import {
@@ -514,6 +516,25 @@ export function useToggleCommentLike(contentType: CommentContentType, contentId:
         liked: result.liked,
         like_count: result.like_count,
       }));
+    },
+  });
+}
+
+/**
+ * Üst-seviye yorumu gönderinin başına sabitler ya da sabitlemeyi kaldırır
+ * — gönderi sahibi ya da admin. Sıralama sunucuda yapıldığı için liste
+ * yeniden çekilir.
+ */
+export function usePinComment(contentType: CommentContentType, contentId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ commentId, pinned }: { commentId: string; pinned: boolean }) =>
+      pinned ? unwrap(unpinComment(commentId)) : unwrap(pinComment(commentId)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: commentQueryKeys.list(contentType, contentId),
+      });
     },
   });
 }

@@ -38,6 +38,7 @@ const ALLOWED_BUCKETS = [
   'videos',
   'sipsak',
   'splash-media',
+  'caps',
 ];
 /** Public özel alan adından sunulmayan, yalnızca imzalı okunan kovalar. */
 const PRIVATE_BUCKETS = ['message-media'];

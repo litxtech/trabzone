@@ -97,15 +97,15 @@ export function DrawerVersionCard() {
         >
           <Ionicons
             name={updateAvailable ? 'arrow-up-circle' : 'sparkles-outline'}
-            size={19}
+            size={15}
             color={updateAvailable ? theme.colors.onPrimary : theme.colors.primaryDeep}
           />
         </View>
 
         <View style={styles.textCol}>
           <View style={styles.titleRow}>
-            <AppText variant="bodyStrong" numberOfLines={1}>
-              Trabzone v{installed}
+            <AppText variant="label" numberOfLines={1}>
+              Trabzone {installed}
             </AppText>
             {updateAvailable ? (
               <Badge tone="primary" label="Yeni" />
@@ -114,7 +114,7 @@ export function DrawerVersionCard() {
             )}
           </View>
           <AppText
-            variant="caption"
+            variant="overline"
             color={updateAvailable ? 'primaryDeep' : 'textTertiary'}
             numberOfLines={1}
           >
@@ -142,7 +142,7 @@ export function DrawerVersionCard() {
             </AppText>
           </Pressable>
         ) : (
-          <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
+          <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
         )}
       </Pressable>
 
@@ -194,16 +194,16 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    borderRadius: 14,
+    gap: 8,
+    borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
   },
   iconChip: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
+    width: 28,
+    height: 28,
+    borderRadius: 9,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',

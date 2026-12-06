@@ -5,6 +5,7 @@ import { Controller, useForm, useWatch } from 'react-hook-form';
 import { StyleSheet, View, Platform } from 'react-native';
 
 import { AppText, Button, TextField } from '@/components/ui';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 import { AuthScreen, InlineLink } from '@/features/auth/components/AuthScreen';
 import { RegistrationConsentBox } from '@/features/legal/components/RegistrationPolicies';
 import { WebRegisterPage } from '@/features/web/components/WebRegisterPage';
@@ -31,7 +32,13 @@ import { haptics } from '@/utils/haptics';
 import { formatBirthDateInput, inputToBirthDate } from '@/utils/date';
 
 export default function RegisterRoute() {
-  return Platform.OS === 'web' ? <WebRegisterPage /> : <RegisterScreen />;
+  // `auth.registration` kritik bayrağı kapalıysa kayıt ekranı yerine
+  // "kapalı" bilgisi gösterilir (web + native aynı kural).
+  return (
+    <FeatureGate feature="auth.registration" title="Kayıt">
+      {Platform.OS === 'web' ? <WebRegisterPage /> : <RegisterScreen />}
+    </FeatureGate>
+  );
 }
 
 function RegisterScreen() {

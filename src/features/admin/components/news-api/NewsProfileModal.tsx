@@ -140,7 +140,7 @@ export function NewsProfileModal({
             <View style={newsApiStyles.flex}>
               <AppText variant="label">{selectedPublisher.display_name ?? selectedPublisher.username ?? 'Profil'}</AppText>
               <AppText variant="caption" color="textSecondary">
-                @{selectedPublisher.username ?? '—'} · {new Intl.NumberFormat('tr-TR').format(selectedPublisher.followers_count)} takipçi
+                @{selectedPublisher.username ?? '—'} · {new Intl.NumberFormat('tr-TR').format(selectedPublisher.followers_count)} bağlantı
               </AppText>
             </View>
             {selectedPublisher.is_verified ? <Badge label="Doğrulanmış" tone="success" /> : null}

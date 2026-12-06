@@ -60,6 +60,7 @@ import { useMeasuredWidth } from '@/hooks/use-measured-width';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const MAX_MEDIA = 10;
 const MAX_TITLE = 140;
@@ -101,6 +102,14 @@ function mediaKindOf(assets: DraftAsset[]): 'text' | 'photo' | 'video' | 'mixed'
 }
 
 export default function ComposeLiveNewsScreen() {
+  return (
+    <FeatureGate feature="module.live_news" title="Anlık Haber">
+      <ComposeLiveNewsScreenInner />
+    </FeatureGate>
+  );
+}
+
+function ComposeLiveNewsScreenInner() {
   const router = useRouter();
   const { theme } = useTheme();
   const params = useLocalSearchParams<{ postId?: string }>();

@@ -11,16 +11,26 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { AppText, Logo } from '@/components/ui';
+import { useScreenActive } from '@/hooks/use-screen-active';
+import { useReduceMotion } from '@/perf/use-reduce-motion';
 
 /**
  * Lobi icin katmanli sosyal topluluk kompozisyonu. Iki kucuk translateY
  * animasyonu UI thread'inde calisir; gradient'lar statiktir ve blur yoktur.
+ * Sonsuz dongu yalnizca lobi gorunurken ve hareket kisitli degilken doner.
  */
 export function LobbyShowcase() {
+  const active = useScreenActive();
+  const reduceMotion = useReduceMotion();
   const floatA = useSharedValue(0);
   const floatB = useSharedValue(0);
 
   useEffect(() => {
+    if (!active || reduceMotion) {
+      floatA.value = 0;
+      floatB.value = 0;
+      return;
+    }
     floatA.value = withRepeat(
       withTiming(1, { duration: 6800, easing: Easing.inOut(Easing.quad) }),
       -1,
@@ -31,7 +41,7 @@ export function LobbyShowcase() {
       -1,
       true,
     );
-  }, [floatA, floatB]);
+  }, [floatA, floatB, active, reduceMotion]);
 
   const postStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: floatA.value * -7 }, { rotate: '-2deg' }],

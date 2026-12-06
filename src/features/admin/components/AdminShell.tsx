@@ -21,6 +21,7 @@ import {
   useShellCounts,
 } from '@/features/admin/hooks/use-admin';
 import { ADMIN_NAV, canSee, findNavItem, type AdminNavItem } from '@/features/admin/nav';
+import { searchAdminIndex } from '@/features/admin/search';
 import { logoutSession } from '@/features/admin/services/admin-service';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -94,20 +95,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
     [permissions],
   );
 
-  const searchResults = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase('tr-TR');
-    const flat = visibleGroups.flatMap((group) => group.items);
-    if (!term) {
-      return flat.slice(0, 8);
-    }
-    return flat
-      .filter(
-        (item) =>
-          item.label.toLocaleLowerCase('tr-TR').includes(term) ||
-          item.description.toLocaleLowerCase('tr-TR').includes(term),
-      )
-      .slice(0, 12);
-  }, [search, visibleGroups]);
+  // Hızlı arama: sayfa adı/açıklaması + kayıtlı eş anlamlılar + sayfa içi
+  // bölüm ve sekme önerileri (örn. "nöbet" → Eczane › Nöbet yönetimi).
+  const searchResults = useMemo(
+    () => searchAdminIndex(visibleGroups, search),
+    [search, visibleGroups],
+  );
 
   const notifications = [
     counts.data?.critical_reports
@@ -583,11 +576,23 @@ export function AdminShell({ children }: { children: ReactNode }) {
                           <Ionicons name={item.icon} size={16} color={theme.colors.primaryDeep} />
                         </View>
                         <View style={{ flex: 1 }}>
-                          <AppText variant="bodyStrong">{item.label}</AppText>
+                          <AppText variant="bodyStrong">{item.title}</AppText>
                           <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-                            {item.description}
+                            {item.hint}
                           </AppText>
                         </View>
+                        {item.isSection ? (
+                          <View
+                            style={[
+                              styles.searchKindChip,
+                              { backgroundColor: theme.colors.surfaceMuted },
+                            ]}
+                          >
+                            <AppText variant="caption" color="textTertiary">
+                              Bölüm
+                            </AppText>
+                          </View>
+                        ) : null}
                         <Ionicons
                           name="return-down-back"
                           size={13}
@@ -1051,6 +1056,11 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  searchKindChip: {
+    borderRadius: 7,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
   },
   notificationPanel: {
     width: '92%',

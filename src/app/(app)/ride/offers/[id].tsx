@@ -9,6 +9,7 @@ import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react
 import { AppText, Avatar, Badge, Button, Card, IconButton, SelectSheet } from '@/components/ui';
 import { Screen } from '@/components/ui/Screen';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
+import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { MarketMediaViewer, type MarketMediaViewerItem } from '@/features/marketplace/components/MarketMediaViewer';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { availableSeatCount, normalizeSeatSelection, occupiedSeatSet } from '@/features/pricing';
@@ -34,6 +35,7 @@ import {
 } from '@/features/ride/components/RideBits';
 import { RideHeader } from '@/features/ride/components/RideHeader';
 import { RideMapPreview } from '@/features/ride/components/RideMapPreview';
+import { RideReviewsSheet } from '@/features/ride/components/RideReviewsSheet';
 import { RouteTimeline } from '@/features/ride/components/RouteTimeline';
 import { SeatMap } from '@/features/ride/components/SeatMap';
 import {
@@ -117,8 +119,10 @@ export default function RideOfferDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
   const [modTarget, setModTarget] = useState<ModerationTarget | null>(null);
   const canModerate = useCanModerate();
+  const { openReport } = useReportSheet();
   const [nowTick, setNowTick] = useState(() => Date.now());
   const idempotency = useRef<string | null>(null);
 
@@ -355,6 +359,22 @@ export default function RideOfferDetailScreen() {
         right={
           <View style={styles.headerRight}>
             <StatusPill status={offer.status} />
+            {!offer.is_driver ? (
+              <IconButton
+                name="flag-outline"
+                accessibilityLabel="İlanı bildir"
+                variant="surface"
+                size={18}
+                onPress={() =>
+                  openReport({
+                    targetType: 'listing',
+                    targetId: offer.id,
+                    targetUserId: offer.driver.id,
+                    targetLabel: `${offer.origin_label} → ${offer.dest_label}`,
+                  })
+                }
+              />
+            ) : null}
             {canModerate && !offer.is_driver ? (
               <IconButton
                 name="shield-half-outline"
@@ -485,6 +505,21 @@ export default function RideOfferDetailScreen() {
                 {offer.driver.completed_trips ?? 0} tamamlanmış yolculuk
                 {offer.driver.rating_avg ? ` · ${offer.driver.rating_avg.toFixed(1)} ★` : ''}
               </AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sürücü değerlendirmelerini gör"
+                onPress={() => setReviewsOpen(true)}
+                hitSlop={4}
+                style={({ pressed }) => [styles.reviewsLink, { opacity: pressed ? 0.7 : 1 }]}
+              >
+                <Ionicons name="star" size={12} color={theme.colors.warning} />
+                <AppText variant="caption" color="primary" style={styles.reviewsLinkText}>
+                  {offer.driver.review_count
+                    ? `${offer.driver.review_count} değerlendirmeyi gör`
+                    : 'Değerlendirmeler'}
+                </AppText>
+                <Ionicons name="chevron-forward" size={11} color={theme.colors.primary} />
+              </Pressable>
               {offer.driver.identity_verified ? (
                 <View style={styles.verifiedRow}>
                   <VerifiedChip />
@@ -1143,6 +1178,12 @@ export default function RideOfferDetailScreen() {
         />
       ) : null}
 
+      <RideReviewsSheet
+        userId={offer.driver.id}
+        subjectName={offer.driver.first_name ?? offer.driver.username}
+        visible={reviewsOpen}
+        onClose={() => setReviewsOpen(false)}
+      />
       <ModerationSheet target={modTarget} onClose={() => setModTarget(null)} />
     </Screen>
   );
@@ -1181,6 +1222,8 @@ const styles = StyleSheet.create({
   driverIdentity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 0 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
   verifiedRow: { flexDirection: 'row', alignItems: 'center', gap: 2, marginTop: 1 },
+  reviewsLink: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  reviewsLinkText: { fontWeight: '600' },
   roundBtn: {
     width: 38,
     height: 38,

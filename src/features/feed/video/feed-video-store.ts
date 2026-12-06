@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSyncExternalStore } from 'react';
 
 /**
@@ -54,12 +53,22 @@ export function clearFeedVideoStates() {
 /* ------------------------------------------------------------------ */
 
 let suspended = false;
+// Askı sebepleri bağımsız yüzeylerden gelebilir (hamburger paneli, sesli
+// oda oturumu, arama): biri kapanırken diğerinin askısını kaldırmasın diye
+// bayrak sebepler kümesinden türetilir.
+const suspendReasons = new Set<string>();
 
-export function setFeedVideoSuspended(next: boolean) {
-  if (suspended === next) {
+export function setFeedVideoSuspended(next: boolean, reason = 'session') {
+  if (next) {
+    suspendReasons.add(reason);
+  } else {
+    suspendReasons.delete(reason);
+  }
+  const nextSuspended = suspendReasons.size > 0;
+  if (suspended === nextSuspended) {
     return;
   }
-  suspended = next;
+  suspended = nextSuspended;
   emit();
 }
 
@@ -88,12 +97,11 @@ export function useFeedVideoState(id: string): FeedVideoState {
 
 /* ------------------------------------------------------------------ */
 /* Ses tercihi: varsayılan kapalı (otomatik oynatma sessiz başlar).    */
-/* Kullanıcı hoparlör düğmesiyle değiştirir; seçim kalıcıdır.          */
+/* Kullanıcı hoparlör düğmesiyle değiştirir; seçim oturum boyunca      */
+/* geçerlidir, uygulama her açılışta yeniden sessiz başlar.            */
 /* ------------------------------------------------------------------ */
 
-const MUTED_KEY = 'trabzone.feedVideoMuted';
 let muted = true;
-let mutedLoaded = false;
 const mutedListeners = new Set<() => void>();
 
 function emitMuted() {
@@ -110,7 +118,6 @@ export function setFeedVideoMuted(next: boolean) {
   }
   muted = next;
   emitMuted();
-  void AsyncStorage.setItem(MUTED_KEY, next ? '1' : '0').catch(() => {});
 }
 
 export function useFeedVideoMuted(): boolean {
@@ -124,20 +131,4 @@ export function useFeedVideoMuted(): boolean {
     () => muted,
     () => true,
   );
-}
-
-export async function loadFeedVideoMuted(): Promise<void> {
-  if (mutedLoaded) {
-    return;
-  }
-  mutedLoaded = true;
-  try {
-    const stored = await AsyncStorage.getItem(MUTED_KEY);
-    if (stored !== null) {
-      muted = stored === '1';
-      emitMuted();
-    }
-  } catch {
-    // Depolama okunamazsa varsayılan (sessiz) kullanılır.
-  }
 }

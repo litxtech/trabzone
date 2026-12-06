@@ -240,7 +240,7 @@ function ProfilePreviewSheet({
                 {profile.restricted ? (
                   <Notice
                     icon="lock-closed-outline"
-                    text="Bu profil gizli. İçerikleri görmek için takip isteği göndermen gerekebilir."
+                    text="Bu profil gizli. İçerikleri görmek için bağlantı isteği göndermen gerekebilir."
                   />
                 ) : profile.bio ? (
                   <AppText variant="body" align="center" style={styles.bio}>
@@ -253,7 +253,7 @@ function ProfilePreviewSheet({
                   <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
                   <Stat label="Bağlantı" value={Math.max(0, profile.followers_count + followerDelta)} />
                   <View style={[styles.statDivider, { backgroundColor: theme.colors.border }]} />
-                  <Stat label="Bağlantı" value={profile.following_count} />
+                  <Stat label="Kurulan" value={profile.following_count} />
                 </View>
 
                 {error ? (

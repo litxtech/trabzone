@@ -859,7 +859,7 @@ export default function AdminNewsScreen() {
                   onChange={(next) => setForm({ ...form, dry_run: next })}
                 />
                 <ToggleRow
-                  label="Takipçi bildirimleri"
+                  label="Bağlantı bildirimleri"
                   hint="Sıklık ve sessiz saat kurallarına uyar."
                   value={form.notify_enabled}
                   onChange={(next) => setForm({ ...form, notify_enabled: next })}

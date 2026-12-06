@@ -21,6 +21,7 @@ import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useKeyboardBottomInset } from '@/providers/keyboard';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { useRouter } from '@/utils/router';
 
 import { useExploreBootstrap, useSubmitPlaceSuggestion } from '../hooks/use-explore';
 import type { ExternalPlaceSuggestion, LatLng } from '../types';
@@ -40,6 +41,7 @@ type PickerKey = 'category' | 'district' | 'neighborhood' | null;
 /** Haritada olmayan bir işletmeyi önerir. Doğrudan yayınlanmaz; moderasyon kuyruğuna gider. */
 export function PlaceSuggestModal({ visible, initial, onClose, onSubmitted }: Props) {
   const { theme } = useTheme();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const keyboardInset = useKeyboardBottomInset();
   const bootstrap = useExploreBootstrap();
@@ -187,15 +189,41 @@ export function PlaceSuggestModal({ visible, initial, onClose, onSubmitted }: Pr
         media: uploaded.length > 0 ? uploaded : undefined,
       },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
           haptics.success();
           setBusy(false);
           setStage(null);
           reset();
+          if (result.status === 'duplicate') {
+            Alert.alert(
+              'Bu mekân zaten bulunuyor olabilir',
+              `${result.duplicate_name ?? 'Benzer bir kayıt'} ile eşleşti. Yanlış eşleşme olduğunu düşünüyorsan önerin yine de inceleme kuyruğunda — yönetici kontrol edecek.`,
+              [
+                { text: 'Tamam', onPress: onSubmitted },
+                {
+                  text: 'Önerilerim',
+                  onPress: () => {
+                    onSubmitted();
+                    router.push('/places/my-suggestions' as never);
+                  },
+                },
+              ],
+            );
+            return;
+          }
           Alert.alert(
-            'Önerin alındı',
-            'Eklediğin yer hemen yayınlanmaz. Yönetim ekibi mükerrer kayıt, konum ve içerik kontrolünden sonra onaylarsa haritada görünür.',
-            [{ text: 'Tamam', onPress: onSubmitted }],
+            'Mekân önerin Trabzone’a iletildi',
+            'Önerin yönetim incelemesinden geçecek; onaylanırsa haritada yayınlanır ve katkı puanı kazanırsın. Durumunu Önerilerim’den izleyebilirsin.',
+            [
+              { text: 'Tamam', onPress: onSubmitted },
+              {
+                text: 'Önerilerim',
+                onPress: () => {
+                  onSubmitted();
+                  router.push('/places/my-suggestions' as never);
+                },
+              },
+            ],
           );
         },
         onError: (mutationError) => {

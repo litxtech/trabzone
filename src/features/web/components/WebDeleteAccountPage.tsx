@@ -32,7 +32,7 @@ const DELETED_ITEMS = [
   'Profil bilgileri, kullanıcı adı, profil ve kapak fotoğrafı',
   'Gönderiler, hikâyeler, Reels videoları, yorum ve beğeniler',
   'Sohbette paylaşılan fotoğraf, video ve ses dosyaları',
-  'Takip ilişkileri, favoriler ve engel listesi',
+  'Bağlantı ilişkileri, favoriler ve engel listesi',
   'Marketplace ilanları ve işletme katkıları',
   'Bulut depoda (Cloudflare R2) saklanan tüm medya dosyaları',
   'Mesajlar (karşı tarafın geçmişi için anonimleştirilir)',

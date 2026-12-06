@@ -12,6 +12,7 @@ import Animated, {
 import { AppText, Avatar, StaffBadge } from '@/components/ui';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { useTheme } from '@/theme/ThemeProvider';
 
@@ -140,6 +141,7 @@ function CommentRowBase({
             {comment.author_is_founder ? (
               <FounderBadge size={13} username={comment.author_username} displayName={name} />
             ) : null}
+            {comment.author_is_supporter ? <SupporterBadge size={13} /> : null}
             {comment.author_username ? (
               <AppText variant="caption" color="textTertiary" numberOfLines={1} style={styles.handle}>
                 @{comment.author_username}
@@ -154,6 +156,15 @@ function CommentRowBase({
             ) : null}
           </Pressable>
           <View style={styles.timeRow}>
+            {comment.pinned ? (
+              <Ionicons
+                name="pin"
+                size={11}
+                color={theme.colors.textTertiary}
+                style={styles.pinIcon}
+                accessibilityLabel="Sabitlenmiş yorum"
+              />
+            ) : null}
             <AppText variant="caption" color="textTertiary">
               {timeAgo(comment.created_at)}
             </AppText>
@@ -261,6 +272,7 @@ const styles = StyleSheet.create({
   youBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5 },
   youText: { fontSize: 9.5 },
   timeRow: { flexDirection: 'row', alignItems: 'center', marginLeft: 'auto' },
+  pinIcon: { marginRight: 3 },
   edited: { fontSize: 10.5 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 4, minHeight: 30 },
   actionButton: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingVertical: 3 },

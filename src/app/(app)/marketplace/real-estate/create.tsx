@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,28 +9,27 @@ import {
   AppText,
   Badge,
   Button,
-  IconButton,
   Screen,
   ScreenHeader,
   TextField,
 } from '@/components/ui';
 import { SelectSheet } from '@/components/ui/SelectSheet';
 import {
-  useAddRealEstateMedia,
   useCreateRealEstateDraft,
   useExploreBootstrap,
   useGeoCities,
   useGeoCityDistricts,
   useRealEstateDetail,
-  useSetRealEstateCover,
   useSubmitRealEstateVerification,
   useUpdateRealEstate,
 } from '@/features/explore/hooks/use-explore';
 import { LocationPickerModal } from '@/features/explore/components/LocationPickerModal';
 import {
+  addRealEstateMedia,
   exploreKeys,
   fetchGeoCityDistricts,
   geoEnsureNeighborhood,
+  setRealEstateCover,
 } from '@/features/explore/services/explore-service';
 import type { District, RealEstateCategory } from '@/features/explore/types';
 import { TURKIYE_BOUNDS, isInsideTurkiye } from '@/features/explore/utils/geo';
@@ -40,14 +39,16 @@ import {
   matchNeighborhood,
 } from '@/features/explore/utils/geo-match';
 import { reverseGeocodeDetailed, searchPlaces } from '@/features/map/services/map-service';
-import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
+import { pickMedia } from '@/features/media/media-picker';
 import { makeImageThumb, publicMediaUrl, uploadMedia } from '@/features/media/media-service';
+import { generateVideoPoster } from '@/features/media/video-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { formatPrice } from '@/features/explore/utils/format';
 import { listingStatusLabel, parseInteger, parsePriceToCents } from '@/features/real-estate/labels';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 type OwnerType = 'owner' | 'agent' | 'business';
 type Kind = 'rent' | 'sale' | 'transfer';
@@ -57,6 +58,8 @@ type MediaDraft = {
   uri: string;
   mediaType: 'image' | 'video';
   existing?: { id: string; kind: 'image' | 'video'; storage_path: string; cover: boolean };
+  /** Kopya ilandan gelen medya: yeniden yükleme yerine aynı depo yolu kullanılır. */
+  copy?: { kind: 'image' | 'video'; storage_path: string; thumb_path: string | null };
 };
 
 const HEATING_OPTIONS = [
@@ -76,20 +79,181 @@ const OWNER_TYPES: { key: OwnerType; label: string; hint: string }[] = [
 
 const MAX_MEDIA = 12;
 
+/**
+ * Ekran kapandıktan sonra da süren medya yükleme görevleri.
+ * İlan taslak + yayın RPC'leri milisaniyeler içinde biter; fotoğraf/video
+ * upload'ları bu haritada arka planda akar ve liste/detay sorguları her
+ * parça indikçe tazelenir.
+ */
+const pendingReUploads = new Map<string, Promise<void>>();
+
+async function uploadReMediaDetached(args: {
+  client: QueryClient;
+  listingId: string;
+  userId: string;
+  items: MediaDraft[];
+  coverIndex: number;
+}): Promise<void> {
+  const { client, listingId, userId, items, coverIndex } = args;
+  let cursor = 0;
+  let failures = 0;
+  let firstError: string | null = null;
+  const worker = async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      const item = items[index];
+      if (!item || item.existing) {
+        continue;
+      }
+      if (item.copy) {
+        // Kopya ilan: dosya zaten depoda — yalnızca aynı yolu işaret eden
+        // yeni bir medya satırı açılır, yeniden yükleme yapılmaz.
+        try {
+          const added = await addRealEstateMedia({
+            listingId,
+            kind: item.copy.kind,
+            storagePath: item.copy.storage_path,
+            thumbPath: item.copy.thumb_path,
+            cover: index === coverIndex,
+            sortOrder: index,
+          });
+          if (!added.ok) {
+            throw new Error(added.error.message || 'Medya kaydedilemedi.');
+          }
+          void client.invalidateQueries({ queryKey: exploreKeys.listing(listingId) });
+        } catch (cause) {
+          failures += 1;
+          firstError ??= cause instanceof Error ? cause.message : String(cause);
+        }
+        continue;
+      }
+      try {
+        const uploaded = await uploadMedia({
+          bucket: 'real-estate-media',
+          folder: userId,
+          uri: item.uri,
+          mime: item.mediaType === 'video' ? 'video/mp4' : 'image/jpeg',
+          compressImages: item.mediaType === 'image',
+        });
+        if (!uploaded.ok) {
+          throw new Error(uploaded.error.message || 'Medya yüklenemedi.');
+        }
+        let thumbPath: string | null = null;
+        if (item.mediaType === 'image') {
+          const thumbUri = await makeImageThumb(item.uri);
+          if (thumbUri) {
+            const thumbUpload = await uploadMedia({
+              bucket: 'real-estate-media',
+              folder: userId,
+              uri: thumbUri,
+              compressImages: true,
+            });
+            if (thumbUpload.ok) {
+              thumbPath = thumbUpload.data.path;
+            }
+          }
+        } else {
+          const poster = await generateVideoPoster(item.uri);
+          if (poster) {
+            const thumbUpload = await uploadMedia({
+              bucket: 'real-estate-media',
+              folder: userId,
+              uri: poster.uri,
+              mime: 'image/jpeg',
+              compressImages: false,
+            });
+            if (thumbUpload.ok) {
+              thumbPath = thumbUpload.data.path;
+            }
+          }
+        }
+        const added = await addRealEstateMedia({
+          listingId,
+          kind: uploaded.data.mediaType as 'image' | 'video',
+          storagePath: uploaded.data.path,
+          thumbPath,
+          cover: index === coverIndex,
+          sortOrder: index,
+        });
+        if (!added.ok) {
+          throw new Error(added.error.message || 'Medya kaydedilemedi.');
+        }
+        // Her parça indiğinde detay/ızgara taze kalsın — fotoğraflar
+        // yüklendikçe yayınlanmış ilanda tek tek belirir.
+        void client.invalidateQueries({ queryKey: exploreKeys.listing(listingId) });
+        void client.invalidateQueries({ queryKey: ['explore', 're-explore'] });
+      } catch (cause) {
+        failures += 1;
+        firstError ??= cause instanceof Error ? cause.message : String(cause);
+        console.warn('[emlak] medya yüklenemedi:', firstError);
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(4, Math.max(items.length, 1)) }, () => worker()),
+  );
+
+  if (coverIndex >= 0) {
+    const cover = items[coverIndex];
+    if (cover?.existing && !cover.existing.cover) {
+      await setRealEstateCover(cover.existing.id);
+    }
+  }
+  void client.invalidateQueries({ queryKey: exploreKeys.listing(listingId) });
+  void client.invalidateQueries({ queryKey: exploreKeys.myListings });
+  void client.invalidateQueries({ queryKey: ['explore', 're-explore'] });
+  if (failures > 0) {
+    // Ayrık görev sessizce düşmesin: hangi sebeple parçaların eklenemediği
+    // kullanıcıya bildirilir, ilan düzenlenerek medya tekrar eklenebilir.
+    Alert.alert(
+      'Bazı fotoğraflar eklenemedi',
+      `${failures} medya yüklenemedi${firstError ? `: ${firstError}` : ''}. İlanı düzenleyip yeniden ekleyebilirsin.`,
+    );
+    throw new Error(`${failures} medya yüklenemedi.`);
+  }
+}
+
+function detachReMediaUpload(args: {
+  client: QueryClient;
+  listingId: string;
+  userId: string;
+  items: MediaDraft[];
+  coverIndex: number;
+}): void {
+  if (pendingReUploads.has(args.listingId)) {
+    return;
+  }
+  const task = uploadReMediaDetached(args).finally(() => {
+    pendingReUploads.delete(args.listingId);
+  });
+  pendingReUploads.set(args.listingId, task);
+  task.catch(() => undefined);
+}
+
 export default function RealEstateCreateScreen() {
-  const params = useLocalSearchParams<{ id?: string }>();
+  return (
+    <FeatureGate feature="marketplace.listing_create" title="Yeni ilan">
+      <RealEstateCreateScreenInner />
+    </FeatureGate>
+  );
+}
+
+function RealEstateCreateScreenInner() {
+  const params = useLocalSearchParams<{ id?: string; copy?: string }>();
   const editingId = typeof params.id === 'string' && params.id ? params.id : null;
+  const copyId = typeof params.copy === 'string' && params.copy ? params.copy : null;
+  // Kopya modu: kaynak ilan formu doldurur ama kayıt yeni ilan oluşturur.
+  const sourceId = editingId ?? copyId;
   const router = useRouter();
   const queryClient = useQueryClient();
   const { theme } = useTheme();
 
   const bootstrap = useExploreBootstrap();
-  const existing = useRealEstateDetail(editingId);
+  const existing = useRealEstateDetail(sourceId);
   const profile = useMyProfile();
   const createDraft = useCreateRealEstateDraft();
   const updateListing = useUpdateRealEstate(editingId ?? '');
-  const addMedia = useAddRealEstateMedia(editingId ?? '');
-  const setCover = useSetRealEstateCover(editingId ?? '');
   const submitVerification = useSubmitRealEstateVerification(editingId ?? '');
 
   const [kind, setKind] = useState<Kind>('rent');
@@ -123,8 +287,6 @@ export default function RealEstateCreateScreen() {
   const [attributes, setAttributes] = useState<Record<string, string>>({});
   const [media, setMedia] = useState<MediaDraft[]>([]);
   const [coverIndex, setCoverIndex] = useState(0);
-  const [referenceNo, setReferenceNo] = useState('');
-  const [documentAsset, setDocumentAsset] = useState<PickedAsset | null>(null);
   const [locationOpen, setLocationOpen] = useState(false);
   const [cityOpen, setCityOpen] = useState(false);
   const [districtOpen, setDistrictOpen] = useState(false);
@@ -362,12 +524,24 @@ export default function RealEstateCreateScreen() {
         key: item.id,
         uri: publicMediaUrl('real-estate-media', item.storage_path) ?? '',
         mediaType: item.kind,
-        existing: {
-          id: item.id,
-          kind: item.kind,
-          storage_path: item.storage_path,
-          cover: item.cover,
-        },
+        // Kopya modunda medya yeniden yüklenmez; aynı depo yoluyla yeni
+        // ilana satır açılır. Düzenlemede satır zaten bu ilana aittir.
+        ...(copyId
+          ? {
+              copy: {
+                kind: item.kind,
+                storage_path: item.storage_path,
+                thumb_path: item.thumb_path,
+              },
+            }
+          : {
+              existing: {
+                id: item.id,
+                kind: item.kind,
+                storage_path: item.storage_path,
+                cover: item.cover,
+              },
+            }),
       })),
     );
     setCoverIndex(
@@ -376,7 +550,7 @@ export default function RealEstateCreateScreen() {
         data.media.findIndex((item) => item.cover),
       ),
     );
-  }, [existing.data, prefilled]);
+  }, [existing.data, prefilled, copyId]);
 
   const switchKind = (next: Kind) => {
     setKind(next);
@@ -410,17 +584,6 @@ export default function RealEstateCreateScreen() {
     }
   };
 
-  const pickDocument = async () => {
-    try {
-      const picked = await pickMedia({ source: 'library', kind: 'image', multiple: false });
-      if (picked?.[0]) {
-        setDocumentAsset(picked[0]);
-      }
-    } catch {
-      Alert.alert('Belge seçilemedi', 'Belge fotoğrafını galeriden seçebilirsin.');
-    }
-  };
-
   const validate = (forSubmit: boolean) => {
     if (!selectedCategory) return 'Gayrimenkul kategorisi seç.';
     if (title.trim().length < 5) return 'Başlık en az 5 karakter olmalı.';
@@ -435,9 +598,6 @@ export default function RealEstateCreateScreen() {
     const net = parseInteger(netM2);
     if (gross != null && net != null && net > gross)
       return 'Net metrekare brüt metrekareden büyük olamaz.';
-    if (forSubmit && ownerType !== 'owner' && !referenceNo.trim() && !documentAsset) {
-      return 'Danışman/işletme ilanlarında yetki belgesi fotoğrafı veya EİDS referans numarası zorunlu.';
-    }
     return null;
   };
 
@@ -480,77 +640,6 @@ export default function RealEstateCreateScreen() {
     };
   };
 
-  const uploadAll = async (listingId: string, userId: string) => {
-    const pending = media.filter((item) => !item.existing);
-    let completed = 0;
-    const tick = () => {
-      completed += 1;
-      setStage(`Medya yükleniyor ${completed}/${pending.length}`);
-    };
-
-    const uploadItem = async (item: MediaDraft, index: number) => {
-      const uploaded = await uploadMedia({
-        bucket: 'real-estate-media',
-        folder: userId,
-        uri: item.uri,
-        mime: item.mediaType === 'video' ? 'video/mp4' : 'image/jpeg',
-        compressImages: item.mediaType === 'image',
-      });
-      if (!uploaded.ok) {
-        throw new Error(uploaded.error.message || 'Medya yüklenemedi.');
-      }
-      let thumbPath: string | null = null;
-      if (item.mediaType === 'image') {
-        const thumbUri = await makeImageThumb(item.uri);
-        if (thumbUri) {
-          const thumbUpload = await uploadMedia({
-            bucket: 'real-estate-media',
-            folder: userId,
-            uri: thumbUri,
-            compressImages: true,
-          });
-          if (thumbUpload.ok) {
-            thumbPath = thumbUpload.data.path;
-          }
-        }
-      }
-      await addMedia.mutateAsync({
-        listingId,
-        kind: uploaded.data.mediaType as 'image' | 'video',
-        storagePath: uploaded.data.path,
-        thumbPath,
-        cover: index === coverIndex,
-        sortOrder: index,
-      });
-      tick();
-    };
-
-    // Sıralı yükleme yerine 3'lü havuz: N medyanın toplam süresi önemli ölçüde kısalır.
-    const POOL = 3;
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < media.length) {
-        const index = cursor;
-        cursor += 1;
-        const item = media[index];
-        if (!item || item.existing) {
-          continue;
-        }
-        await uploadItem(item, index);
-      }
-    };
-    await Promise.all(
-      Array.from({ length: Math.min(POOL, Math.max(pending.length, 1)) }, () => worker()),
-    );
-
-    if (coverIndex >= 0) {
-      const cover = media[coverIndex];
-      if (cover?.existing && !cover.existing.cover) {
-        await setCover.mutateAsync(cover.existing.id);
-      }
-    }
-  };
-
   const save = async (submit: boolean) => {
     setError(null);
     const invalid = validate(submit);
@@ -578,36 +667,36 @@ export default function RealEstateCreateScreen() {
       if (listingId) {
         await updateListing.mutateAsync(payload);
       } else {
-        setStage('İlan taslağı oluşturuluyor…');
+        setStage('İlan oluşturuluyor…');
         const created = await createDraft.mutateAsync(payload);
         listingId = created.id;
       }
 
-      await uploadAll(listingId, profile.data.id);
+      // Medya artık yayını bekletmiyor: ilan anında oluşur/yayınlanır,
+      // fotoğraf+video upload'ları ekran kapandıktan sonra da süren
+      // ayrık görevde akar; parçalar indikçe ilanda belirir.
+      const hasMediaWork =
+        media.some((item) => !item.existing) ||
+        (coverIndex >= 0 && media[coverIndex]?.existing != null && !media[coverIndex].existing.cover);
+      if (hasMediaWork) {
+        detachReMediaUpload({
+          client: queryClient,
+          listingId,
+          userId: profile.data.id,
+          items: media.slice(),
+          coverIndex,
+        });
+      }
 
       const publishNow =
-        submit && (!existing.data || ['draft', 'rejected'].includes(existing.data.status));
+        submit &&
+        (copyId != null ||
+          !existing.data ||
+          ['draft', 'rejected'].includes(existing.data.status));
 
       if (publishNow) {
         setStage('İlan yayınlanıyor…');
-        let documentPath: string | null = null;
-        if (documentAsset) {
-          setStage('Yetki belgesi yükleniyor…');
-          const uploaded = await uploadMedia({
-            bucket: 'real-estate-media',
-            folder: profile.data.id,
-            uri: documentAsset.uri,
-            mime: 'image/jpeg',
-            compressImages: true,
-          });
-          if (!uploaded.ok) throw new Error(uploaded.error.message);
-          documentPath = uploaded.data.path;
-        }
-        const result = await submitVerification.mutateAsync({
-          listingId,
-          reference_no: referenceNo.trim() || null,
-          document_path: documentPath,
-        });
+        const result = await submitVerification.mutateAsync({ listingId });
         haptics.success();
         setStage(null);
         setSubmitting(false);
@@ -642,10 +731,13 @@ export default function RealEstateCreateScreen() {
     }
   };
 
-  if (editingId && existing.isLoading) {
+  if (sourceId && existing.isLoading) {
     return (
       <Screen edges={['top', 'left', 'right']}>
-        <ScreenHeader title="İlanı düzenle" onBack={() => router.back()} />
+        <ScreenHeader
+          title={editingId ? 'İlanı düzenle' : 'İlan kopyalanıyor'}
+          onBack={() => router.back()}
+        />
         <View style={styles.loading}>
           <ActivityIndicator color={theme.colors.primary} />
           <AppText variant="caption" color="textTertiary">
@@ -656,7 +748,6 @@ export default function RealEstateCreateScreen() {
     );
   }
 
-  const eidsEnabled = Boolean(bootstrap.data?.eids_enabled);
   const statusInfo = existing.data ? listingStatusLabel(existing.data.status) : null;
   const showResidential = !['arsa', 'tarla'].some((slug) => category?.includes(slug));
   const showCommercial = Boolean(
@@ -670,8 +761,10 @@ export default function RealEstateCreateScreen() {
   return (
     <Screen edges={['top', 'left', 'right']} scroll>
       <ScreenHeader
-        title={editingId ? 'İlanı düzenle' : 'Yeni emlak ilanı'}
-        subtitle="Trabzon · anında yayın"
+        title={editingId ? 'İlanı düzenle' : copyId ? 'İlanı kopyala' : 'Yeni emlak ilanı'}
+        subtitle={
+          copyId ? 'Bilgileri değiştirip ayrı ilan olarak yayınla' : 'Trabzon · anında yayın'
+        }
         onBack={() => router.back()}
       />
 
@@ -680,54 +773,96 @@ export default function RealEstateCreateScreen() {
         <View style={styles.flex}>
           <AppText variant="bodyStrong">İlanın anında yayınlanır</AppText>
           <AppText variant="caption" color="textSecondary">
-            {eidsEnabled
-              ? 'Onay beklemezsin. EİDS/yetki doğrulaması istersen aşağıdaki alandan talep edebilirsin; sonuç sonradan bildirilir.'
-              : 'Onay beklemezsin. Doğrulama belgesi yüklersen ilanın yine yayında kalır, inceleme sonucu ayrıca bildirilir.'}
+            Onay beklemezsin; “İlanı oluştur” ile ilanın doğrudan yayına girer.
           </AppText>
         </View>
         {statusInfo ? <Badge label={statusInfo.label} tone={statusInfo.tone} /> : null}
       </View>
 
-      <FormSection title="1. İlan türü" subtitle="Kategori listesi yönetim panelinden yönetilir.">
+      <FormSection
+        title="1. İlan türü"
+        subtitle="Önce satış şeklini, sonra taşınmaz kategorisini seç."
+      >
         <View style={styles.kindRow}>
-          {(['rent', 'sale', 'transfer'] as Kind[]).map((item) => (
-            <Chip
-              key={item}
-              label={item === 'rent' ? 'Kiralık' : item === 'sale' ? 'Satılık' : 'Devren'}
-              icon={
-                item === 'rent'
-                  ? 'key-outline'
-                  : item === 'sale'
-                    ? 'pricetag-outline'
-                    : 'swap-horizontal-outline'
-              }
-              active={kind === item}
-              onPress={() => switchKind(item)}
-              flex
-            />
-          ))}
+          {(['rent', 'sale', 'transfer'] as Kind[]).map((item) => {
+            const active = kind === item;
+            return (
+              <Pressable
+                key={item}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  haptics.tap();
+                  switchKind(item);
+                }}
+                style={[
+                  styles.kindCard,
+                  {
+                    backgroundColor: active ? theme.colors.primaryDeep : theme.colors.surfaceMuted,
+                    borderColor: active ? theme.colors.primaryDeep : theme.colors.border,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    item === 'rent'
+                      ? 'key-outline'
+                      : item === 'sale'
+                        ? 'pricetag-outline'
+                        : 'swap-horizontal-outline'
+                  }
+                  size={22}
+                  color={active ? theme.colors.onPrimary : theme.colors.textSecondary}
+                />
+                <AppText variant="bodyStrong" color={active ? 'onPrimary' : 'text'}>
+                  {item === 'rent' ? 'Kiralık' : item === 'sale' ? 'Satılık' : 'Devren'}
+                </AppText>
+                {active ? (
+                  <View style={styles.kindCheck}>
+                    <Ionicons name="checkmark-circle" size={15} color={theme.colors.onPrimary} />
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
         </View>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chips}
-        >
-          {categoryOptions.map((item) => (
-            <Chip
-              key={item.slug}
-              label={item.name}
-              icon={(item.icon as keyof typeof Ionicons.glyphMap | undefined) ?? 'home-outline'}
-              active={category === item.slug}
-              onPress={() => setCategory(item.slug)}
-            />
-          ))}
-        </ScrollView>
-        {categoryOptions.length === 0 ? (
-          <AppText variant="caption" color="textTertiary">
-            Bu tür için aktif kategori bulunamadı. Yönetim panelinden kategori eklenmeli.
-          </AppText>
-        ) : null}
+
+        <View style={[styles.categoryBlock, { borderColor: theme.colors.border }]}>
+          <View style={styles.categoryHead}>
+            <Ionicons name="grid-outline" size={14} color={theme.colors.primaryDeep} />
+            <AppText variant="label" color="textSecondary" style={styles.flex}>
+              Kategori
+            </AppText>
+            {selectedCategory ? (
+              <Badge label={selectedCategory.name} tone="primary" />
+            ) : (
+              <AppText variant="caption" color="danger">
+                Seçim gerekli
+              </AppText>
+            )}
+          </View>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chips}
+          >
+            {categoryOptions.map((item) => (
+              <Chip
+                key={item.slug}
+                label={item.name}
+                icon={(item.icon as keyof typeof Ionicons.glyphMap | undefined) ?? 'home-outline'}
+                active={category === item.slug}
+                onPress={() => setCategory(item.slug)}
+              />
+            ))}
+          </ScrollView>
+          {categoryOptions.length === 0 ? (
+            <AppText variant="caption" color="textTertiary">
+              Bu tür için aktif kategori bulunamadı. Yönetim panelinden kategori eklenmeli.
+            </AppText>
+          ) : null}
+        </View>
       </FormSection>
 
       <FormSection title="2. Temel bilgiler">
@@ -1222,69 +1357,6 @@ export default function RealEstateCreateScreen() {
         </AppText>
       </FormSection>
 
-      <FormSection
-        title="6. EİDS / yetki doğrulama (isteğe bağlı)"
-        subtitle="İlanı yayınlamak için gerekmez. Belge eklersen doğrulama ekibi sonradan inceler."
-      >
-        <TextField
-          label="EİDS referans numarası (varsa)"
-          value={referenceNo}
-          onChangeText={setReferenceNo}
-          placeholder="Doğrulama referansı"
-          maxLength={120}
-          editable={!busy}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Yetki belgesi fotoğrafı seç"
-          onPress={() => void pickDocument()}
-          disabled={busy}
-          style={[
-            styles.documentRow,
-            { borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceMuted },
-          ]}
-        >
-          {documentAsset ? (
-            <Image
-              source={{ uri: documentAsset.uri }}
-              style={styles.documentThumb}
-              contentFit="cover"
-            />
-          ) : (
-            <View style={[styles.documentIcon, { backgroundColor: theme.colors.primarySoft }]}>
-              <Ionicons name="document-attach-outline" size={20} color={theme.colors.primaryDeep} />
-            </View>
-          )}
-          <View style={styles.flex}>
-            <AppText variant="bodyStrong">
-              {documentAsset ? 'Yetki belgesi seçildi' : 'Yetki belgesi / tapu fotoğrafı'}
-            </AppText>
-            <AppText variant="caption" color="textTertiary">
-              {ownerType === 'owner'
-                ? 'Sahibinden ilanlarda isteğe bağlı. Yüklersen doğrulama rozeti eklenir.'
-                : 'Danışman ve işletme ilanlarında yetki belgesi veya EİDS referansı zorunlu.'}
-            </AppText>
-          </View>
-          {documentAsset ? (
-            <IconButton
-              name="trash-outline"
-              accessibilityLabel="Belgeyi kaldır"
-              size={17}
-              onPress={() => setDocumentAsset(null)}
-            />
-          ) : (
-            <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
-          )}
-        </Pressable>
-        <View style={[styles.privacyNote, { backgroundColor: theme.colors.surfaceMuted }]}>
-          <Ionicons name="lock-closed-outline" size={16} color={theme.colors.textSecondary} />
-          <AppText variant="caption" color="textSecondary" style={styles.flex}>
-            Belge yalnızca doğrulama ekibine gösterilir; ilan galerisinde yayınlanmaz. API secret
-            veya kimlik numarası istemciye yazılmaz.
-          </AppText>
-        </View>
-      </FormSection>
-
       {error ? (
         <View
           style={[
@@ -1672,6 +1744,23 @@ const styles = StyleSheet.create({
   },
   sectionHead: { gap: 2 },
   kindRow: { flexDirection: 'row', gap: 8 },
+  kindCard: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 13,
+    borderRadius: 14,
+    borderWidth: 1.5,
+  },
+  kindCheck: { position: 'absolute', top: 6, right: 7 },
+  categoryBlock: {
+    gap: 8,
+    paddingTop: 10,
+    marginTop: 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  categoryHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chips: { gap: 7, paddingRight: 12, alignItems: 'center' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   chip: {
@@ -1767,29 +1856,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
-  },
-  documentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    padding: 10,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  documentIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  documentThumb: { width: 42, height: 42, borderRadius: 10 },
-  privacyNote: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 7,
-    padding: 10,
-    borderRadius: 12,
   },
   error: {
     flexDirection: 'row',

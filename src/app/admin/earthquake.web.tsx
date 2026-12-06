@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button, Skeleton } from '@/components/ui';
@@ -16,7 +17,8 @@ import { AdminAccessDenied, AdminQueryState } from '@/features/explore/admin/Adm
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from '@/utils/router';
 
-type TabKey = 'overview' | 'sources' | 'settings' | 'notifications' | 'events' | 'analytics' | 'audit';
+type TabKey =
+  'overview' | 'sources' | 'settings' | 'notifications' | 'events' | 'analytics' | 'audit';
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'overview', label: 'Genel durum' },
@@ -28,6 +30,11 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'audit', label: 'Denetim kaydı' },
 ];
 
+function tabFromParam(value: string | string[] | undefined): TabKey | null {
+  const key = Array.isArray(value) ? value[0] : value;
+  return TABS.some((item) => item.key === key) ? (key as TabKey) : null;
+}
+
 export default function AdminEarthquakeScreen() {
   const { theme } = useTheme();
   const router = useRouter();
@@ -37,7 +44,16 @@ export default function AdminEarthquakeScreen() {
   const canManage = permissions.includes('earthquake.manage');
   const canNotify = permissions.includes('earthquake.notify');
   const canReview = permissions.includes('earthquake.review');
-  const [tab, setTab] = useState<TabKey>('overview');
+  // `?tab=` parametresi: panel araması derin bağlantıyla sekmeye indirir.
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<TabKey>(() => tabFromParam(params.tab) ?? 'overview');
+  useEffect(() => {
+    const next = tabFromParam(params.tab);
+    if (next) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTab(next);
+    }
+  }, [params.tab]);
   const overview = useAdminEarthquakeOverview(canView);
 
   return (
@@ -75,9 +91,18 @@ export default function AdminEarthquakeScreen() {
             >
               {overview.data ? (
                 tab === 'overview' ? (
-                  <OverviewTab data={overview.data} canManage={canManage} canNotify={canNotify} onRefresh={() => void overview.refetch()} />
+                  <OverviewTab
+                    data={overview.data}
+                    canManage={canManage}
+                    canNotify={canNotify}
+                    onRefresh={() => void overview.refetch()}
+                  />
                 ) : (
-                  <SettingsTab settings={overview.data.settings} canManage={canManage} canNotify={canNotify} />
+                  <SettingsTab
+                    settings={overview.data.settings}
+                    canManage={canManage}
+                    canNotify={canNotify}
+                  />
                 )
               ) : null}
             </AdminQueryState>

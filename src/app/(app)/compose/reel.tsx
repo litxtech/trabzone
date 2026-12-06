@@ -33,6 +33,7 @@ import { consumeReelDraft } from '@/features/share-center/share-drafts';
 import { enqueueShare } from '@/features/share-center/share-runner';
 import { useShareCenter } from '@/features/share-center/share-store';
 import { formatDuration } from '@/features/reels/utils/format';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const MAX_CAPTION = 2200;
 const MAX_AUDIO = 120;
@@ -80,6 +81,14 @@ function VideoPreview({ uri, muted }: { uri: string; muted: boolean }) {
 }
 
 export default function ComposeReelScreen() {
+  return (
+    <FeatureGate feature="reels.upload" title="Reels">
+      <ComposeReelScreenInner />
+    </FeatureGate>
+  );
+}
+
+function ComposeReelScreenInner() {
   const { theme, scheme } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();

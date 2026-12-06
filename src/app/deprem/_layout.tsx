@@ -1,15 +1,5 @@
-import { Stack } from 'expo-router';
-
-import { useTheme } from '@/theme/ThemeProvider';
+import { FeatureGateLayout } from '@/features/flags/components/FeatureDisabled';
 
 export default function EarthquakeLayout() {
-  const { theme } = useTheme();
-  return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor: theme.colors.background },
-      }}
-    />
-  );
+  return <FeatureGateLayout feature="module.earthquake" title="Deprem Merkezi" />;
 }

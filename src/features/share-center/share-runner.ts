@@ -293,6 +293,7 @@ async function publishPost(
         topics: payload.topics ?? null,
         location: locationTag,
         media: mediaInput,
+        commentsLocked: payload.commentsLocked ?? false,
       });
 
   if (controller.signal.aborted || afterAbort(id) !== 'continue') {

@@ -3,7 +3,6 @@ import { Stack } from 'expo-router';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 
-import { DrawerHost } from '@/components/navigation/DrawerHost';
 import { AuthGate } from '@/features/auth/components/AuthGate';
 import { LegalConsentGate } from '@/features/legal/components/LegalConsentGate';
 import { SubscriptionGateHost } from '@/features/subscription/SubscriptionGateHost';
@@ -79,7 +78,6 @@ export default function AppLayout() {
         {/* onTouchStart responder'i calmadan her dokunusu gozlemler —
             kullanim suresinin "3 dk hareketsizlikte dur" kuralini besler. */}
         <View style={{ flex: 1 }} onTouchStart={recordUsageInteraction}>
-          <DrawerHost>
             <VoicePostPlayerProvider>
               <SubscriptionGateHost />
               <ShareCenterHost />
@@ -103,7 +101,6 @@ export default function AppLayout() {
               <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
             </Stack>
             </VoicePostPlayerProvider>
-          </DrawerHost>
         </View>
       </LegalConsentGate>
     </AuthGate>

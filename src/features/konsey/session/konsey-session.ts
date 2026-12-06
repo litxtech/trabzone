@@ -45,8 +45,15 @@ let pressAt = 0;
 let acquireInFlight = false;
 /** Kullanıcı ayrılmadan önce görülen uyarıyı tekrar gösterme. */
 let kickedOnce = false;
-/** Sessiz yeniden bağlanma denemesi başarısız olduysa öne gelişe kadar bekle. */
-let autoResumeFailed = false;
+/**
+ * Sessiz yeniden bağlanma denemeleri: tek ağ hatasında sonsuza dek
+ * susmamak için sınırlı sayıda (AUTO_RESUME_MAX) aralıklı tekrar yapılır;
+ * sayaç öne gelişte/başarılı katılımda sıfırlanır.
+ */
+let autoResumeAttempts = 0;
+let autoResumeTimer: ReturnType<typeof setTimeout> | null = null;
+const AUTO_RESUME_MAX = 3;
+const AUTO_RESUME_DELAY_MS = 15_000;
 /** Söz hakkı haritası (user_id → giriş) — ducking'in ekrandan bağımsız kaynağı. */
 let floorHolders = new Map<string, FloorEntry>();
 let unsubscribeFloor: (() => void) | null = null;
@@ -294,6 +301,14 @@ export async function joinKonseySession(opts?: { silent?: boolean }): Promise<bo
       }
     });
 
+    if (AppState.currentState !== 'active') {
+      // Katılım uygulama arka plandayken tamamlandı: oda açık kalmasın —
+      // üyelik korunur, öne gelişte sessizce yeniden bağlanır.
+      void konseyAway();
+      void endSession(null, 'info', false);
+      return true;
+    }
+
     notice(
       access.data.canPublish
         ? 'Konseye katıldın. Basılı tutarak konuşabilirsin.'
@@ -301,7 +316,7 @@ export async function joinKonseySession(opts?: { silent?: boolean }): Promise<bo
       'success',
     );
     haptics.success();
-    autoResumeFailed = false;
+    autoResumeAttempts = 0;
     // Kullanıcı katılma sırasında mikrofona basılı tutuyorduysa sözü hemen
     // iste — basış "joining" sırasında kaybolmasın.
     if (wantFloor) {
@@ -556,7 +571,12 @@ export function setKonseyHidden(hidden: boolean): void {
  */
 export async function resumeKonseyIfMember(): Promise<void> {
   const uid = currentUserId();
-  if (!uid || autoResumeFailed || joining || session().status !== 'idle') {
+  if (
+    !uid ||
+    autoResumeAttempts >= AUTO_RESUME_MAX ||
+    joining ||
+    session().status !== 'idle'
+  ) {
     return;
   }
   const member = await fetchKonseyMembership(uid);
@@ -564,7 +584,24 @@ export async function resumeKonseyIfMember(): Promise<void> {
     return;
   }
   const ok = await joinKonseySession({ silent: true });
-  autoResumeFailed = !ok;
+  if (ok) {
+    autoResumeAttempts = 0;
+    return;
+  }
+  autoResumeAttempts += 1;
+  // Geçici ağ kopmasında odasiz kalmamak için aralıklı tekrar dene —
+  // üst sınır ve AppState kontrolü döngüyü/pil tüketimini engeller.
+  if (autoResumeAttempts < AUTO_RESUME_MAX) {
+    if (autoResumeTimer) {
+      clearTimeout(autoResumeTimer);
+    }
+    autoResumeTimer = setTimeout(() => {
+      autoResumeTimer = null;
+      if (AppState.currentState === 'active' && session().status === 'idle') {
+        void resumeKonseyIfMember();
+      }
+    }, AUTO_RESUME_DELAY_MS);
+  }
 }
 
 /**
@@ -586,6 +623,17 @@ export function attachKonseyAppState(): () => void {
         void konseyAudio.setMicEnabled(false);
         session().setSession({ floor: 'idle', micLive: false });
         void konseyAway();
+        // Ses odası da kapatılır: aksi halde arka planda LiveKit bağlı
+        // kalıp konuşanların sesini çözmeye devam ediyor (ısınma + ağ).
+        // rpcLeave=false — üyelik satırı korunur, listede baygın görünür;
+        // öne gelişte resumeKonseyIfMember sessizce yeniden bağlanır.
+        void endSession(null, 'info', false).then(() => {
+          // Koparma sırasında uygulama öne döndüyse (kısa arka plan
+          // gezisi) oturumu aynı anda geri kur.
+          if (AppState.currentState === 'active') {
+            void resumeKonseyIfMember();
+          }
+        });
       }
       return;
     }
@@ -593,8 +641,12 @@ export function attachKonseyAppState(): () => void {
       void konseyHeartbeat();
       return;
     }
-    // Öne gelişte tek seferlik taze deneme hakkı.
-    autoResumeFailed = false;
+    // Öne gelişte taze deneme hakkı: sayaç ve bekleyen tekrar sıfırlanır.
+    autoResumeAttempts = 0;
+    if (autoResumeTimer) {
+      clearTimeout(autoResumeTimer);
+      autoResumeTimer = null;
+    }
     void resumeKonseyIfMember();
   });
   return () => subscription.remove();

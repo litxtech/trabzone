@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { AppText, Badge, Button, Skeleton } from '@/components/ui';
@@ -32,20 +33,37 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'notifications', label: 'Bildirimler' },
 ];
 
+function tabFromParam(value: string | string[] | undefined): TabKey | null {
+  const key = Array.isArray(value) ? value[0] : value;
+  return TABS.some((item) => item.key === key) ? (key as TabKey) : null;
+}
+
 export default function AdminPharmacyScreen() {
   const { theme } = useTheme();
   const router = useRouter();
   const me = useAdminMe();
   const permissions = me.data?.permissions ?? [];
   const canView = permissions.includes('pharmacy.view');
-  const [tab, setTab] = useState<TabKey>('inventory');
+  // `?tab=` parametresi: panel içi arama ve derin bağlantılar sekmeye indirir.
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<TabKey>(() => tabFromParam(params.tab) ?? 'inventory');
+  useEffect(() => {
+    const next = tabFromParam(params.tab);
+    if (next) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTab(next);
+    }
+  }, [params.tab]);
 
   const overview = useAdminPharmacyOverview(canView);
   const quality = useAdminPharmacyQuality(canView);
   const bootstrap = usePharmacyBootstrap();
 
   const districts = useMemo(
-    () => (bootstrap.data?.districts ?? []).map((item) => item.name).sort((a, b) => a.localeCompare(b, 'tr')),
+    () =>
+      (bootstrap.data?.districts ?? [])
+        .map((item) => item.name)
+        .sort((a, b) => a.localeCompare(b, 'tr')),
     [bootstrap.data],
   );
 
@@ -153,11 +171,16 @@ export default function AdminPharmacyScreen() {
                   <StatCard
                     label="Bekleyen kuyruk"
                     value={String(
-                      (queue?.unmatched ?? 0) + (queue?.reviews_flagged ?? 0) + (queue?.claims ?? 0),
+                      (queue?.unmatched ?? 0) +
+                        (queue?.reviews_flagged ?? 0) +
+                        (queue?.claims ?? 0),
                     )}
                     icon="layers-outline"
                     tone={
-                      (queue?.unmatched ?? 0) + (queue?.reviews_flagged ?? 0) + (queue?.claims ?? 0) > 0
+                      (queue?.unmatched ?? 0) +
+                        (queue?.reviews_flagged ?? 0) +
+                        (queue?.claims ?? 0) >
+                      0
                         ? 'warning'
                         : 'success'
                     }
@@ -253,8 +276,8 @@ export default function AdminPharmacyScreen() {
                       ))}
                       {quality.data.duplicates.length > 3 ? (
                         <AppText variant="caption" color="textTertiary">
-                          Envanter sekmesinden mahalle/adres karşılaştırarak birleştirin; ad benzerliği
-                          tek başına birleştirme gerekçesi değildir.
+                          Envanter sekmesinden mahalle/adres karşılaştırarak birleştirin; ad
+                          benzerliği tek başına birleştirme gerekçesi değildir.
                         </AppText>
                       ) : null}
                     </View>

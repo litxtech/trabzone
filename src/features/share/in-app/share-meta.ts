@@ -8,7 +8,7 @@ import type { ShareableContent } from './share-store';
 
 /** Panel, DM kartı ve hikâye kartı için ortak içerik özeti. */
 export type ShareMeta = {
-  type: 'post' | 'reel';
+  type: 'post' | 'reel' | 'caps';
   id: string;
   kindLabel: string;
   title: string;
@@ -80,6 +80,32 @@ function postMediaFile(post: FeedPost): {
 }
 
 export function shareMetaFor(content: ShareableContent): ShareMeta {
+  if (content.kind === 'caps') {
+    const { caps } = content;
+    const authorName = fullName(caps.author_first_name, caps.author_last_name, caps.author_username);
+    const imageUrl = publicMediaUrl('caps', caps.image_path);
+    const isVideo = caps.media_type === 'video' && Boolean(caps.video_path);
+    const videoUrl = isVideo ? publicMediaUrl('caps', caps.video_path) : null;
+    const ratio = caps.width && caps.height ? caps.width / caps.height : 1;
+    return {
+      type: 'caps',
+      id: caps.id,
+      kindLabel: 'Caps',
+      title: shareSnippet(caps.caption, 140) || 'Bir caps',
+      subtitle: `${authorName} · @${caps.author_username}`,
+      authorName,
+      authorUsername: caps.author_username,
+      avatarUrl: mediaPublicUrl('avatar', caps.author_avatar_path),
+      imageUrl,
+      ratio,
+      isVideo,
+      mediaUrl: videoUrl ?? imageUrl,
+      mediaType: isVideo ? 'video' : 'image',
+      mediaPath: caps.image_path,
+      mediaBucket: null,
+    };
+  }
+
   if (content.kind === 'reel') {
     const { reel } = content;
     const authorName = fullName(reel.author_first_name, reel.author_last_name, reel.author_username);

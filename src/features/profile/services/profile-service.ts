@@ -85,6 +85,49 @@ export async function fetchMyProfile(): Promise<Result<Profile | null>> {
 
 export type ProfileGender = 'female' | 'male' | 'other' | 'undisclosed';
 
+/** Tanış sayfasında "aranan" cinsiyet tercihi: kadın/erkek veya herkes. */
+export type SeekingGender = 'female' | 'male' | 'any';
+
+/** Tanış tercihleri: kendi cinsiyeti + aradığı cinsiyet tek sorguda. */
+export async function fetchMyMatchPrefs(): Promise<
+  Result<{ gender: ProfileGender | null; seekingGender: SeekingGender | null }>
+> {
+  const userId = await currentUserId();
+  if (!userId) {
+    return fail(appError('session_missing'));
+  }
+
+  const { data, error } = await supabase
+    .from('profile_private')
+    .select('gender, seeking_gender')
+    .eq('user_id', userId)
+    .maybeSingle<{ gender: ProfileGender | null; seeking_gender: SeekingGender | null }>();
+
+  if (error) {
+    return fail(appError('network'));
+  }
+  return ok({ gender: data?.gender ?? null, seekingGender: data?.seeking_gender ?? null });
+}
+
+export async function updateMySeekingGender(
+  seekingGender: SeekingGender | null,
+): Promise<Result<null>> {
+  const userId = await currentUserId();
+  if (!userId) {
+    return fail(appError('session_missing'));
+  }
+
+  const { error } = await supabase
+    .from('profile_private')
+    .update({ seeking_gender: seekingGender })
+    .eq('user_id', userId);
+
+  if (error) {
+    return fail(appError('network'));
+  }
+  return ok(null);
+}
+
 export async function fetchMyGender(): Promise<Result<{ gender: ProfileGender | null }>> {
   const userId = await currentUserId();
   if (!userId) {

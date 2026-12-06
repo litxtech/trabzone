@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, View } from 
 
 import { AppText, Avatar } from '@/components/ui';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { PremiumSheet } from '@/features/overlay/PremiumSheet';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -73,6 +74,7 @@ export function VideoLikersSheet({ videoId, visible, onClose }: Props) {
             {item.is_founder ? (
               <FounderBadge size={14} username={item.username ?? ''} displayName={name} />
             ) : null}
+            {item.is_supporter ? <SupporterBadge size={14} /> : null}
           </View>
           <AppText variant="caption" color="textSecondary" numberOfLines={1}>
             {item.username ? `@${item.username}` : ''}

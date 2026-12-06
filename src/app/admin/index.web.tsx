@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { AppText, Badge, Button, Skeleton } from '@/components/ui';
 import { useAdminOverview, useShellCounts } from '@/features/admin/hooks/use-admin';
@@ -15,10 +15,14 @@ import {
   type DatePresetKey,
 } from '@/features/admin/date-range';
 import { formatPrice } from '@/features/marketplace/services/marketplace-service';
+import { supabase } from '@/services/supabase/client';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTr } from '@/utils/date';
 
 type PresetKey = DatePresetKey;
+
+const ADMIN_APK_BUCKET = 'admin-app';
+const ADMIN_APK_PATH = 'TrabzoneAdmin-release.apk';
 
 const number = (value: number) =>
   new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 0 }).format(value);
@@ -41,6 +45,26 @@ export default function AdminOverviewScreen() {
   const [initialRange] = useState(defaultCustomRange);
   const [customFrom, setCustomFrom] = useState(initialRange.from);
   const [customTo, setCustomTo] = useState(initialRange.to);
+  const [apkBusy, setApkBusy] = useState(false);
+
+  const downloadApk = async () => {
+    if (apkBusy) return;
+    setApkBusy(true);
+    try {
+      const { data, error } = await supabase.storage
+        .from(ADMIN_APK_BUCKET)
+        .createSignedUrl(ADMIN_APK_PATH, 300);
+      if (error || !data?.signedUrl) throw error ?? new Error('signedUrl missing');
+      window.open(data.signedUrl, '_blank', 'noopener');
+    } catch {
+      Alert.alert(
+        'İndirilemedi',
+        'APK bağlantısı oluşturulamadı. Yönetici yetkinizi ve bağlantınızı kontrol edip tekrar deneyin.',
+      );
+    } finally {
+      setApkBusy(false);
+    }
+  };
 
   const range = useMemo(() => dateRangeFor(preset, customFrom, customTo), [preset, customFrom, customTo]);
   const validRange = Boolean(range.from && range.to && range.from <= range.to);
@@ -97,6 +121,15 @@ export default function AdminOverviewScreen() {
               Gerçek zamanlı
             </AppText>
           </View>
+          <Button
+            label="Android APK"
+            size="sm"
+            variant="secondary"
+            fullWidth={false}
+            loading={apkBusy}
+            leftIcon={<Ionicons name="logo-android" size={14} color={theme.colors.text} />}
+            onPress={() => void downloadApk()}
+          />
           <Button
             label="Raporlar"
             size="sm"

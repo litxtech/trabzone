@@ -23,6 +23,7 @@ import type {
 } from '@/features/updates/types';
 import {
   useAdminDeleteUpdateCampaign,
+  useAdminNotifyOutdatedUsers,
   useAdminResetUpdateCampaignInteractions,
   useAdminSaveUpdateCampaign,
   useAdminSetUpdateCampaignStatus,
@@ -40,6 +41,7 @@ export default function AdminUpdatesScreen() {
   const setStatusMutation = useAdminSetUpdateCampaignStatus();
   const deleteMutation = useAdminDeleteUpdateCampaign();
   const resetInteractionsMutation = useAdminResetUpdateCampaignInteractions();
+  const notifyOutdatedMutation = useAdminNotifyOutdatedUsers();
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingCampaign, setEditingCampaign] = useState<UpdateCampaign | null>(null);
@@ -172,6 +174,30 @@ export default function AdminUpdatesScreen() {
               toast.success('Kampanya silindi.');
             } catch (err) {
               toast.error(err instanceof Error ? err.message : 'Silinemedi.');
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const handleNotifyOutdated = (campaign: UpdateCampaign) => {
+    const outdated = campaign.outdated_count ?? 0;
+    Alert.alert(
+      'Güncellemeyenlere Bildir',
+      outdated > 0
+        ? `v${campaign.target_version} sürümüne geçmemiş ${outdated} hesaba "${campaign.title}" bildirimi gönderilecek. Emin misiniz?`
+        : 'Şu an eski sürümde görünen hesap yok. Yine de gönderilsin mi?',
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Gönder',
+          onPress: async () => {
+            try {
+              const result = await notifyOutdatedMutation.mutateAsync(campaign.id);
+              toast.success(`${result.notified} hesaba bildirim gönderildi.`);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Bildirim gönderilemedi.');
             }
           },
         },
@@ -352,6 +378,28 @@ export default function AdminUpdatesScreen() {
                         Erteleyenler: {c.postponed_count ?? 0}
                       </AppText>
                     </View>
+                    <View style={styles.metricItem}>
+                      <Ionicons
+                        name="phone-portrait-outline"
+                        size={14}
+                        color={theme.colors.textSecondary}
+                      />
+                      <AppText variant="caption" color="textSecondary">
+                        Eski sürümde: {c.outdated_count ?? 0} hesap
+                      </AppText>
+                    </View>
+                    <View style={styles.metricItem}>
+                      <Ionicons
+                        name="notifications-outline"
+                        size={14}
+                        color={theme.colors.textSecondary}
+                      />
+                      <AppText variant="caption" color="textSecondary">
+                        {c.bulk_notified_at
+                          ? `Son bildirim: ${new Date(c.bulk_notified_at).toLocaleString('tr-TR')} · toplam ${c.bulk_notified_count ?? 0}`
+                          : 'Toplu bildirim gönderilmedi'}
+                      </AppText>
+                    </View>
                   </View>
 
                   {/* Aksiyon Butonları */}
@@ -369,6 +417,15 @@ export default function AdminUpdatesScreen() {
                       label="Düzenle"
                       onPress={() => openEditCampaign(c)}
                     />
+                    {(isPublished || isPaused) ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        label="Güncellemeyenlere Bildir"
+                        onPress={() => handleNotifyOutdated(c)}
+                        loading={notifyOutdatedMutation.isPending}
+                      />
+                    ) : null}
                     <Button
                       size="sm"
                       variant="outline"

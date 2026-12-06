@@ -8,6 +8,9 @@ import { AdminSection, FilterChips } from '@/features/admin/components/AdminPage
 import { ReasonDialog } from '@/features/admin/components/ReasonDialog';
 import {
   useAdminClaims,
+  useAdminContribContributions,
+  useAdminContribLedger,
+  useAdminContribOverview,
   useAdminExploreMutation,
   useAdminPlaceMedia,
   useAdminPlaceReviews,
@@ -32,7 +35,12 @@ import {
 } from './labels';
 
 type ReviewTarget =
-  | { kind: 'suggestion'; id: string; decision: 'approve' | 'reject' | 'duplicate'; title: string }
+  | {
+      kind: 'suggestion';
+      id: string;
+      decision: 'approve' | 'reject' | 'duplicate' | 'needs_information' | 'reviewing';
+      title: string;
+    }
   | { kind: 'claim'; id: string; decision: 'approve' | 'reject'; title: string }
   | { kind: 'media'; id: string; decision: 'approve' | 'reject'; title: string }
   | { kind: 'review'; id: string; decision: 'hide' | 'delete'; title: string }
@@ -41,11 +49,16 @@ type ReviewTarget =
 export function SuggestionsPanel({ canModerate }: { canModerate: boolean }) {
   const { theme } = useTheme();
   const bootstrap = useExploreBootstrap();
-  const [status, setStatus] = useState<'pending' | 'approved' | 'rejected' | 'duplicate'>('pending');
+  const [status, setStatus] = useState<
+    'pending' | 'reviewing' | 'needs_information' | 'approved' | 'rejected' | 'duplicate'
+  >('pending');
   const query = useAdminSuggestions(status);
   const mutation = useAdminExploreMutation(
-    (input: { id: string; decision: 'approve' | 'reject' | 'duplicate'; note: string }) =>
-      api.adminReviewSuggestion(input.id, input.decision, input.note),
+    (input: {
+      id: string;
+      decision: 'approve' | 'reject' | 'duplicate' | 'needs_information' | 'reviewing';
+      note: string;
+    }) => api.adminReviewSuggestion(input.id, input.decision, input.note),
   );
   const [dialog, setDialog] = useState<Extract<ReviewTarget, { kind: 'suggestion' }> | null>(null);
 
@@ -62,6 +75,8 @@ export function SuggestionsPanel({ canModerate }: { canModerate: boolean }) {
         <FilterChips
           options={[
             { key: 'pending', label: 'Bekleyen' },
+            { key: 'reviewing', label: 'İnceleniyor' },
+            { key: 'needs_information', label: 'Bilgi bekliyor' },
             { key: 'approved', label: 'Onaylanan' },
             { key: 'rejected', label: 'Reddedilen' },
             { key: 'duplicate', label: 'Mükerrer' },
@@ -84,7 +99,9 @@ export function SuggestionsPanel({ canModerate }: { canModerate: boolean }) {
             <View style={styles.list}>
               {query.data?.items.map((item) => {
                 const payload = item.payload;
-                const photos = payload.photo_paths ?? [];
+                const photos = (payload.photos ?? payload.photo_paths ?? [])
+                  .map((entry) => (typeof entry === 'string' ? entry : entry.storage_path))
+                  .filter((path): path is string => Boolean(path));
                 const videos = payload.video_paths ?? [];
                 return (
                   <View key={item.id} style={[styles.card, { borderColor: theme.colors.border }]}>
@@ -128,7 +145,7 @@ export function SuggestionsPanel({ canModerate }: { canModerate: boolean }) {
                       </View>
                     ) : null}
 
-                    {item.status === 'pending' ? (
+                    {item.status === 'pending' || item.status === 'reviewing' || item.status === 'needs_information' ? (
                       <View style={styles.actions}>
                         <Button
                           label="Onayla ve yayınla"
@@ -138,6 +155,28 @@ export function SuggestionsPanel({ canModerate }: { canModerate: boolean }) {
                           disabled={!canModerate}
                           onPress={() =>
                             setDialog({ kind: 'suggestion', id: item.id, decision: 'approve', title: payload.name })
+                          }
+                        />
+                        {item.status === 'pending' ? (
+                          <Button
+                            label="İncelemeye al"
+                            size="sm"
+                            variant="outline"
+                            fullWidth={false}
+                            disabled={!canModerate}
+                            onPress={() =>
+                              setDialog({ kind: 'suggestion', id: item.id, decision: 'reviewing', title: payload.name })
+                            }
+                          />
+                        ) : null}
+                        <Button
+                          label="Bilgi iste"
+                          size="sm"
+                          variant="outline"
+                          fullWidth={false}
+                          disabled={!canModerate}
+                          onPress={() =>
+                            setDialog({ kind: 'suggestion', id: item.id, decision: 'needs_information', title: payload.name })
                           }
                         />
                         <Button
@@ -181,14 +220,24 @@ export function SuggestionsPanel({ canModerate }: { canModerate: boolean }) {
             ? 'Yer önerisini onayla'
             : dialog?.decision === 'duplicate'
               ? 'Mükerrer olarak işaretle'
-              : 'Yer önerisini reddet'
+              : dialog?.decision === 'reviewing'
+                ? 'İncelemeye al'
+                : dialog?.decision === 'needs_information'
+                  ? 'Kullanıcıdan ek bilgi iste'
+                  : 'Yer önerisini reddet'
         }
         description={
           dialog
             ? `${dialog.title} için kararın kullanıcıya bildirilecek ve denetim kaydına yazılacak.`
             : undefined
         }
-        confirmLabel={dialog?.decision === 'approve' ? 'Onayla ve yayınla' : 'Kararı uygula'}
+        confirmLabel={
+          dialog?.decision === 'approve'
+            ? 'Onayla ve yayınla'
+            : dialog?.decision === 'needs_information'
+              ? 'Bilgi iste'
+              : 'Kararı uygula'
+        }
         destructive={dialog?.decision === 'reject'}
         loading={mutation.isPending}
         onCancel={() => setDialog(null)}
@@ -733,6 +782,143 @@ function SmallButton({
         {label}
       </AppText>
     </Pressable>
+  );
+}
+
+const CONTRIB_KIND_LABELS: Record<string, string> = {
+  place_added: 'Mekân eklendi',
+  photo: 'Fotoğraf',
+  info: 'Bilgi',
+  fix: 'Düzeltme',
+  first_checkin: 'İlk check-in',
+  discovery: 'Keşif',
+};
+
+const POINT_REASON_LABELS: Record<string, string> = {
+  suggestion_approved: 'Öneri onayı',
+  photo_approved: 'Fotoğraf onayı',
+  info_completed: 'Bilgi tamamlama',
+  fix_approved: 'Düzeltme onayı',
+  first_place_checkin: 'İlk mekân check-in',
+  discovery_bonus: 'Keşif bonusu',
+  quest_completed: 'Görev tamamlandı',
+  badge_bonus: 'Rozet bonusu',
+  manual: 'Manuel',
+};
+
+/** Katkı merkezi: puan hareketleri + mekân katkı kayıtları. */
+export function ContribPanel() {
+  const { theme } = useTheme();
+  const overview = useAdminContribOverview();
+  const ledger = useAdminContribLedger();
+  const contributions = useAdminContribContributions();
+  const [view, setView] = useState<'points' | 'contributions'>('points');
+
+  const sug = overview.data?.suggestions ?? {};
+
+  return (
+    <>
+      <AdminSection
+        title="Katkı özeti"
+        subtitle="Topluluk katkılarından verilen puanlar ve rozetler."
+        action={<Badge label={`${formatNumber(overview.data?.points_granted ?? 0)} puan`} tone="primary" />}
+      >
+        <AdminQueryState
+          loading={overview.isLoading}
+          error={overview.isError ? overview.error.message : null}
+          onRetry={() => void overview.refetch()}
+        >
+          <View style={styles.actions}>
+            <Badge label={`${formatNumber(overview.data?.contributors ?? 0)} katkıcı`} tone="accent" />
+            <Badge label={`${formatNumber(overview.data?.contributions ?? 0)} katkı`} tone="neutral" />
+            <Badge label={`${formatNumber(overview.data?.badges_earned ?? 0)} rozet`} tone="success" />
+            <Badge label={`${formatNumber(sug.pending ?? 0)} bekleyen öneri`} tone="warning" />
+            {sug.needs_information ? (
+              <Badge label={`${formatNumber(sug.needs_information)} bilgi bekliyor`} tone="neutral" />
+            ) : null}
+          </View>
+        </AdminQueryState>
+      </AdminSection>
+
+      <AdminSection
+        title="Puan hareketleri ve katkılar"
+        subtitle="Her puan kaydı sebep ve kaynağıyla tutulur."
+      >
+        <FilterChips
+          options={[
+            { key: 'points', label: 'Puan hareketleri' },
+            { key: 'contributions', label: 'Katkı kayıtları' },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+
+        {view === 'points' ? (
+          <AdminQueryState
+            loading={ledger.isLoading}
+            error={ledger.isError ? ledger.error.message : null}
+            onRetry={() => void ledger.refetch()}
+          >
+            {(ledger.data?.items.length ?? 0) === 0 ? (
+              <AdminEmptyState icon="star-outline" title="Puan hareketi yok" text="İlk katkı onaylandığında burada listelenir." />
+            ) : (
+              <View style={styles.list}>
+                {ledger.data?.items.map((item) => (
+                  <View key={item.id} style={[styles.card, { borderColor: theme.colors.border }]}>
+                    <View style={styles.cardHead}>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <AppText variant="bodyStrong">
+                          @{item.username ?? 'kullanıcı'} · +{item.points} puan
+                        </AppText>
+                        <AppText variant="caption" color="textTertiary">
+                          {POINT_REASON_LABELS[item.reason] ?? item.reason}
+                          {item.note ? ` · ${item.note}` : ''} · {formatDate(item.created_at)}
+                        </AppText>
+                      </View>
+                      <Badge
+                        label={item.status === 'granted' ? 'Aktif' : 'İptal'}
+                        tone={item.status === 'granted' ? 'success' : 'danger'}
+                      />
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+          </AdminQueryState>
+        ) : (
+          <AdminQueryState
+            loading={contributions.isLoading}
+            error={contributions.isError ? contributions.error.message : null}
+            onRetry={() => void contributions.refetch()}
+          >
+            {(contributions.data?.items.length ?? 0) === 0 ? (
+              <AdminEmptyState icon="people-outline" title="Katkı kaydı yok" text="Onaylanan mekân katkıları burada listelenir." />
+            ) : (
+              <View style={styles.list}>
+                {contributions.data?.items.map((item) => (
+                  <View key={item.id} style={[styles.card, { borderColor: theme.colors.border }]}>
+                    <View style={styles.cardHead}>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <AppText variant="bodyStrong">
+                          {item.place_name ?? 'Mekân'} · {CONTRIB_KIND_LABELS[item.kind] ?? item.kind}
+                        </AppText>
+                        <AppText variant="caption" color="textTertiary">
+                          @{item.username ?? 'kullanıcı'} · {formatDate(item.created_at)}
+                        </AppText>
+                      </View>
+                      <Badge
+                        label={item.status === 'approved' ? 'Geçerli' : 'İptal'}
+                        tone={item.status === 'approved' ? 'success' : 'neutral'}
+                      />
+                    </View>
+                  </View>
+                ))}
+              </View>
+            )}
+          </AdminQueryState>
+        )}
+      </AdminSection>
+    </>
   );
 }
 

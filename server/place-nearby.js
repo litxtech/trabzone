@@ -570,7 +570,63 @@ async function searchGoogleNearby({ lat, lng, radiusM, groupKeys, limit, signal 
 // Birleştirme + genel akış
 // ---------------------------------------------------------------------------
 
-function mergeNearby(lists) {
+// Sağlık/eczane sağlayıcıları: check-in listesinde başı çekmesin diye
+// sona itilir. OSM tipi veya yerelleşmiş kategori etiketiyle yakalanır.
+const LOW_TIER_TYPES = new Set([
+  'pharmacy', 'hospital', 'clinic', 'doctors', 'dentist', 'veterinary', 'healthcare',
+]);
+const LOW_TIER_RE = /eczane|pharmacy|hastane|hospital|klinik|clinic|doktor|doctor|saglik|medikal|medical/i;
+
+function isLowTier(item) {
+  const types = Array.isArray(item.types) ? item.types : [];
+  if (types.some((type) => LOW_TIER_TYPES.has(String(type).toLowerCase()))) {
+    return true;
+  }
+  return LOW_TIER_RE.test(nameKey(item.category || ''));
+}
+
+/**
+ * Tek kategorinin (ör. eczane) listeyi doldurmasını önler:
+ *   - kategoriler round-robin sırayla dizilir (en yakın temsilciler önce),
+ *   - sağlık sağlayıcıları listenin sonuna taşınır,
+ *   - karışık istekte (kategori filtresi yok) sağlık kotası uygulanır.
+ * Kullanıcı yalnız 'Sağlık' kategorisini seçtiyse tüm öğeler low-tier'dır;
+ * kota devre dışı kalır ve sıralama fiilen mesafeye döner.
+ */
+function diversifyNearby(items, { mixed, limit }) {
+  const normal = [];
+  const low = [];
+  for (const item of items) {
+    (isLowTier(item) ? low : normal).push(item);
+  }
+  const buckets = new Map();
+  for (const item of normal) {
+    const key = nameKey(item.category || '') || 'diger';
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.push(item);
+    } else {
+      buckets.set(key, [item]);
+    }
+  }
+  const ordered = [];
+  for (let idx = 0; ; idx += 1) {
+    let added = false;
+    for (const bucket of buckets.values()) {
+      if (bucket[idx]) {
+        ordered.push(bucket[idx]);
+        added = true;
+      }
+    }
+    if (!added) {
+      break;
+    }
+  }
+  const lowCap = mixed && normal.length > 0 ? Math.max(2, Math.floor(limit * 0.15)) : low.length;
+  return [...ordered, ...low.slice(0, lowCap)];
+}
+
+function mergeNearby(lists, opts) {
   const out = [];
   for (const item of lists.flat()) {
     const key = nameKey(item.name);
@@ -593,7 +649,10 @@ function mergeNearby(lists) {
     out.push({ ...item, _key: key });
   }
   out.sort((a, b) => (a.distance_m ?? 0) - (b.distance_m ?? 0));
-  return out.map(({ _key, ...item }) => item);
+  return diversifyNearby(
+    out.map(({ _key, ...item }) => item),
+    { mixed: !opts || opts.mixed, limit: (opts && opts.limit) || 25 },
+  );
 }
 
 function cacheRead(key) {
@@ -695,7 +754,12 @@ async function nearbyPlaces({ lat, lng, radiusM, categories, limit }) {
     if (google.items.length > 0) {
       providers.push('google');
     }
-    const items = mergeNearby([google.items, osm.items, nominatim.items]).slice(0, maxItems);
+    const mixed = !Array.isArray(categories)
+      || categories.filter((key) => CATEGORY_GROUPS[key]).length === 0;
+    const items = mergeNearby([google.items, osm.items, nominatim.items], {
+      mixed,
+      limit: maxItems,
+    }).slice(0, maxItems);
     const value = { configured: true, providers, items, errors };
     if (items.length > 0) {
       cacheWrite(cacheKey, value);

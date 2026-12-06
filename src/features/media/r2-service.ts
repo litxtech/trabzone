@@ -4,6 +4,7 @@ import { appError } from '@/services/errors';
 import { fail, ok, type Result } from '@/utils/result';
 
 import { loadLegacyFileSystem, localFileSize } from './local-file';
+import { MULTIPART_THRESHOLD_BYTES, uploadFileMultipart } from './multipart';
 
 /**
  * Cloudflare R2 medya yolu.
@@ -64,7 +65,7 @@ export function r2Key(bucket: string, path: string): string {
  * İmzalı yükleme adresi alır. Function kapalıysa ya da çağrı başarısız olursa
  * `null` döner ve çağıran Supabase yoluna düşer.
  */
-async function requestSignedPut(key: string, contentType: string): Promise<string | null> {
+export async function requestSignedPut(key: string, contentType: string): Promise<string | null> {
   try {
     const { data, error } = await supabase.functions.invoke<{ url?: string }>('r2-sign', {
       body: { action: 'put', key, contentType },
@@ -131,6 +132,11 @@ export type R2UploadInput = {
    * aksi halde büyük bir video arka planda yüklenmeye devam eder.
    */
   signal?: AbortSignal;
+  /**
+   * Hazırlık aşamasıyla paralel başlatılmış imza isteği. Verilirse yeni
+   * function turu yapılmaz; süresi 1 saat olduğu için erken istem güvenlidir.
+   */
+  signedUrlPromise?: Promise<string | null>;
 };
 
 const cancelledError = () => appError('cancelled');
@@ -144,82 +150,130 @@ export async function uploadToR2(input: R2UploadInput): Promise<Result<R2UploadR
     return fail(cancelledError());
   }
 
-  const signedUrl = await requestSignedPut(r2Key(input.bucket, input.path), input.contentType);
+  const sizePromise = localFileSize(input.uri);
+  const fsPromise = loadLegacyFileSystem();
+  const signedUrlPromise =
+    input.signedUrlPromise ??
+    requestSignedPut(r2Key(input.bucket, input.path), input.contentType);
+  const failed = appError('network', 'Dosya yüklenemedi. Bağlantını kontrol edip tekrar dene.');
+
+  const size = await sizePromise;
+  const fs = await fsPromise;
+
+  // Web'de blob bir kez çözülür: boyut ölçümü, tek PUT gövdesi ve parça
+  // dilimleme aynı nesneyi kullanır.
+  let webBlob: Blob | null = null;
+  if (!fs) {
+    try {
+      const response = await fetch(input.uri);
+      webBlob = await response.blob();
+    } catch {
+      webBlob = null;
+    }
+    if (input.signal?.aborted) {
+      return fail(cancelledError());
+    }
+    if (!webBlob) {
+      return fail(failed);
+    }
+  }
+
+  const effectiveSize = size ?? webBlob?.size ?? null;
+
+  // Büyük dosyalar parçalı ve paralel gider: tek TCP akışının
+  // doyuramadığı uzun bağlantılarda yükleme belirgin hızlanır.
+  let uploaded = false;
+  if (
+    effectiveSize !== null &&
+    effectiveSize > MULTIPART_THRESHOLD_BYTES &&
+    !input.signal?.aborted
+  ) {
+    uploaded =
+      (await uploadFileMultipart({
+        key: r2Key(input.bucket, input.path),
+        uri: input.uri,
+        contentType: input.contentType,
+        size: effectiveSize,
+        fs,
+        webBlob,
+        signal: input.signal,
+        onProgress: input.onProgress,
+      })) === 'done';
+  }
+
   if (input.signal?.aborted) {
     return fail(cancelledError());
   }
-  if (!signedUrl) {
-    return fail(appError('network', 'Yükleme başlatılamadı. Bağlantını kontrol edip tekrar dene.'));
-  }
 
-  const size = await localFileSize(input.uri);
-  const fs = await loadLegacyFileSystem();
-  const failed = appError('network', 'Dosya yüklenemedi. Bağlantını kontrol edip tekrar dene.');
+  if (!uploaded) {
+    const signedUrl = await signedUrlPromise;
+    if (input.signal?.aborted) {
+      return fail(cancelledError());
+    }
+    if (!signedUrl) {
+      return fail(appError('network', 'Yükleme başlatılamadı. Bağlantını kontrol edip tekrar dene.'));
+    }
 
-  try {
-    if (fs) {
-      const task = fs.createUploadTask(
-        signedUrl,
-        input.uri,
-        {
-          httpMethod: 'PUT',
-          uploadType: fs.FileSystemUploadType.BINARY_CONTENT,
+    try {
+      if (fs) {
+        const task = fs.createUploadTask(
+          signedUrl,
+          input.uri,
+          {
+            httpMethod: 'PUT',
+            uploadType: fs.FileSystemUploadType.BINARY_CONTENT,
+            headers: {
+              'Content-Type': input.contentType,
+              'Cache-Control': 'public, max-age=31536000, immutable',
+            },
+          },
+          (progress) => {
+            if (progress.totalBytesExpectedToSend > 0) {
+              input.onProgress?.(
+                Math.min(1, progress.totalBytesSent / progress.totalBytesExpectedToSend),
+              );
+            }
+          },
+        );
+        // İptal, native yükleme isteğini de keser: yalnızca JS tarafında
+        // beklemeyi bırakmak bağlantıyı ve pili boşa tüketirdi.
+        const abort = () => {
+          void task.cancelAsync().catch(() => undefined);
+        };
+        input.signal?.addEventListener('abort', abort);
+        try {
+          const result = await task.uploadAsync();
+          if (input.signal?.aborted) {
+            return fail(cancelledError());
+          }
+          // İptal edilen yükleme `null` döner.
+          if (!result || result.status < 200 || result.status >= 300) {
+            return fail(failed);
+          }
+        } finally {
+          input.signal?.removeEventListener('abort', abort);
+        }
+      } else {
+        // Web: dosya bellekten gönderilir (R2 tarafında CORS izni gerekir).
+        const put = await fetch(signedUrl, {
+          method: 'PUT',
           headers: {
             'Content-Type': input.contentType,
             'Cache-Control': 'public, max-age=31536000, immutable',
           },
-        },
-        (progress) => {
-          if (progress.totalBytesExpectedToSend > 0) {
-            input.onProgress?.(
-              Math.min(1, progress.totalBytesSent / progress.totalBytesExpectedToSend),
-            );
-          }
-        },
-      );
-      // İptal, native yükleme isteğini de keser: yalnızca JS tarafında
-      // beklemeyi bırakmak bağlantıyı ve pili boşa tüketirdi.
-      const abort = () => {
-        void task.cancelAsync().catch(() => undefined);
-      };
-      input.signal?.addEventListener('abort', abort);
-      try {
-        const result = await task.uploadAsync();
-        if (input.signal?.aborted) {
-          return fail(cancelledError());
-        }
-        // İptal edilen yükleme `null` döner.
-        if (!result || result.status < 200 || result.status >= 300) {
+          body: webBlob,
+          signal: input.signal,
+        });
+        if (!put.ok) {
           return fail(failed);
         }
-      } finally {
-        input.signal?.removeEventListener('abort', abort);
       }
-    } else {
-      // Web: dosya bellekten gönderilir (R2 tarafında CORS izni gerekir).
-      const response = await fetch(input.uri);
-      const blob = await response.blob();
-      if (input.signal?.aborted) {
+    } catch (error) {
+      if (input.signal?.aborted || (error as { name?: string } | null)?.name === 'AbortError') {
         return fail(cancelledError());
       }
-      const put = await fetch(signedUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': input.contentType,
-          'Cache-Control': 'public, max-age=31536000, immutable',
-        },
-        body: blob,
-        signal: input.signal,
-      });
-      if (!put.ok) {
-        return fail(failed);
-      }
+      return fail(failed);
     }
-  } catch (error) {
-    if (input.signal?.aborted || (error as { name?: string } | null)?.name === 'AbortError') {
-      return fail(cancelledError());
-    }
-    return fail(failed);
   }
 
   input.onProgress?.(1);
@@ -227,15 +281,17 @@ export async function uploadToR2(input: R2UploadInput): Promise<Result<R2UploadR
   // Nadir de olsa R2 PUT 2xx döndüğü halde nesne yazılmamış olabiliyor;
   // o durumda kullanıcı "hayalet" medya ile gönderi paylaşırdı. Public
   // kovada HEAD ile doğrula — yalnızca kesin 404 başarısız sayılır.
+  // Multipart'ta CompleteMultipartUpload yanıtı nesnenin oluştuğunun
+  // güvencesi olduğu için doğrulama atlanır.
   const publicUrl = r2PublicUrl(input.bucket, input.path);
-  if (publicUrl && !(await verifyR2Object(publicUrl))) {
+  if (!uploaded && publicUrl && !(await verifyR2Object(publicUrl))) {
     return fail(appError('network', 'Dosya yüklenemedi. Bağlantını kontrol edip tekrar dene.'));
   }
 
   return ok({
     path: input.path,
     publicUrl: publicUrl ?? '',
-    size,
+    size: effectiveSize,
   });
 }
 

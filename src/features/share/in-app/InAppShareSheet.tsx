@@ -47,7 +47,12 @@ import {
 } from '@/features/messaging/services/messaging-service';
 import { useConversations } from '@/features/messaging/hooks/use-chat';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
-import { liveNewsShareLink, postShareLink, reelShareLink } from '@/features/share/links';
+import {
+  capsShareLink,
+  liveNewsShareLink,
+  postShareLink,
+  reelShareLink,
+} from '@/features/share/links';
 import { useTheme } from '@/theme/ThemeProvider';
 import { errorMessage } from '@/services/errors';
 import { useSession } from '@/stores/auth-store';
@@ -142,6 +147,9 @@ function ShareSheetBody({
       const reel = content.reel;
       return reel.live_news_id ? liveNewsShareLink(reel.live_news_id) : reelShareLink(reel.id);
     }
+    if (content.kind === 'caps') {
+      return capsShareLink(content.caps.id);
+    }
     const post = content.post;
     return post.live_news ? liveNewsShareLink(post.id) : postShareLink(post.id);
   }, [content]);
@@ -150,6 +158,9 @@ function ShareSheetBody({
   // (feed_repost yalnızca başkalarının gönderilerini kabul eder).
   const canRepost =
     content.kind === 'post' && !content.post.is_mine && !content.post.is_repost;
+  // Hikâye bağlantısı story_create'de yalnızca post|reel kabul eder; caps
+  // için hikâye kartı bağlantısız kalacağından seçenek gizlenir.
+  const canStory = content.kind !== 'caps';
 
   // Alt çubuktaki kopyalama paneli kapatmaz; simge kısa süreli onaya döner.
   const copyLink = async () => {
@@ -199,6 +210,7 @@ function ShareSheetBody({
       setNote={setNote}
       myId={myId}
       canRepost={canRepost}
+      canStory={canStory}
       actionBusy={busy}
       copied={copied}
       onOpenStory={() => setView('story')}
@@ -220,6 +232,7 @@ function DmPicker({
   setNote,
   myId,
   canRepost,
+  canStory,
   actionBusy,
   copied,
   onOpenStory,
@@ -233,6 +246,7 @@ function DmPicker({
   setNote: (value: string) => void;
   myId: string | null;
   canRepost: boolean;
+  canStory: boolean;
   actionBusy: SheetAction;
   copied: boolean;
   onOpenStory: () => void;
@@ -542,25 +556,27 @@ function DmPicker({
       )}
 
       <View style={styles.dmFooter}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Hikâyende paylaş"
-          disabled={sending || actionBusy !== null}
-          onPress={onOpenStory}
-          style={({ pressed }) => [
-            styles.dmActionChip,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
-              opacity: sending || actionBusy !== null ? 0.5 : pressed ? 0.75 : 1,
-            },
-          ]}
-        >
-          <Ionicons name="ellipse-outline" size={17} color={theme.colors.primaryDeep} />
-          <AppText variant="caption" color="textSecondary" numberOfLines={1}>
-            Hikâye
-          </AppText>
-        </Pressable>
+        {canStory ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Hikâyende paylaş"
+            disabled={sending || actionBusy !== null}
+            onPress={onOpenStory}
+            style={({ pressed }) => [
+              styles.dmActionChip,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                opacity: sending || actionBusy !== null ? 0.5 : pressed ? 0.75 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="ellipse-outline" size={17} color={theme.colors.primaryDeep} />
+            <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+              Hikâye
+            </AppText>
+          </Pressable>
+        ) : null}
         {canRepost ? (
           <Pressable
             accessibilityRole="button"
@@ -1145,7 +1161,7 @@ function StoryShareView({
         mediaType: media.type,
         caption: trimmedNote || null,
         overlay: liveUri ? null : effectiveOverlay,
-        link: { kind: meta.type, id: meta.id },
+        link: { kind: meta.type as 'post' | 'reel', id: meta.id },
       });
       if (!created.ok) {
         throw created.error;

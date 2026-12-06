@@ -41,10 +41,13 @@ export function PharmacyMapView({
   embedded = false,
   initialCamera: cameraProp,
   initialDistrict,
+  onBack,
 }: {
   embedded?: boolean;
   initialCamera?: MapCamera;
   initialDistrict?: string | null;
+  /** Verilirse geri tuşu bu callback'i çağırır (gömülü tam ekran kullanım). */
+  onBack?: () => void;
 }) {
   const { theme } = useTheme();
   const router = useRouter();
@@ -125,17 +128,17 @@ export function PharmacyMapView({
       />
 
       <View
-        style={[styles.topBar, { paddingTop: embedded ? 8 : insets.top + 6 }]}
+        style={[styles.topBar, { paddingTop: embedded && !onBack ? 8 : insets.top + 6 }]}
         pointerEvents="box-none"
       >
         <View style={styles.topRow} pointerEvents="box-none">
-          {embedded ? null : (
+          {embedded && !onBack ? null : (
             <IconButton
               name="chevron-back"
               accessibilityLabel="Geri"
               variant="glass"
               size={20}
-              onPress={() => router.back()}
+              onPress={() => (onBack ? onBack() : router.back())}
             />
           )}
           <View

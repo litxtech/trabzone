@@ -3,14 +3,16 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Card } from '@/components/ui';
+import { pollShareLink, shareSnippet } from '@/features/share/links';
+import { shareContent } from '@/features/share/share-action';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
-import { formatRelativeTr } from '@/utils/date';
+import { useRouter } from '@/utils/router';
 
 import { useVotePoll } from '../hooks/use-polls';
 import type { Poll } from '../types';
 
-function timeLeft(poll: Poll): string | null {
+export function pollTimeLeft(poll: Poll): string | null {
   if (!poll.closes_at) return null;
   const ms = new Date(poll.closes_at).getTime() - Date.now();
   if (ms <= 0) return 'Süresi doldu';
@@ -34,13 +36,27 @@ const STATE_LABEL: Record<string, string> = {
  */
 export function PollCard({ poll }: { poll: Poll }) {
   const { theme } = useTheme();
+  const router = useRouter();
   const vote = useVotePoll();
   const [error, setError] = useState<string | null>(null);
+
+  const openDetail = () => {
+    router.push(`/poll/${poll.id}` as never);
+  };
+
+  const sharePoll = () => {
+    haptics.selection();
+    void shareContent({
+      title: 'Trabzone Anketi',
+      message: `${shareSnippet(poll.question, 160)}\n\n${pollShareLink(poll.id)}`,
+      url: pollShareLink(poll.id),
+    });
+  };
 
   const voted = poll.my_vote != null;
   const canVote = poll.state === 'active' && (!voted || poll.allow_change);
   const showResults = poll.results_visible;
-  const left = timeLeft(poll);
+  const left = pollTimeLeft(poll);
 
   const castVote = (optionId: string) => {
     if (!canVote || vote.isPending) return;
@@ -69,7 +85,7 @@ export function PollCard({ poll }: { poll: Poll }) {
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <AppText variant="overline" color="textTertiary">
-            ANKET{poll.created_by_name ? ` · ${poll.created_by_name}` : ''}
+            ANKET{poll.is_mine ? ' · SENİN' : poll.created_by_name ? ` · ${poll.created_by_name}` : ''}
           </AppText>
           {poll.state !== 'active' ? (
             <AppText variant="caption" color="textSecondary">
@@ -85,11 +101,33 @@ export function PollCard({ poll }: { poll: Poll }) {
             </AppText>
           </View>
         ) : null}
+        {poll.is_mine ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Anketi yönet"
+            onPress={openDetail}
+            hitSlop={8}
+            style={({ pressed }) => [styles.headAction, { opacity: pressed ? 0.6 : 1 }]}
+          >
+            <Ionicons name="settings-outline" size={16} color={theme.colors.textTertiary} />
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Anketi paylaş"
+          onPress={sharePoll}
+          hitSlop={8}
+          style={({ pressed }) => [styles.headAction, { opacity: pressed ? 0.6 : 1 }]}
+        >
+          <Ionicons name="share-social-outline" size={16} color={theme.colors.textTertiary} />
+        </Pressable>
       </View>
 
-      <AppText variant="bodyStrong" style={styles.question}>
-        {poll.question}
-      </AppText>
+      <Pressable accessibilityRole="button" onPress={openDetail}>
+        <AppText variant="bodyStrong" style={styles.question}>
+          {poll.question}
+        </AppText>
+      </Pressable>
 
       <View style={styles.options}>
         {poll.options.map((option) => {
@@ -221,5 +259,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  headAction: { padding: 4 },
   error: { marginTop: 2 },
 });

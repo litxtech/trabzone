@@ -23,6 +23,8 @@ import { DataTable, type Column } from '@/features/admin/components/DataTable';
 import { ReasonDialog } from '@/features/admin/components/ReasonDialog';
 import { useAdminToast } from '@/features/admin/components/AdminToast';
 import {
+  useAdminFeatureBanMutations,
+  useAdminFeatureBans,
   useAdminOnlineUsers,
   useAdminUser,
   useAdminUserAction,
@@ -30,6 +32,7 @@ import {
   useAdminUsers,
 } from '@/features/admin/hooks/use-admin';
 import type {
+  AdminFeatureBan,
   AdminOnlineUser,
   AdminUser,
   AdminUserDetail,
@@ -204,7 +207,7 @@ export default function AdminUsersScreen() {
     },
     {
       key: 'audience',
-      label: 'Takipçi',
+      label: 'Bağlantı',
       width: 0.6,
       hideOnMobile: true,
       render: (row) => (
@@ -921,7 +924,7 @@ function UserDetailBody({
         <Meta label="Kayıt" value={formatDateTr(profile.created_at)} />
         <Meta label="Son görülme" value={formatRelativeTr(profile.last_seen_at) || '—'} />
         <Meta
-          label="Takipçi / takip"
+          label="Bağlantı / kurulan"
           value={`${profile.followers_count} / ${profile.following_count}`}
         />
         <Meta label="Uyarı" value={String(profile.warning_count)} />
@@ -1008,6 +1011,8 @@ function UserDetailBody({
           }
         />
       </View>
+
+      <FeatureBanSection userId={profile.id} />
 
       <View style={styles.quickLinks}>
         <QuickLink label="Gönderileri incele" onPress={() => onOpenContent('posts')} />
@@ -1249,6 +1254,218 @@ function EmptyLine({ text }: { text: string }) {
     <AppText variant="caption" color="textTertiary">
       {text}
     </AppText>
+  );
+}
+
+const BAN_SPAN_OPTIONS = [
+  { key: '1h', label: '1 saat', hours: 1, days: null },
+  { key: '1d', label: '1 gün', hours: null, days: 1 },
+  { key: '30d', label: '30 gün', hours: null, days: 30 },
+  { key: 'perm', label: 'Kalıcı', hours: null, days: null },
+] as const;
+type BanSpanKey = (typeof BAN_SPAN_OPTIONS)[number]['key'];
+
+const featureBanFeatureLabel = (feature: string) =>
+  feature === 'checkin' ? 'Check-in (Ben Buradayım)' : feature;
+
+const featureBanStatusMeta = (status: AdminFeatureBan['status']) => {
+  switch (status) {
+    case 'active':
+      return { label: 'Aktif', tone: 'danger' as const };
+    case 'expired':
+      return { label: 'Süresi doldu', tone: 'neutral' as const };
+    case 'lifted':
+      return { label: 'Kaldırıldı', tone: 'success' as const };
+  }
+};
+
+const featureBanLevelLabel = (ban: AdminFeatureBan) => {
+  if (ban.source === 'admin') {
+    return 'Manuel';
+  }
+  switch (ban.level) {
+    case 1:
+      return 'Otomatik · 1 saat';
+    case 2:
+      return 'Otomatik · 1 gün';
+    case 3:
+      return 'Otomatik · 30 gün';
+    case 4:
+      return 'Otomatik · kalıcı';
+    default:
+      return `Otomatik · kademe ${ban.level}`;
+  }
+};
+
+/** Kullanıcının özellik bazlı kısıtlamaları (check-in guard) + manuel ban verme. */
+function FeatureBanSection({ userId }: { userId: string }) {
+  const { theme } = useTheme();
+  const toast = useAdminToast();
+  const bans = useAdminFeatureBans({ userId, status: 'all', limit: 20 });
+  const mutations = useAdminFeatureBanMutations();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [liftBan, setLiftBan] = useState<AdminFeatureBan | null>(null);
+  const [span, setSpan] = useState<BanSpanKey>('1d');
+
+  const items = bans.data?.items ?? [];
+
+  return (
+    <DrawerSection title="Özellik kısıtlamaları">
+      {bans.isLoading ? (
+        <ActivityIndicator color={theme.colors.primary} />
+      ) : items.length === 0 ? (
+        <EmptyLine text="Bu kullanıcıya uygulanmış özellik kısıtlaması yok." />
+      ) : (
+        items.map((ban) => {
+          const meta = featureBanStatusMeta(ban.status);
+          return (
+            <View
+              key={ban.id}
+              style={[styles.listRow, { borderColor: theme.colors.divider }]}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                  <AppText variant="caption" style={{ fontWeight: '600' }}>
+                    {featureBanFeatureLabel(ban.feature)}
+                  </AppText>
+                  <Badge label={meta.label} tone={meta.tone} />
+                  <Badge
+                    label={ban.source === 'auto' ? 'Otomatik' : 'Yönetici'}
+                    tone={ban.source === 'auto' ? 'warning' : 'primary'}
+                  />
+                </View>
+                <AppText variant="caption" color="textSecondary" numberOfLines={2}>
+                  {ban.reason}
+                </AppText>
+                <AppText variant="caption" color="textTertiary">
+                  {featureBanLevelLabel(ban)} · {formatDateTr(ban.created_at)}
+                  {ban.status === 'active'
+                    ? ban.banned_until
+                      ? ` → ${formatDateTr(ban.banned_until)}`
+                      : ' · kalıcı'
+                    : ban.lifted_at
+                      ? ` · ${formatDateTr(ban.lifted_at)} kaldırıldı`
+                      : ''}
+                </AppText>
+              </View>
+              {ban.status === 'active' ? (
+                <Button
+                  label="Kaldır"
+                  size="sm"
+                  variant="outline"
+                  fullWidth={false}
+                  disabled={mutations.lift.isPending}
+                  onPress={() => setLiftBan(ban)}
+                />
+              ) : null}
+            </View>
+          );
+        })
+      )}
+
+      <View style={{ marginTop: 4 }}>
+        <Button
+          label="Check-in kısıtı ver"
+          size="sm"
+          variant="outline"
+          fullWidth={false}
+          leftIcon={
+            <Ionicons name="hand-left-outline" size={14} color={theme.colors.text} />
+          }
+          onPress={() => {
+            setSpan('1d');
+            setCreateOpen(true);
+          }}
+        />
+      </View>
+
+      <ReasonDialog
+        visible={createOpen}
+        title="Check-in kısıtlaması ver"
+        description="Kullanıcının 'Ben Buradayım' paylaşımı seçilen süreyle engellenir; hesap geneli bir yaptırım değildir. Kullanıcıya bildirim gider."
+        confirmLabel="Kısıtlama uygula"
+        destructive
+        loading={mutations.create.isPending}
+        onCancel={() => setCreateOpen(false)}
+        onConfirm={async ({ reason }) => {
+          const option = BAN_SPAN_OPTIONS.find((item) => item.key === span) ?? BAN_SPAN_OPTIONS[1];
+          try {
+            await mutations.create.mutateAsync({
+              userId,
+              hours: option.hours,
+              days: option.days,
+              permanent: option.key === 'perm',
+              reason,
+            });
+            toast.success('Check-in kısıtlaması uygulandı; kullanıcıya bildirim gönderildi.');
+            setCreateOpen(false);
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Kısıtlama uygulanamadı.');
+          }
+        }}
+        extra={
+          <View style={{ gap: 6 }}>
+            <AppText variant="caption" color="textTertiary">
+              Kısıtlama süresi
+            </AppText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {BAN_SPAN_OPTIONS.map((option) => (
+                <Pressable
+                  key={option.key}
+                  accessibilityRole="button"
+                  onPress={() => setSpan(option.key)}
+                  style={{
+                    paddingHorizontal: 11,
+                    paddingVertical: 7,
+                    borderRadius: 999,
+                    borderWidth: 1,
+                    borderColor: option.key === span ? theme.colors.primary : theme.colors.border,
+                    backgroundColor:
+                      option.key === span ? theme.colors.primarySoft : 'transparent',
+                  }}
+                >
+                  <AppText
+                    variant="caption"
+                    color={option.key === span ? 'primaryDeep' : 'textSecondary'}
+                  >
+                    {option.label}
+                  </AppText>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        }
+      />
+
+      <ReasonDialog
+        visible={Boolean(liftBan)}
+        title="Kısıtlamayı kaldır"
+        description={
+          liftBan
+            ? `${featureBanFeatureLabel(liftBan.feature)} kısıtlaması kaldırılacak. Kullanıcıya "daha dikkatli ol" bildirimi gider.`
+            : ''
+        }
+        confirmLabel="Kısıtlamayı kaldır"
+        requireReason={false}
+        loading={mutations.lift.isPending}
+        onCancel={() => setLiftBan(null)}
+        onConfirm={async ({ reason }) => {
+          if (!liftBan) {
+            return;
+          }
+          try {
+            await mutations.lift.mutateAsync({
+              banId: liftBan.id,
+              note: reason.trim() || null,
+            });
+            toast.success('Kısıtlama kaldırıldı; kullanıcıya bildirim gönderildi.');
+            setLiftBan(null);
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Kısıtlama kaldırılamadı.');
+          }
+        }}
+      />
+    </DrawerSection>
   );
 }
 

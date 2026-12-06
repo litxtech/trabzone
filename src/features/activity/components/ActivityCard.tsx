@@ -35,7 +35,7 @@ import {
   useJoinActivity,
   useVenuePeople,
 } from '../hooks/use-activities';
-import type { ActivityEntry } from '../types';
+import { activityPlaceRegion, type ActivityEntry } from '../types';
 
 // Tam ekran görüntüleyici yalnızca medyaya dokunulduğunda yüklenir.
 function preloadMediaViewer() {
@@ -73,6 +73,7 @@ export function ActivityCard({
   const router = useRouter();
   const queryClient = useQueryClient();
   const { post, activity } = entry;
+  const placeRegion = activityPlaceRegion(activity);
 
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [likersOpen, setLikersOpen] = useState(false);
@@ -119,8 +120,9 @@ export function ActivityCard({
   const endActivity = useEndActivity();
   const { openReport } = useReportSheet();
 
-  // Mekândaki canlı kalabalık — 60 sn'de bir kendini yeniler.
-  const venuePeople = useVenuePeople(activity.place_id ?? null);
+  // Mekândaki canlı kalabalık — kart başına dakikalık RPC yerine mount'ta
+  // tek okuma; katıl/bitir mutasyonları listeyi zaten invalidasyonla tazeler.
+  const venuePeople = useVenuePeople(activity.place_id ?? null, true, false);
   const livePeople = venuePeople.data?.people ?? [];
   const liveCount = venuePeople.data?.active_now ?? activity.place_active_now ?? 0;
 
@@ -560,6 +562,11 @@ export function ActivityCard({
               <AppText variant="bodyStrong" color="#FFFFFF" numberOfLines={1}>
                 {activity.place_name ?? activity.place_label}
               </AppText>
+              {placeRegion ? (
+                <AppText variant="caption" color="rgba(255,255,255,0.85)" numberOfLines={1}>
+                  {placeRegion}
+                </AppText>
+              ) : null}
               <View style={styles.venueMeta}>
                 {activity.place_category ? (
                   <AppText variant="caption" color="rgba(255,255,255,0.85)" numberOfLines={1}>
@@ -732,6 +739,7 @@ export function ActivityCard({
         visible={commentsOpen}
         postId={post.id}
         commentCount={post.comment_count}
+        commentsLocked={Boolean(post.comments_locked) && !post.is_mine}
         onClose={() => setCommentsOpen(false)}
       />
       <PostLikersSheet

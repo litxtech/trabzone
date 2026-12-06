@@ -34,6 +34,7 @@ import {
   toIsoFromLocal,
 } from '@/features/ride/utils/format';
 import { isIdentityVerified } from '@/features/ride/utils/identity';
+import { RideQuickVerifyCard } from '@/features/ride/components/RideQuickVerifyCard';
 
 type StopDraft = { label: string; city: string; offset: string; isPublic: boolean };
 
@@ -270,28 +271,35 @@ export default function CreateRideOfferScreen() {
         contentContainerStyle={styles.page}
       >
         <RideHeader title="Yolculuk paylaş" />
-        <RideEmptyState
-          icon="shield-outline"
-          title="Kimlik doğrulaması gerekli"
-          message="Yolculuk paylaşımı için kimlik doğrulaman tamamlanmış olmalı. Onaylandıktan sonra aracını seçip ilanı anında yayınlayabilirsin; ayrıca bir onay beklemen gerekmez."
-          action={
-            <View style={styles.stack}>
-              <Button
-                label={
-                  profile.data?.identity_status === 'pending'
-                    ? 'Doğrulama durumunu gör'
-                    : 'Kimliğimi doğrula'
-                }
-                onPress={() => router.navigate('/ride/verification' as never)}
-              />
-              <Button
-                label="Garajım"
-                variant="secondary"
-                onPress={() => router.navigate('/ride/garage' as never)}
-              />
-            </View>
-          }
-        />
+        {profile.data?.identity_status === 'pending' ? (
+          <RideEmptyState
+            icon="time-outline"
+            title="Doğrulaman inceleniyor"
+            message="Başvurun alındı. Onaylandıktan sonra aracını seçip ilanı anında yayınlayabilirsin; ayrıca bir onay beklemen gerekmez."
+            action={
+              <View style={styles.stack}>
+                <Button
+                  label="Doğrulama durumunu gör"
+                  onPress={() => router.navigate('/ride/verification' as never)}
+                />
+                <Button
+                  label="Garajım"
+                  variant="secondary"
+                  onPress={() => router.navigate('/ride/garage' as never)}
+                />
+              </View>
+            }
+          />
+        ) : (
+          <View style={styles.stack}>
+            <RideQuickVerifyCard onDone={() => void profile.refetch()} />
+            <Button
+              label="Garajım"
+              variant="secondary"
+              onPress={() => router.navigate('/ride/garage' as never)}
+            />
+          </View>
+        )}
       </Screen>
     );
   }

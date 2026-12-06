@@ -37,7 +37,7 @@ const DELETED_ITEMS = [
   'Gönderilerin, hikâyelerin, Reels videoların, yorum ve beğenilerin',
   'Sohbette paylaştığın fotoğraf, video ve ses dosyaları',
   'Marketplace ilanların, favorilerin ve sipariş taleplerin',
-  'Takipçilerin, takip ettiklerin ve engel listelerin',
+  'Bağlantıların ve engel listelerin',
   'Yüklediğin tüm medya dosyaları (bulut deposu dahil)',
   'Apple ile giriş yaptıysan Apple kimlik bağlantın (uygulama yetkisi geri alınır)',
   'Bildirim tercihlerin ve aktif oturumların',

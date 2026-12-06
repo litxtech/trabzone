@@ -112,7 +112,7 @@ export default function AdminTagsScreen() {
     },
     {
       key: 'followers',
-      label: 'Takipçi',
+      label: 'Bağlantı',
       width: 0.9,
       align: 'right',
       hideOnMobile: true,

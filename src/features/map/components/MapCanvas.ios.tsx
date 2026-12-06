@@ -1,6 +1,6 @@
 import { Image, type ImageRef } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
-import Svg, { Circle, ClipPath, Defs, Image as SvgImage, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, ClipPath, Defs, Image as SvgImage, Polygon, Text as SvgText } from 'react-native-svg';
 import { useTheme } from '@/theme/ThemeProvider';
 import { publicMediaUrl, type MediaBucket } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
@@ -114,6 +114,7 @@ const SF_SYMBOL: Record<Exclude<MapPointKind, 'cluster'>, string> = {
   post: 'photo.fill',
   help: 'questionmark.circle.fill',
   capital: 'crown.fill',
+  checkin: 'mappin.circle.fill',
 };
 
 /**
@@ -129,6 +130,7 @@ const KIND_EMOJI: Partial<Record<Exclude<MapPointKind, 'cluster'>, string>> = {
   live: '📡',
   help: '❓',
   capital: '🏛️',
+  checkin: '📍',
 };
 
 export function MapCanvas({
@@ -394,7 +396,7 @@ export function MapCanvas({
       }
       // Kalan sistem simgeli türler de annotation'a düşer: emoji glifi
       // balon simgesinin yerini tutar ve iOS 17'de de tıklanabilir kalır.
-      const emoji = KIND_EMOJI[point.kind];
+      const emoji = point.emoji ?? KIND_EMOJI[point.kind];
       if (emoji) {
         out.push({
           id: point.id,
@@ -775,13 +777,18 @@ function IconRaster({
 
   const ring = ICON_RING[variant];
   const ringWidth = variant === 'avatar' ? 4 : 7;
+  // Snapchat tarzı pin: dairenin altında küçük üçgen çentik. `avatar`/`post`
+  // varyantları annotation'da alt uçtan (anchor y:1) sabitlenir; hikâye halkası
+  // ve küme ortadan hizalandığı için çentik almaz.
+  const tip = variant === 'avatar' || variant === 'post';
+  const canvasH = tip ? AVATAR_ICON_PX + 18 : AVATAR_ICON_PX;
 
   return (
     <Svg
       ref={svgRef}
       width={AVATAR_ICON_PX}
-      height={AVATAR_ICON_PX}
-      viewBox={`0 0 ${AVATAR_ICON_PX} ${AVATAR_ICON_PX}`}
+      height={canvasH}
+      viewBox={`0 0 ${AVATAR_ICON_PX} ${canvasH}`}
       style={rasterStyles.offscreen}
     >
       <Defs>
@@ -807,6 +814,12 @@ function IconRaster({
         stroke={ring}
         strokeWidth={ringWidth}
       />
+      {tip ? (
+        <Polygon
+          points={`${AVATAR_ICON_PX / 2 - 12} ${AVATAR_ICON_PX - 14} ${AVATAR_ICON_PX / 2 + 12} ${AVATAR_ICON_PX - 14} ${AVATAR_ICON_PX / 2} ${canvasH - 2}`}
+          fill={ring}
+        />
+      ) : null}
       {badge ? (
         <>
           <Circle

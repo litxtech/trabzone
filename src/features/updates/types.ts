@@ -22,6 +22,12 @@ export type UpdateCampaign = {
   created_at?: string;
   dismissed_count?: number;
   postponed_count?: number;
+  /** Hedef sürüme geçmemiş hesap sayısı (cihaz kayıtlarından, canlı). */
+  outdated_count?: number;
+  /** Admin'in son toplu bildirim gönderim zamanı. */
+  bulk_notified_at?: string | null;
+  /** Şu ana kadar toplu bildirim gönderilen hesap sayısı (birikimli). */
+  bulk_notified_count?: number;
 };
 
 export type UpdateCampaignInput = {

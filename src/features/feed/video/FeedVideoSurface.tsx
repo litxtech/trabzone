@@ -19,19 +19,19 @@ import { haptics } from '@/utils/haptics';
 
 import {
   getFeedVideoMuted,
-  loadFeedVideoMuted,
   setFeedVideoMuted,
   useFeedVideoMuted,
   useFeedVideoState,
   useFeedVideoSuspended,
   type FeedVideoState,
 } from './feed-video-store';
+import { ensureFeedVolumeKeyBridge, feedVideoSurfaceActiveChanged } from './volume-keys';
 
 export type FeedVideoPlayer = ReturnType<typeof useVideoPlayer>;
 
 /** Önizleme döngü hakkı: kart aktif olduğunda video en fazla bu kadar
     kez oynar; sonra ilk karede, görünür halde duraklatılır. */
-const MAX_FEED_PLAYS = 4;
+const MAX_FEED_PLAYS = 2;
 
 export type FeedVideoExpandPayload = {
   postId: string;
@@ -119,10 +119,6 @@ export const FeedVideoSurface = memo(function FeedVideoSurface({
       setLive(true);
     }
   }
-  useEffect(() => {
-    void loadFeedVideoMuted();
-  }, []);
-
   if (!live) {
     return (
       <View style={[styles.root, style]}>
@@ -188,6 +184,22 @@ function FeedVideoLive({
     return () => sub.remove();
   }, []);
 
+  // Instagram köprüsü: sessiz aktif videoyken donanım ses tuşu sesi açar.
+  // Modül eski derlemede yoksa köprü kurulmaz (no-op).
+  useEffect(() => {
+    ensureFeedVolumeKeyBridge();
+  }, []);
+
+  // Aktif yüzey sayacı: ses tuşu köprüsü yalnızca görünür feed videosu
+  // varken sesi açsın (detay/profil `alwaysActive` yüzeyleri dahil).
+  useEffect(() => {
+    if (state !== 'active') {
+      return;
+    }
+    feedVideoSurfaceActiveChanged(true);
+    return () => feedVideoSurfaceActiveChanged(false);
+  }, [state]);
+
   useEffect(() => {
     // expo-video oynatıcısı zorunlu (imperative) bir yerel nesnedir.
     // eslint-disable-next-line react-hooks/immutability
@@ -217,8 +229,13 @@ function FeedVideoLive({
 
   // Önizleme döngüsü: native loop yerine elle başa sarılır; hak dolunca
   // ilk kareye park edilir — duraklatılmış ama görüntüsü açık bekler.
+  // `presented` (tam ekran katmanı) açıkken oynatıcıyı overlay yönetir;
+  // bu sayaç devreye girmez.
   useEffect(() => {
     const sub = player.addListener('playToEnd', () => {
+      if (presented) {
+        return;
+      }
       playsRef.current += 1;
       try {
         player.currentTime = 0;
@@ -230,7 +247,19 @@ function FeedVideoLive({
       }
     });
     return () => sub.remove();
-  }, [player]);
+  }, [player, presented]);
+
+  // Tam ekran izleme dönüşünde feed hakkı tükenmiş sayılır: karta dönünce
+  // video kendiliğinden tekrar başlamaz, ilk karede duraklı bekler.
+  const wasPresented = useRef(false);
+  useEffect(() => {
+    if (presented) {
+      wasPresented.current = true;
+    } else if (wasPresented.current) {
+      wasPresented.current = false;
+      playsRef.current = MAX_FEED_PLAYS;
+    }
+  }, [presented]);
 
   // Kart yeniden aktif olduğunda döngü hakkı tazelenir.
   useEffect(() => {

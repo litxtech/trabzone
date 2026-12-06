@@ -402,6 +402,7 @@ export type RealEstateMedia = {
   id: string;
   kind: 'image' | 'video';
   storage_path: string;
+  thumb_path: string | null;
   cover: boolean;
   caption: string | null;
   sort_order: number;
@@ -919,6 +920,8 @@ export type AdminSuggestionRow = {
   payload: PlaceSuggestionInput & {
     photo_paths?: string[];
     video_paths?: string[];
+    photos?: ({ kind?: string | null; storage_path?: string | null } | string)[];
+    response_note?: string | null;
     submitted_by?: string;
   };
   review_note: string | null;
@@ -975,4 +978,103 @@ export type ExploreHealth = {
   spatial_query: { sample: string; latency_ms: number; status: 'ok' | 'slow' | 'critical' };
   map_service: { status: string; reason: string };
   eids: { enabled: boolean; status: string; note: string };
+};
+
+// ---------------------------------------------------------------------------
+// Mekân katkısı: öneri takibi, puan, rozet, görevler, check-in geçmişi
+// ---------------------------------------------------------------------------
+
+export type MySuggestionRow = {
+  id: string;
+  status:
+    | 'pending'
+    | 'reviewing'
+    | 'approved'
+    | 'rejected'
+    | 'duplicate'
+    | 'needs_information';
+  payload: PlaceSuggestionInput & { response_note?: string | null };
+  review_note: string | null;
+  created_place_id: string | null;
+  place_name: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+};
+
+export type ContribStats = {
+  approved_suggestions: number;
+  approved_media: number;
+  contributions: number;
+  distinct_checkin_places: number;
+  distinct_checkin_districts: number;
+  nature_checkin_places: number;
+};
+
+export type ContribBadge = {
+  code: string;
+  title: string;
+  description: string | null;
+  icon: string | null;
+  earned_at: string;
+};
+
+export type ContribQuest = {
+  id: string | null;
+  title: string | null;
+  description: string | null;
+  icon: string | null;
+  points: number;
+  target: number;
+  progress: number;
+  done: boolean;
+};
+
+export type ContribPointEntry = {
+  points: number;
+  reason: string;
+  note: string | null;
+  created_at: string;
+};
+
+export type ContribOverview = {
+  points: number;
+  stats: ContribStats;
+  badges: ContribBadge[];
+  quests: ContribQuest[];
+  recent_points: ContribPointEntry[];
+};
+
+export type CheckinHistoryItem = {
+  post_id: string;
+  created_at: string;
+  ended_at: string | null;
+  expires_at: string | null;
+  is_active: boolean;
+  place_id: string | null;
+  place_label: string | null;
+  place_name: string | null;
+  district: string | null;
+  category_slug: string | null;
+  category_name: string | null;
+  items: string[];
+  first_at_place: boolean;
+};
+
+export type CheckinHistory = {
+  items: CheckinHistoryItem[];
+  stats: ContribStats;
+  total: number;
+};
+
+export type PlaceContributor = {
+  username: string;
+  display_name: string | null;
+  avatar_path: string | null;
+  kind?: string;
+  created_at?: string;
+};
+
+export type PlaceContributors = {
+  added_by: PlaceContributor | null;
+  contributors: PlaceContributor[];
 };

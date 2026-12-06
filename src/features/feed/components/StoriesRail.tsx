@@ -3,6 +3,7 @@ import { useCallback, type ComponentRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Skeleton } from '@/components/ui';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -117,6 +118,9 @@ function OwnStoryTile({
   avatarRefs?: StoryAvatarRefs;
 }) {
   const { theme } = useTheme();
+  // `social.story_upload` kapalıyken "+" rozeti ve oluşturma dokunuşu gizlenir;
+  // mevcut hikâye açılmaya devam eder.
+  const uploadOn = useFeature('social.story_upload');
   const hasStory = Boolean(group && group.items.length > 0);
   const avatar = (group ? mediaPublicUrl('avatar', group.avatar_path) : null) ?? avatarUri;
   const ringRef = useAvatarRef(group?.author_id ?? 'own', avatarRefs);
@@ -128,7 +132,7 @@ function OwnStoryTile({
       onPress={() => {
         if (group && hasStory) {
           onOpen(group, 0);
-        } else {
+        } else if (uploadOn) {
           onCreate();
         }
       }}
@@ -145,18 +149,20 @@ function OwnStoryTile({
         ]}
       >
         <Avatar uri={avatar} name={name} size={58} recycleKey={avatar} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Yeni hikâye çek"
-          hitSlop={6}
-          onPress={onCreate}
-          style={[
-            styles.plus,
-            { backgroundColor: theme.colors.primary, borderColor: theme.colors.background },
-          ]}
-        >
-          <Ionicons name="add" size={14} color={theme.colors.onPrimary} />
-        </Pressable>
+        {uploadOn ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Yeni hikâye çek"
+            hitSlop={6}
+            onPress={onCreate}
+            style={[
+              styles.plus,
+              { backgroundColor: theme.colors.primary, borderColor: theme.colors.background },
+            ]}
+          >
+            <Ionicons name="add" size={14} color={theme.colors.onPrimary} />
+          </Pressable>
+        ) : null}
       </View>
       <AppText
         variant="caption"

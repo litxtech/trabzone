@@ -16,6 +16,8 @@ export type CommentMenuAction =
   | 'copy'
   | 'share'
   | 'share_thread'
+  | 'pin'
+  | 'unpin'
   | 'moderate';
 
 type Item = {
@@ -46,6 +48,18 @@ export function CommentActionMenu({
   }
 
   const items: Item[] = [
+    {
+      key: 'pin',
+      label: 'Yorumu sabitle',
+      icon: 'pin-outline',
+      hidden: !comment.can_pin || Boolean(comment.pinned),
+    },
+    {
+      key: 'unpin',
+      label: 'Sabitlemeyi kaldır',
+      icon: 'pin-outline',
+      hidden: !comment.can_pin || !comment.pinned,
+    },
     { key: 'edit', label: 'Yorumu düzenle', icon: 'create-outline', hidden: !comment.can_edit },
     {
       key: 'delete',

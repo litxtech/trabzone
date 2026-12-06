@@ -10,6 +10,7 @@ import { useVideos } from '@/features/videos/hooks/use-videos';
 import type { VideoSort } from '@/features/videos/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 /**
  * Uzun video keşfet sayfası: arama, sıralama (önerilen/yeni/popüler/
@@ -17,6 +18,14 @@ import { haptics } from '@/utils/haptics';
  * görüntülenmeye değil etkileşim ve izlenme kalitesine dayanır.
  */
 export default function VideosDiscoverScreen() {
+  return (
+    <FeatureGate feature="module.videos" title="Videolar">
+      <VideosDiscoverScreenInner />
+    </FeatureGate>
+  );
+}
+
+function VideosDiscoverScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const [sort, setSort] = useState<VideoSort>('recommended');

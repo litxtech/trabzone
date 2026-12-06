@@ -34,6 +34,7 @@ import { MediaTagDots } from '@/features/tags/components/MediaTagDots';
 import { MediaTagEditor } from '@/features/tags/components/MediaTagEditor';
 import { ChildProtectedBadge } from '@/features/safety/components/ChildProtectedBadge';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
@@ -63,9 +64,12 @@ import {
 import type { LiveNewsMeta } from '@/features/live-news/types';
 import {
   useDeletePost,
+  usePinFeedPost,
+  useSetCommentsLocked,
   useSharePost,
   useTogglePostLike,
   useTogglePostSave,
+  useUnpinFeedPost,
 } from '../hooks/use-feed';
 import type { FeedPost, PostMedia } from '../services/feed-service';
 import { FeedVideoOverlay } from '../video/FeedVideoOverlay';
@@ -727,6 +731,9 @@ export const PostCard = memo(function PostCard({
   const share = useSharePost();
   const remove = useDeletePost();
   const removeLiveNews = useDeleteLiveNews();
+  const pinFeedPost = usePinFeedPost();
+  const unpinFeedPost = useUnpinFeedPost();
+  const setCommentsLocked = useSetCommentsLocked();
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [likersOpen, setLikersOpen] = useState(false);
   // Ağır katmanlar ilk açılıştan sonra bağlı kalır: kapanış animasyonu kesilmez.
@@ -967,10 +974,12 @@ export const PostCard = memo(function PostCard({
 
   const confirmDelete = useCallback(() => {
     Alert.alert(
-      isLiveNews ? 'Anlık haberi sil' : 'Gönderiyi sil',
+      isLiveNews ? 'Anlık haberi sil' : post.is_repost ? 'Alıntılamayı kaldır' : 'Gönderiyi sil',
       isLiveNews
         ? 'Bu gelişme akıştan, Reels’ten ve web sayfasından kaldırılacak. Emin misin?'
-        : 'Bu gönderi kalıcı olarak silinecek. Emin misin?',
+        : post.is_repost
+          ? 'Alıntı paylaşımın silinecek; alıntılanan orijinal gönderi etkilenmez. Emin misin?'
+          : 'Bu gönderi kalıcı olarak silinecek. Emin misin?',
       [
         { text: 'Vazgeç', style: 'cancel' },
         {
@@ -1004,7 +1013,7 @@ export const PostCard = memo(function PostCard({
         },
       ],
     );
-  }, [isLiveNews, onDeleted, post.id, remove, removeLiveNews]);
+  }, [isLiveNews, onDeleted, post.id, post.is_repost, remove, removeLiveNews]);
 
   const confirmBlock = useCallback(() => {
     Alert.alert(
@@ -1021,12 +1030,213 @@ export const PostCard = memo(function PostCard({
     );
   }, [post.author_username, router]);
 
-  if (blocked) {
+  if (blocked || (post.repost_of && (blockedIds?.includes(post.repost_of.author_id) ?? false))) {
     return null;
+  }
+
+  // Alıntı/yeniden paylaşım: kart alıntılayan kişinin gönderisi olarak
+  // çizilir — avatarı, adı ve zamanı üstte; notu gövdede. Alıntılanan
+  // gönderi çerçeveli gömülü kart olarak durur; başlığındaki yazar satırı
+  // tıklanınca alıntılanan kişinin profiline gider. Beğeni/yorum gibi
+  // etkileşimler kök gönderiye işlenir.
+  if (post.is_repost) {
+    const quoted = post.repost_of ?? null;
+    if (!quoted) {
+      return <RepostEmbed repost={post} />;
+    }
+    return (
+      <View style={styles.card}>
+        {post.pinned ? (
+          <View style={styles.pinnedTagRow}>
+            <Ionicons name="pin" size={12} color={theme.colors.textTertiary} />
+            <AppText variant="caption" color="textTertiary">
+              Sabitlendi
+            </AppText>
+          </View>
+        ) : null}
+        <View style={styles.head}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${authorName} profilini aç`}
+            onPress={openProfile}
+            onPressIn={prefetchAuthorProfile}
+            style={styles.headPerson}
+          >
+            <Avatar uri={avatarUrl} name={authorName} size={42} recycleKey={post.author_id} />
+            <View style={styles.headText}>
+              <View style={styles.nameRow}>
+                <AppText variant="bodyStrong" numberOfLines={1} style={styles.name}>
+                  {authorName}
+                </AppText>
+                {post.author_is_verified ? (
+                  <VerifiedBadge
+                    name="checkmark-circle"
+                    size={14}
+                    color={theme.colors.primary}
+                  />
+                ) : null}
+                {post.author_is_staff ? <StaffBadge size={14} /> : null}
+                {post.author_is_founder ? (
+                  <FounderBadge
+                    size={14}
+                    username={post.author_username}
+                    displayName={authorName}
+                  />
+                ) : null}
+                {post.author_is_supporter ? <SupporterBadge size={14} /> : null}
+                {post.author_is_child_protected ? <ChildProtectedBadge /> : null}
+              </View>
+              <View style={styles.metaRow}>
+                <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                  @{post.author_username}
+                </AppText>
+                <AppText variant="caption" color="textTertiary">
+                  ·
+                </AppText>
+                <AppText variant="caption" color="textTertiary">
+                  {formatRelativeTr(post.created_at)}
+                </AppText>
+                <AppText variant="caption" color="textTertiary">
+                  ·
+                </AppText>
+                <Ionicons name="repeat-outline" size={12} color={theme.colors.textTertiary} />
+                <AppText variant="caption" color="textTertiary">
+                  alıntıladı
+                </AppText>
+              </View>
+            </View>
+          </Pressable>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Gönderi seçenekleri"
+            hitSlop={8}
+            onPress={() => setMenuOpen(true)}
+            style={({ pressed }) => [styles.moreButton, { opacity: pressed ? 0.5 : 1 }]}
+          >
+            <Ionicons name="ellipsis-horizontal" size={18} color={theme.colors.textSecondary} />
+          </Pressable>
+        </View>
+        {post.body?.trim() ? (
+          <TaggedText variant="body" color={headlineColor} body={post.body} />
+        ) : null}
+        <View
+          style={[
+            styles.quoteEmbed,
+            { borderColor: theme.colors.border, backgroundColor: theme.colors.surface },
+          ]}
+        >
+          <PostCard
+            post={quoted}
+            detail={detail}
+            onChange={(next) => onChange?.({ ...post, repost_of: next })}
+            onDeleted={() => onDeleted?.(post.id)}
+          />
+        </View>
+
+        {/* Alıntı menüsü: silme yalnızca bu repost satırına işler;
+            `feed_delete_post` author_id kontrolü yapar — alıntılanan
+            orijinal gönderiye asla dokunmaz. */}
+        <ActionSheet
+          visible={menuOpen}
+          title="Alıntı"
+          items={[
+            ...(post.is_mine
+              ? [
+                  {
+                    key: 'delete',
+                    label: 'Alıntılamayı kaldır',
+                    icon: 'trash-outline' as const,
+                    destructive: true,
+                  },
+                ]
+              : [
+                  {
+                    key: 'profile',
+                    label: 'Profili görüntüle',
+                    icon: 'person-outline' as const,
+                  },
+                  {
+                    key: 'report',
+                    label: 'Gönderiyi şikâyet et',
+                    icon: 'flag-outline' as const,
+                  },
+                ]),
+            ...(isAdmin
+              ? post.pinned
+                ? [
+                    {
+                      key: 'unpin',
+                      label: 'Sabitlemeyi kaldır',
+                      icon: 'pin-outline' as const,
+                      description: 'Gönderiyi akışın başından kaldır',
+                    },
+                  ]
+                : [
+                    {
+                      key: 'pin-1h',
+                      label: 'Akışa sabitle · 1 saat',
+                      icon: 'time-outline' as const,
+                      description: 'Süre dolunca kendiliğinden düşer',
+                    },
+                    {
+                      key: 'pin-24h',
+                      label: 'Akışa sabitle · 1 gün',
+                      icon: 'time-outline' as const,
+                    },
+                    {
+                      key: 'pin-forever',
+                      label: 'Akışa sabitle · süresiz',
+                      icon: 'pin-outline' as const,
+                    },
+                  ]
+              : []),
+            { key: 'share', label: 'Bağlantıyı paylaş', icon: 'share-social-outline' as const },
+          ]}
+          onClose={() => setMenuOpen(false)}
+          onSelect={(key) => {
+            setMenuOpen(false);
+            if (key === 'delete') {
+              confirmDelete();
+            } else if (key === 'pin-1h' || key === 'pin-24h' || key === 'pin-forever') {
+              pinFeedPost.mutate(
+                {
+                  postId: post.id,
+                  hours: key === 'pin-1h' ? 1 : key === 'pin-24h' ? 24 : null,
+                },
+                { onSuccess: () => haptics.success() },
+              );
+            } else if (key === 'unpin') {
+              unpinFeedPost.mutate(post.id, { onSuccess: () => haptics.success() });
+            } else if (key === 'profile') {
+              openProfile();
+            } else if (key === 'report') {
+              afterSheetDismiss(() => {
+                openReport({
+                  targetType: 'post',
+                  targetId: post.id,
+                  targetLabel: post.body?.slice(0, 60) || 'Alıntı',
+                });
+              });
+            } else if (key === 'share') {
+              afterSheetDismiss(() => void onShare());
+            }
+          }}
+        />
+      </View>
+    );
   }
 
   return (
     <View style={styles.card}>
+      {post.pinned ? (
+        <View style={styles.pinnedTagRow}>
+          <Ionicons name="pin" size={12} color={theme.colors.textTertiary} />
+          <AppText variant="caption" color="textTertiary">
+            Sabitlendi
+          </AppText>
+        </View>
+      ) : null}
       <View style={styles.head}>
         <Pressable
           accessibilityRole="button"
@@ -1048,6 +1258,7 @@ export const PostCard = memo(function PostCard({
               {post.author_is_founder ? (
                 <FounderBadge size={14} username={post.author_username} displayName={authorName} />
               ) : null}
+              {post.author_is_supporter ? <SupporterBadge size={14} /> : null}
               {post.author_is_child_protected ? <ChildProtectedBadge /> : null}
             </View>
             <View style={styles.metaRow}>
@@ -1473,8 +1684,9 @@ export const PostCard = memo(function PostCard({
           onLongPress={() => setLikersOpen(true)}
         />
         <ActionButton
-          icon="chatbubble-outline"
+          icon={post.comments_locked ? 'lock-closed-outline' : 'chatbubble-outline'}
           label={post.comment_count > 0 ? String(post.comment_count) : 'Yorum'}
+          accessibilityLabel={post.comments_locked ? 'Yorumlar kapalı' : 'Yorumlar'}
           onPressIn={handleCommentsPressIn}
           onPress={openComments}
         />
@@ -1526,6 +1738,7 @@ export const PostCard = memo(function PostCard({
             visible={commentsOpen}
             postId={post.id}
             commentCount={post.comment_count}
+            commentsLocked={Boolean(post.comments_locked) && !post.is_mine}
             onClose={() => setCommentsOpen(false)}
           />
         </Suspense>
@@ -1559,6 +1772,16 @@ export const PostCard = memo(function PostCard({
                   label: 'İçerik istatistikleri',
                   icon: 'eye-outline' as const,
                   description: 'Tekil görüntüleme, beğeni ve yorum özeti',
+                },
+                {
+                  key: 'comments-lock',
+                  label: post.comments_locked ? 'Yorumları aç' : 'Yorumları kapat',
+                  icon: post.comments_locked
+                    ? ('chatbubble-outline' as const)
+                    : ('lock-closed-outline' as const),
+                  description: post.comments_locked
+                    ? 'Herkes yeniden yorum yazabilir'
+                    : 'Senin dışında kimse yorum yazamaz',
                 },
                 {
                   key: 'delete',
@@ -1597,6 +1820,35 @@ export const PostCard = memo(function PostCard({
                   destructive: true,
                 },
               ]),
+          ...(isAdmin
+            ? post.pinned
+              ? [
+                  {
+                    key: 'unpin',
+                    label: 'Sabitlemeyi kaldır',
+                    icon: 'pin-outline' as const,
+                    description: 'Gönderiyi akışın başından kaldır',
+                  },
+                ]
+              : [
+                  {
+                    key: 'pin-1h',
+                    label: 'Akışa sabitle · 1 saat',
+                    icon: 'time-outline' as const,
+                    description: 'Süre dolunca kendiliğinden düşer',
+                  },
+                  {
+                    key: 'pin-24h',
+                    label: 'Akışa sabitle · 1 gün',
+                    icon: 'time-outline' as const,
+                  },
+                  {
+                    key: 'pin-forever',
+                    label: 'Akışa sabitle · süresiz',
+                    icon: 'pin-outline' as const,
+                  },
+                ]
+            : []),
           { key: 'share', label: 'Bağlantıyı paylaş', icon: 'share-social-outline' as const },
           ...(canShareCard
             ? [{ key: 'card', label: 'Görsel kart olarak paylaş', icon: 'image-outline' as const }]
@@ -1662,6 +1914,21 @@ export const PostCard = memo(function PostCard({
             );
           } else if (key === 'block') {
             confirmBlock();
+          } else if (key === 'pin-1h' || key === 'pin-24h' || key === 'pin-forever') {
+            pinFeedPost.mutate(
+              {
+                postId: post.id,
+                hours: key === 'pin-1h' ? 1 : key === 'pin-24h' ? 24 : null,
+              },
+              { onSuccess: () => haptics.success() },
+            );
+          } else if (key === 'unpin') {
+            unpinFeedPost.mutate(post.id, { onSuccess: () => haptics.success() });
+          } else if (key === 'comments-lock') {
+            setCommentsLocked.mutate(
+              { postId: post.id, locked: !post.comments_locked },
+              { onSuccess: () => haptics.success() },
+            );
           } else if (key === 'share') {
             // Paylaşım sayfası ActionSheet kapanırken açılamaz; diğer
             // sunumlar gibi kapanış animasyonu bitene kadar beklenir.
@@ -1829,6 +2096,22 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   repostTagRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  pinnedTagRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 2,
+  },
+  repostTagRowTop: { paddingTop: 10, paddingBottom: 2 },
+  repostQuoteBody: { paddingBottom: 4 },
+  quoteEmbed: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    overflow: 'hidden',
+  },
   repostInner: { gap: 8 },
   repostHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   repostHeadText: { flex: 1, gap: 0 },

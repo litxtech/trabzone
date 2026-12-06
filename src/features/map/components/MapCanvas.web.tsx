@@ -383,13 +383,21 @@ export function MapCanvas({
                 variant="caption"
                 style={{
                   color: point.color ? (point.textColor ?? '#FFFFFF') : toneColor(theme, markerTone(point.kind)),
-                  fontSize: 9,
+                  fontSize: point.emoji ? 13 : 9,
                 }}
                 numberOfLines={1}
               >
-                {point.label ?? '•'}
+                {point.label ?? point.emoji ?? '•'}
               </AppText>
             </View>
+            )}
+            {point.kind === 'cluster' ? null : (
+              <View
+                style={[
+                  styles.pinTip,
+                  { borderTopColor: point.color ?? toneColor(theme, markerTone(point.kind)) },
+                ]}
+              />
             )}
           </Pressable>
         );
@@ -467,7 +475,17 @@ export function MapCanvas({
 }
 
 const styles = StyleSheet.create({
-  pin: { position: 'absolute' },
+  pin: { position: 'absolute', alignItems: 'center' },
+  pinTip: {
+    width: 0,
+    height: 0,
+    marginTop: -1,
+    borderTopWidth: 8,
+    borderLeftWidth: 6.5,
+    borderRightWidth: 6.5,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+  },
   pinPulse: { left: '50%', top: -5, marginLeft: -20 },
   pinBody: {
     width: 30,

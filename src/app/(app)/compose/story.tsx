@@ -23,6 +23,7 @@ import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 type StoryAssetParams = {
   uri?: string | string[];
@@ -92,6 +93,14 @@ function StoryVideoPreview({ uri, muted }: { uri: string; muted: boolean }) {
 }
 
 export default function ComposeStoryScreen() {
+  return (
+    <FeatureGate feature="social.story_upload" title="Hikâye">
+      <ComposeStoryScreenInner />
+    </FeatureGate>
+  );
+}
+
+function ComposeStoryScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const { data: profile } = useMyProfile();

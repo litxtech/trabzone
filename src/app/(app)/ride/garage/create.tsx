@@ -25,6 +25,7 @@ import {
   loadDocumentPicker,
   loadImagePicker,
   preloadDocumentModules,
+  type ImagePickerModule,
 } from '@/features/ride/utils/native';
 import { unwrap } from '@/utils/result';
 
@@ -145,17 +146,23 @@ export default function GarageCreateScreen() {
       setError(NEEDS_DEV_BUILD);
       return;
     }
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      setError('Araç fotoğrafı için galeri izni gerekli.');
+    let picked: Awaited<ReturnType<ImagePickerModule['launchImageLibraryAsync']>>;
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setError('Araç fotoğrafı için galeri izni gerekli.');
+        return;
+      }
+      picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.82,
+        allowsMultipleSelection: true,
+        selectionLimit: 4,
+      });
+    } catch (cause) {
+      setError(errorMessage(cause, 'Galeri açılamadı. Tekrar dene.'));
       return;
     }
-    const picked = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.82,
-      allowsMultipleSelection: true,
-      selectionLimit: 4,
-    });
     if (picked.canceled || picked.assets.length === 0) {
       return;
     }

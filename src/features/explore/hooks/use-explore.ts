@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { Result } from '@/utils/result';
 
@@ -232,6 +232,7 @@ export function useToggleListingFavorite() {
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['explore', 'listing'] });
       void client.invalidateQueries({ queryKey: ['explore', 're-list'] });
+      void client.invalidateQueries({ queryKey: ['explore', 're-explore'] });
       void client.invalidateQueries({ queryKey: api.exploreKeys.library });
     },
   });
@@ -361,6 +362,28 @@ export function useRealEstateList(
   });
 }
 
+/**
+ * Keşfet ızgarası için sonsuz sayfalama. `re_list` offset tabanlıdır;
+ * sonraki sayfa `offset + items.length < total` olduğu sürece getirilir.
+ */
+export function useRealEstateExplore(
+  filters: Record<string, unknown>,
+  options?: { enabled?: boolean },
+) {
+  return useInfiniteQuery({
+    queryKey: ['explore', 're-explore', JSON.stringify(filters)],
+    queryFn: ({ pageParam }) =>
+      unwrap(api.fetchRealEstateList({ ...filters, offset: pageParam, limit: 24 })),
+    initialPageParam: 0,
+    getNextPageParam: (last) => {
+      const next = last.offset + last.items.length;
+      return next < last.total ? next : undefined;
+    },
+    placeholderData: (previous) => previous,
+    enabled: options?.enabled ?? true,
+  });
+}
+
 export function useRealEstateDetail(id: string | null | undefined) {
   return useQuery<RealEstateDetail>({
     queryKey: api.exploreKeys.listing(id ?? 'none'),
@@ -428,6 +451,21 @@ export function useDeleteRealEstateListing() {
       void client.invalidateQueries({ queryKey: api.exploreKeys.listing(listingId) });
       void client.invalidateQueries({ queryKey: ['explore', 're-list'] });
       void client.invalidateQueries({ queryKey: ['explore', 'listings'] });
+    },
+  });
+}
+
+export function useSetRealEstateStatus() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { id: string; status: 'sold' | 'archived' | 'published' }) =>
+      unwrap(api.setRealEstateStatus(input.id, input.status)),
+    onSuccess: (_data, input) => {
+      void client.invalidateQueries({ queryKey: api.exploreKeys.myListings });
+      void client.invalidateQueries({ queryKey: api.exploreKeys.listing(input.id) });
+      void client.invalidateQueries({ queryKey: ['explore', 're-list'] });
+      void client.invalidateQueries({ queryKey: ['explore', 'listings'] });
+      void client.invalidateQueries({ queryKey: ['explore', 're-explore'] });
     },
   });
 }
@@ -649,5 +687,72 @@ export function useAdminExploreMutation<TVariables>(
       void client.invalidateQueries({ queryKey: ['explore', 'admin'] });
       void client.invalidateQueries({ queryKey: api.exploreKeys.adminOverview });
     },
+  });
+}
+
+export function useMySuggestions(enabled = true) {
+  return useQuery({
+    queryKey: api.exploreKeys.mySuggestions,
+    queryFn: () => unwrap(api.fetchMySuggestions()),
+    enabled,
+  });
+}
+
+export function useContribOverview(enabled = true) {
+  return useQuery({
+    queryKey: api.exploreKeys.contribOverview,
+    queryFn: () => unwrap(api.fetchContribOverview()),
+    enabled,
+  });
+}
+
+export function useMyCheckinHistory(enabled = true) {
+  return useQuery({
+    queryKey: api.exploreKeys.checkinHistory,
+    queryFn: () => unwrap(api.fetchMyCheckinHistory()),
+    enabled,
+  });
+}
+
+export function usePlaceContributors(placeId: string | null | undefined, enabled = true) {
+  return useQuery({
+    queryKey: api.exploreKeys.placeContributors(placeId ?? 'none'),
+    queryFn: () => unwrap(api.fetchPlaceContributors(placeId ?? '')),
+    enabled: enabled && Boolean(placeId),
+  });
+}
+
+export function useRespondSuggestion() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { id: string; updates: Parameters<typeof api.respondSuggestion>[1] }) =>
+      unwrap(api.respondSuggestion(input.id, input.updates)),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: api.exploreKeys.mySuggestions });
+    },
+  });
+}
+
+export function useAdminContribOverview(enabled = true) {
+  return useQuery({
+    queryKey: api.exploreKeys.adminContribOverview,
+    queryFn: () => unwrap(api.fetchAdminContribOverview()),
+    enabled,
+  });
+}
+
+export function useAdminContribLedger(enabled = true) {
+  return useQuery({
+    queryKey: api.exploreKeys.adminContribLedger,
+    queryFn: () => unwrap(api.fetchAdminContribLedger()),
+    enabled,
+  });
+}
+
+export function useAdminContribContributions(enabled = true) {
+  return useQuery({
+    queryKey: api.exploreKeys.adminContribContributions,
+    queryFn: () => unwrap(api.fetchAdminContribContributions()),
+    enabled,
   });
 }

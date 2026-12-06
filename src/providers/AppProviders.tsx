@@ -47,14 +47,16 @@ export function AppProviders({ children }: PropsWithChildren) {
       new QueryClient({
         queryCache: new QueryCache({
           onError: (error) => {
-            if ((error as { code?: string })?.code === 'subscription_required') {
+            const code = (error as { code?: string })?.code;
+            if (code === 'subscription_required' || code === 'message_daily_limit') {
               useSubscriptionStore.getState().openGate();
             }
           },
         }),
         mutationCache: new MutationCache({
           onError: (error) => {
-            if ((error as { code?: string })?.code === 'subscription_required') {
+            const code = (error as { code?: string })?.code;
+            if (code === 'subscription_required' || code === 'message_daily_limit') {
               useSubscriptionStore.getState().openGate();
             }
           },

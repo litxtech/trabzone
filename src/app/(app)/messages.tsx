@@ -24,12 +24,14 @@ import {
 } from '@/components/ui';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { NewChatSheet } from '@/features/messaging/components/NewChatSheet';
 import {
+  useArchiveConversation,
   useConversationListRealtime,
   useConversations,
-  useLeaveConversation,
+  useDeleteConversations,
   useMuteConversation,
   usePinConversation,
 } from '@/features/messaging/hooks/use-chat';
@@ -39,6 +41,7 @@ import { useSession } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatShortDateTr, formatTimeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 /**
  * Listenin son kaydirma konumu. Sohbete girip geri donuldugunde ekran yeniden
@@ -49,6 +52,14 @@ import { haptics } from '@/utils/haptics';
 let savedScrollOffset = 0;
 
 export default function MessagesScreen() {
+  return (
+    <FeatureGate feature="module.messages" title="Mesajlar">
+      <MessagesScreenInner />
+    </FeatureGate>
+  );
+}
+
+function MessagesScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const session = useSession();
@@ -71,12 +82,17 @@ export default function MessagesScreen() {
   const [composerMode, setComposerMode] = useState<'direct' | 'group'>('direct');
   const [actionOpen, setActionOpen] = useState(false);
   const [menuTarget, setMenuTarget] = useState<Conversation | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [archiveView, setArchiveView] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const mute = useMuteConversation();
   const pin = usePinConversation();
-  const leave = useLeaveConversation();
+  const archive = useArchiveConversation();
+  const remove = useDeleteConversations();
 
-  const items = useMemo(() => {
+  const sorted = useMemo(() => {
     // Sunucu son aktiviteye gore sirali gonderir; mesajsiz yeni sohbetler icin
     // olusturma zamanini kullanir. Burada `last_message_at` ile yeniden
     // siralaninca degeri bos olan sohbetler listenin en altina dusuyordu.
@@ -87,7 +103,17 @@ export default function MessagesScreen() {
     for (const conversation of all) {
       (conversation.is_pinned ? pinned : rest).push(conversation);
     }
-    const list = [...pinned, ...rest];
+    return [...pinned, ...rest];
+  }, [conversations.data]);
+
+  const activeItems = useMemo(() => sorted.filter((c) => !c.is_archived), [sorted]);
+  const archivedItems = useMemo(() => sorted.filter((c) => c.is_archived), [sorted]);
+
+  // Arşivdeki son sohbet de çıkarılırsa görünüm kendiliğinden ana listeye döner.
+  const inArchive = archiveView && archivedItems.length > 0;
+
+  const items = useMemo(() => {
+    const list = inArchive ? archivedItems : activeItems;
     const needle = query.trim().toLocaleLowerCase('tr-TR');
     if (!needle) {
       return list;
@@ -97,12 +123,36 @@ export default function MessagesScreen() {
         .toLocaleLowerCase('tr-TR')
         .includes(needle),
     );
-  }, [conversations.data, query]);
+  }, [activeItems, archivedItems, inArchive, query]);
 
   const unreadTotal = useMemo(
-    () => (conversations.data ?? []).reduce((total, item) => total + item.unread_count, 0),
-    [conversations.data],
+    () => activeItems.reduce((total, item) => total + item.unread_count, 0),
+    [activeItems],
   );
+
+  const exitSelection = useCallback(() => {
+    setSelecting(false);
+    setSelected(new Set());
+  }, []);
+
+  const toggleSelect = useCallback((id: string) => {
+    haptics.selection();
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const startSelection = useCallback((conversation?: Conversation) => {
+    haptics.press();
+    setSelecting(true);
+    setSelected(conversation ? new Set([conversation.id]) : new Set());
+  }, []);
 
   const refetchConversations = conversations.refetch;
   const handleRefresh = useCallback(() => {
@@ -160,31 +210,74 @@ export default function MessagesScreen() {
     setActionOpen(true);
   }, []);
 
-  const confirmLeave = () => {
-    if (!menuTarget) {
-      return;
-    }
-    const target = menuTarget;
-    setActionOpen(false);
-    Alert.alert(
-      target.kind === 'group' ? 'Gruptan ayrıl' : 'Sohbeti kapat',
-      target.kind === 'group'
-        ? `"${target.title}" grubundan ayrılmak istiyor musun?`
-        : 'Bu sohbet listeden kaldırılacak. Yeni mesaj gelirse yeniden görünür.',
-      [
+  const runDelete = useCallback(
+    (ids: string[]) => {
+      remove.mutate(ids, {
+        onSuccess: () => {
+          haptics.success();
+          exitSelection();
+        },
+        onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message),
+      });
+    },
+    [exitSelection, remove],
+  );
+
+  const deleteMessageText = useCallback((targets: Conversation[]) => {
+    const hasGroup = targets.some((item) => item.kind === 'group');
+    const single = targets.length === 1 ? targets.at(0) : undefined;
+    const base = single
+      ? single.kind === 'group'
+        ? `"${single.title}" sohbeti silinecek ve gruptan ayrılacaksın.`
+        : 'Sohbet ve mesaj geçmişi senin için silinecek. Yeni mesaj gelirse yeniden görünür.'
+      : `${targets.length} sohbet silinecek.`;
+    return hasGroup && targets.length > 1 ? `${base} Grup sohbetlerinden ayrılacaksın.` : base;
+  }, []);
+
+  const confirmDelete = useCallback(
+    (targets: Conversation[]) => {
+      if (targets.length === 0) {
+        return;
+      }
+      Alert.alert('Sohbeti sil', deleteMessageText(targets), [
         { text: 'Vazgeç', style: 'cancel' },
         {
-          text: 'Ayrıl',
+          text: 'Sil',
           style: 'destructive',
-          onPress: () =>
-            leave.mutate(target.id, {
-              onSuccess: () => haptics.success(),
-              onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message),
-            }),
+          onPress: () => runDelete(targets.map((item) => item.id)),
         },
-      ],
-    );
-  };
+      ]);
+    },
+    [deleteMessageText, runDelete],
+  );
+
+  const archiveTargets = useCallback(
+    (targets: Conversation[], archived: boolean) => {
+      for (const target of targets) {
+        archive.mutate(
+          { conversationId: target.id, archived },
+          { onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message) },
+        );
+      }
+      haptics.selection();
+      exitSelection();
+    },
+    [archive, exitSelection],
+  );
+
+  const pinTargets = useCallback(
+    (targets: Conversation[], pinned: boolean) => {
+      for (const target of targets) {
+        pin.mutate(
+          { conversationId: target.id, pinned },
+          { onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message) },
+        );
+      }
+      haptics.selection();
+      exitSelection();
+    },
+    [exitSelection, pin],
+  );
 
   const renderConversation = useCallback(
     ({ item }: { item: Conversation }) => {
@@ -195,17 +288,33 @@ export default function MessagesScreen() {
       const isMine = item.last_message_sender_id === myId;
       const draft = drafts[item.id]?.text.trim() ?? '';
 
+      const isSelected = selected.has(item.id);
+
       return (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${item.title} sohbetini aç${unread ? `, ${item.unread_count} okunmamış` : ''}`}
-          onPress={() => router.push(`/chat/${item.id}` as never)}
-          onLongPress={() => openMenu(item)}
+          accessibilityState={{ selected: selecting ? isSelected : undefined }}
+          onPress={() =>
+            selecting ? toggleSelect(item.id) : router.push(`/chat/${item.id}` as never)
+          }
+          onLongPress={() => (selecting ? toggleSelect(item.id) : openMenu(item))}
           style={({ pressed }) => [
             styles.row,
-            { backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent' },
+            {
+              backgroundColor:
+                isSelected || pressed ? theme.colors.surfaceMuted : 'transparent',
+            },
           ]}
         >
+          {selecting ? (
+            <Ionicons
+              name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
+              size={22}
+              color={isSelected ? theme.colors.primary : theme.colors.textTertiary}
+              style={styles.checkDot}
+            />
+          ) : null}
           <View>
             <Avatar
               uri={mediaPublicUrl('avatar', item.avatar_path)}
@@ -239,6 +348,7 @@ export default function MessagesScreen() {
               {item.peer_is_founder ? (
                 <FounderBadge size={13} username={item.peer_username} />
               ) : null}
+              {item.peer_is_supporter ? <SupporterBadge size={13} /> : null}
             </View>
 
             <View style={styles.rowBottom}>
@@ -311,7 +421,7 @@ export default function MessagesScreen() {
         </Pressable>
       );
     },
-    [drafts, myId, openMenu, router, theme.colors],
+    [drafts, myId, openMenu, router, selected, selecting, theme.colors, toggleSelect],
   );
 
   const listEmpty = conversations.isLoading ? (
@@ -361,6 +471,18 @@ export default function MessagesScreen() {
         &quot;{query.trim()}&quot; için sonuç bulunamadı.
       </AppText>
     </View>
+  ) : inArchive ? (
+    <View style={styles.state}>
+      <View style={[styles.stateIcon, { backgroundColor: theme.colors.primarySoft }]}>
+        <Ionicons name="archive-outline" size={26} color={theme.colors.primaryDeep} />
+      </View>
+      <AppText variant="h3" align="center">
+        Arşiv boş
+      </AppText>
+      <AppText variant="body" color="textSecondary" align="center">
+        Arşivlenen sohbetler burada görünür.
+      </AppText>
+    </View>
   ) : (
     <View style={styles.state}>
       <View style={[styles.stateIcon, { backgroundColor: theme.colors.primarySoft }]}>
@@ -392,40 +514,118 @@ export default function MessagesScreen() {
   return (
     <Screen edges={['top', 'left', 'right']} padded={false}>
       <View style={styles.header}>
-        <IconButton
-          name="chevron-back"
-          accessibilityLabel="Geri"
-          size={22}
-          onPress={() => router.back()}
-        />
+        {selecting ? (
+          <>
+            <IconButton
+              name="close"
+              accessibilityLabel="Seçimi bitir"
+              size={22}
+              onPress={exitSelection}
+            />
 
-        <View style={styles.headerTitles}>
-          <AppText variant="h2">Mesajlar</AppText>
-          <AppText variant="caption" color="textTertiary">
-            {unreadTotal > 0
-              ? `${unreadTotal} okunmamış mesaj`
-              : items.length > 0
-                ? `${items.length} sohbet`
-                : 'Bağlantılarını buradan sürdür'}
-          </AppText>
-        </View>
+            <View style={styles.headerTitles}>
+              <AppText variant="h2">
+                {selected.size > 0 ? `${selected.size} seçildi` : 'Sohbet seç'}
+              </AppText>
+            </View>
 
-        <View style={styles.headerActions}>
-          <IconButton
-            name="time-outline"
-            accessibilityLabel="Arama geçmişi"
-            size={22}
-            onPress={() => router.push('/calls' as never)}
-          />
-          {/* Yeni sohbet ekranindaki mod secici grup olusturmayi da kapsar;
-              bu yuzden tek aksiyon yeterli. */}
-          <IconButton
-            name="create-outline"
-            accessibilityLabel="Yeni sohbet başlat"
-            size={22}
-            onPress={() => openComposer('direct')}
-          />
-        </View>
+            <View style={styles.headerActions}>
+              <IconButton
+                name={
+                  selected.size > 0 && selected.size === items.length
+                    ? 'checkbox'
+                    : 'square-outline'
+                }
+                accessibilityLabel="Tümünü seç"
+                size={21}
+                onPress={() =>
+                  setSelected((prev) =>
+                    prev.size === items.length ? new Set() : new Set(items.map((i) => i.id)),
+                  )
+                }
+              />
+              <IconButton
+                name={inArchive ? 'archive' : 'archive-outline'}
+                accessibilityLabel={inArchive ? 'Arşivden çıkar' : 'Arşivle'}
+                size={21}
+                disabled={selected.size === 0}
+                onPress={() =>
+                  archiveTargets(
+                    items.filter((item) => selected.has(item.id)),
+                    !inArchive,
+                  )
+                }
+              />
+              <IconButton
+                name="bookmark-outline"
+                accessibilityLabel="Sabitle"
+                size={21}
+                disabled={selected.size === 0}
+                onPress={() => {
+                  const targets = items.filter((item) => selected.has(item.id));
+                  pinTargets(targets, targets.some((item) => !item.is_pinned));
+                }}
+              />
+              <IconButton
+                name="trash-outline"
+                accessibilityLabel="Sil"
+                size={21}
+                color={theme.colors.danger}
+                disabled={selected.size === 0}
+                onPress={() => confirmDelete(items.filter((item) => selected.has(item.id)))}
+              />
+            </View>
+          </>
+        ) : (
+          <>
+            <IconButton
+              name="chevron-back"
+              accessibilityLabel="Geri"
+              size={22}
+              onPress={() => (inArchive ? setArchiveView(false) : router.back())}
+            />
+
+            <View style={styles.headerTitles}>
+              <AppText variant="h2">{inArchive ? 'Arşiv' : 'Mesajlar'}</AppText>
+              <AppText variant="caption" color="textTertiary">
+                {inArchive
+                  ? `${archivedItems.length} arşivlenen sohbet`
+                  : unreadTotal > 0
+                    ? `${unreadTotal} okunmamış mesaj`
+                    : items.length > 0
+                      ? `${items.length} sohbet`
+                      : 'Bağlantılarını buradan sürdür'}
+              </AppText>
+            </View>
+
+            <View style={styles.headerActions}>
+              {!inArchive ? (
+                <>
+                  <IconButton
+                    name="call-outline"
+                    accessibilityLabel="Aramalar"
+                    size={22}
+                    onPress={() => router.push('/calls' as never)}
+                  />
+                  {/* Yeni sohbet ekranindaki mod secici grup olusturmayi da kapsar;
+                      bu yuzden tek aksiyon yeterli. */}
+                  <IconButton
+                    name="create-outline"
+                    accessibilityLabel="Yeni sohbet başlat"
+                    size={22}
+                    onPress={() => openComposer('direct')}
+                  />
+                </>
+              ) : null}
+              <IconButton
+                name="ellipsis-vertical"
+                accessibilityLabel="Diğer işlemler"
+                size={20}
+                onPress={() => setMoreOpen(true)}
+              />
+            </View>
+          </>
+        )}
       </View>
 
       <View style={styles.searchWrap}>
@@ -457,6 +657,30 @@ export default function MessagesScreen() {
         data={items}
         renderItem={renderConversation}
         keyExtractor={(item) => item.id}
+        ListHeaderComponent={
+          !inArchive && archivedItems.length > 0 && !query.trim() ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Arşivlenen sohbetler, ${archivedItems.length}`}
+              onPress={() => setArchiveView(true)}
+              style={({ pressed }) => [
+                styles.archiveRow,
+                { backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent' },
+              ]}
+            >
+              <View style={[styles.archiveIcon, { backgroundColor: theme.colors.primarySoft }]}>
+                <Ionicons name="archive-outline" size={22} color={theme.colors.primaryDeep} />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="bodyStrong">Arşivlenenler</AppText>
+                <AppText variant="caption" color="textTertiary">
+                  {archivedItems.length} sohbet
+                </AppText>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
+            </Pressable>
+          ) : null
+        }
         ListEmptyComponent={listEmpty}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
@@ -499,14 +723,24 @@ export default function MessagesScreen() {
             icon: menuTarget?.is_pinned ? 'bookmark-outline' : 'bookmark',
           },
           {
+            key: 'archive',
+            label: menuTarget?.is_archived ? 'Arşivden çıkar' : 'Arşivle',
+            icon: menuTarget?.is_archived ? 'archive' : 'archive-outline',
+          },
+          {
             key: 'mute',
             label: menuTarget?.is_muted ? 'Bildirimleri aç' : 'Bildirimleri sessize al',
             icon: menuTarget?.is_muted ? 'notifications-outline' : 'notifications-off-outline',
           },
           {
-            key: 'leave',
-            label: menuTarget?.kind === 'group' ? 'Gruptan ayrıl' : 'Sohbeti kapat',
-            icon: 'exit-outline',
+            key: 'select',
+            label: 'Sohbet seç',
+            icon: 'checkmark-circle-outline',
+          },
+          {
+            key: 'delete',
+            label: 'Sohbeti sil',
+            icon: 'trash-outline',
             destructive: true,
           },
         ]}
@@ -515,9 +749,9 @@ export default function MessagesScreen() {
           if (!menuTarget) {
             return;
           }
+          const target = menuTarget;
+          setActionOpen(false);
           if (key === 'pin') {
-            const target = menuTarget;
-            setActionOpen(false);
             pin.mutate(
               { conversationId: target.id, pinned: !target.is_pinned },
               {
@@ -525,9 +759,15 @@ export default function MessagesScreen() {
                 onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message),
               },
             );
+          } else if (key === 'archive') {
+            archive.mutate(
+              { conversationId: target.id, archived: !target.is_archived },
+              {
+                onSuccess: () => haptics.selection(),
+                onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message),
+              },
+            );
           } else if (key === 'mute') {
-            const target = menuTarget;
-            setActionOpen(false);
             mute.mutate(
               { conversationId: target.id, muted: !target.is_muted },
               {
@@ -535,8 +775,58 @@ export default function MessagesScreen() {
                 onError: (error) => Alert.alert('İşlem tamamlanamadı', error.message),
               },
             );
-          } else if (key === 'leave') {
-            confirmLeave();
+          } else if (key === 'select') {
+            startSelection(target);
+          } else if (key === 'delete') {
+            confirmDelete([target]);
+          }
+        }}
+      />
+
+      <ActionSheet
+        visible={moreOpen}
+        title={inArchive ? 'Arşiv' : 'Sohbet işlemleri'}
+        items={[
+          ...((inArchive ? archivedItems : activeItems).length > 0
+            ? [
+                {
+                  key: 'select',
+                  label: 'Sohbet seç',
+                  icon: 'checkmark-circle-outline' as const,
+                },
+              ]
+            : []),
+          ...(!inArchive && archivedItems.length > 0
+            ? [
+                {
+                  key: 'archive_view',
+                  label: `Arşivlenenler (${archivedItems.length})`,
+                  icon: 'archive-outline' as const,
+                },
+              ]
+            : []),
+          ...((inArchive ? archivedItems : activeItems).length > 0
+            ? [
+                {
+                  key: 'delete_all',
+                  label: inArchive ? 'Arşivdeki sohbetleri sil' : 'Tüm sohbetleri sil',
+                  icon: 'trash-outline' as const,
+                  destructive: true,
+                },
+              ]
+            : []),
+        ]}
+        onClose={() => setMoreOpen(false)}
+        onSelect={(key) => {
+          setMoreOpen(false);
+          if (key === 'select') {
+            startSelection();
+          } else if (key === 'archive_view') {
+            setArchiveView(true);
+          } else if (key === 'delete_all') {
+            // Arama filtreliyken de görünümün tamamı silinir (arşiv görünümünde
+            // yalnızca arşivdekiler, ana listede arşivsiz tüm sohbetler).
+            confirmDelete(inArchive ? archivedItems : activeItems);
           }
         }}
       />
@@ -603,6 +893,23 @@ const styles = StyleSheet.create({
     minHeight: 74,
   },
   rowBody: { flex: 1, gap: 3 },
+  checkDot: { marginHorizontal: 2 },
+  archiveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    borderRadius: 18,
+    marginBottom: 4,
+  },
+  archiveIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowBottom: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   rowMeta: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 },

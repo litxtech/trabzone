@@ -124,6 +124,13 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
   const statusColor =
     status.key === 'neutral' ? theme.colors.textTertiary : theme.colors[status.key];
   const reservationStatus = offer.my_reservation_status ?? null;
+  const publishedMs = (() => {
+    const raw = offer.published_at ?? offer.created_at;
+    const parsed = raw ? new Date(raw).getTime() : Number.NaN;
+    return Number.isNaN(parsed) ? null : parsed;
+  })();
+  const isNew = publishedMs != null && Date.now() - publishedMs < 6 * 60 * 60_000;
+  const fewSeats = !isFull && seatsAvailable <= 2;
   const vehicleMeta = [
     offer.vehicle.color,
     offer.vehicle.fuel_type ? FUEL_LABEL[offer.vehicle.fuel_type] ?? offer.vehicle.fuel_type : null,
@@ -251,6 +258,19 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
 
         {/* Üst bölüm: sürücü kimliği, puan, yayın zamanı ve canlı durum */}
         <View style={styles.header}>
+          {isNew ? (
+            <LinearGradient
+              colors={theme.gradients.aurora}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.newBadge}
+            >
+              <Ionicons name="sparkles" size={9} color="#FFFFFF" />
+              <AppText variant="caption" style={styles.newBadgeText}>
+                YENİ
+              </AppText>
+            </LinearGradient>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`${driverName} profilini aç`}
@@ -292,54 +312,131 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
           </View>
         </View>
 
-        {/* Orta bölüm: premium rota hattı */}
-        <View style={[styles.routeCard, { backgroundColor: theme.colors.surfaceMuted }]}>
-          <View style={styles.routeRail}>
-            <View style={[styles.routeDot, { backgroundColor: theme.colors.success }]} />
-            <LinearGradient
-              colors={[theme.colors.success, theme.colors.primary]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 0, y: 1 }}
-              style={styles.routeLine}
-            />
-            <View
-              style={[
-                styles.routeDot,
-                styles.routeDotLarge,
-                { backgroundColor: theme.colors.primary },
-              ]}
-            />
-          </View>
-          <View style={styles.routeBody}>
-            <View style={styles.routeRow}>
-              <AppText variant="bodyStrong" numberOfLines={1} style={styles.routeLabel}>
-                {offer.origin_label}
-              </AppText>
-              <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-                {offer.origin_city}
-              </AppText>
+        {/* Orta bölüm: araç fotoğrafı + rota zaman çizelgesi */}
+        <View style={styles.mainRow}>
+          <Pressable
+            accessibilityRole="imagebutton"
+            accessibilityLabel={
+              viewerItems.length
+                ? `${vehicleName} araç fotoğrafını tam ekran aç`
+                : 'Araç fotoğrafı yok'
+            }
+            disabled={!viewerItems.length}
+            onPress={openViewer}
+            style={({ pressed }) => [
+              styles.vehicleHero,
+              {
+                borderColor: theme.colors.border,
+                backgroundColor: theme.colors.surfaceMuted,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            {coverPhoto && !photoError ? (
+              <AppImage
+                source={{ uri: coverPhoto }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                recycleKey={`${offer.id}:vehicle`}
+                accessibilityIgnoresInvertColors
+                onError={() => setPhotoError(true)}
+              />
+            ) : (
+              <LinearGradient
+                colors={theme.gradients.aurora}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={[StyleSheet.absoluteFill, styles.vehicleFallback]}
+              >
+                <Ionicons name="car-sport" size={30} color="rgba(255,255,255,0.92)" />
+              </LinearGradient>
+            )}
+            {viewerItems.length ? (
+              <View style={styles.expandIcon}>
+                <Ionicons name="expand-outline" size={13} color="#FFFFFF" />
+              </View>
+            ) : null}
+            {viewerItems.length > 1 ? (
+              <View style={styles.photoCount}>
+                <Ionicons name="images-outline" size={10} color="#FFFFFF" />
+                <AppText variant="caption" style={styles.photoCountText}>
+                  {viewerItems.length}
+                </AppText>
+              </View>
+            ) : null}
+          </Pressable>
+
+          <View style={styles.routeCol}>
+            <View style={styles.routeRail}>
+              <View style={[styles.routeDot, { backgroundColor: theme.colors.success }]} />
+              <View style={styles.routeDashes}>
+                {[0, 1, 2].map((dash) => (
+                  <View
+                    key={dash}
+                    style={[styles.routeDash, { backgroundColor: theme.colors.textTertiary }]}
+                  />
+                ))}
+              </View>
+              <Ionicons name="location" size={13} color={theme.colors.primary} />
             </View>
-            <View style={styles.routeRow}>
-              <AppText variant="bodyStrong" numberOfLines={1} style={styles.routeLabel}>
-                {offer.dest_label}
-              </AppText>
-              <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-                {offer.dest_city}
-              </AppText>
+            <View style={styles.routeBody}>
+              <View style={styles.routeRow}>
+                <AppText variant="bodyStrong" numberOfLines={1} style={styles.routeLabel}>
+                  {offer.origin_label}
+                </AppText>
+                <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                  {offer.origin_city}
+                </AppText>
+              </View>
+              <View style={styles.routeRow}>
+                <AppText variant="bodyStrong" numberOfLines={1} style={styles.routeLabel}>
+                  {offer.dest_label}
+                </AppText>
+                <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                  {offer.dest_city}
+                </AppText>
+              </View>
             </View>
           </View>
-          <View style={styles.routeTime}>
-            <AppText variant="h3" color="primaryDeep">
-              {formatTime(offer.depart_at)}
-            </AppText>
-            <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-              {dayLabel(offer.depart_at)}
-            </AppText>
-          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="İlan detayını gör"
+            onPress={(event) => {
+              event.stopPropagation();
+              openDetails();
+            }}
+            style={[styles.chevron, { backgroundColor: theme.colors.surfaceMuted }]}
+          >
+            <Ionicons name="chevron-forward" size={14} color={theme.colors.textSecondary} />
+          </Pressable>
         </View>
 
         {/* Kısa bilgi şeridi */}
         <View style={styles.metaRow}>
+          <View
+            style={[
+              styles.metaChip,
+              { backgroundColor: theme.colors.accentSoft, borderColor: 'transparent' },
+            ]}
+          >
+            <Ionicons
+              name={offer.mode === 'instant' ? 'flash' : 'calendar-outline'}
+              size={12}
+              color={theme.colors.accent}
+            />
+            <AppText
+              variant="caption"
+              style={{ color: theme.colors.accent, fontWeight: '600' }}
+              numberOfLines={1}
+            >
+              {offer.mode === 'instant'
+                ? 'Anlık kalkış'
+                : `${dayLabel(offer.depart_at)} · ${formatTime(offer.depart_at)}${
+                    offer.depart_flex_minutes ? ` ±${offer.depart_flex_minutes}` : ''
+                  }`}
+            </AppText>
+          </View>
           {offer.duration_minutes ? (
             <View style={styles.metaChip}>
               <Ionicons name="time-outline" size={12} color={theme.colors.textTertiary} />
@@ -360,21 +457,25 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
             style={[
               styles.metaChip,
               {
-                backgroundColor: isFull ? theme.colors.warningSoft : theme.colors.successSoft,
+                backgroundColor:
+                  isFull || fewSeats ? theme.colors.warningSoft : theme.colors.successSoft,
                 borderColor: 'transparent',
               },
             ]}
           >
             <Ionicons
-              name={isFull ? 'people-outline' : 'person-add-outline'}
+              name={isFull ? 'people-outline' : fewSeats ? 'flame-outline' : 'person-add-outline'}
               size={12}
-              color={isFull ? theme.colors.warning : theme.colors.success}
+              color={isFull || fewSeats ? theme.colors.warning : theme.colors.success}
             />
             <AppText
               variant="caption"
-              style={{ color: isFull ? theme.colors.warning : theme.colors.success, fontWeight: '600' }}
+              style={{
+                color: isFull || fewSeats ? theme.colors.warning : theme.colors.success,
+                fontWeight: '600',
+              }}
             >
-              {isFull ? 'Dolu' : `${seatsAvailable} boş koltuk`}
+              {isFull ? 'Dolu' : fewSeats ? `Son ${seatsAvailable} koltuk` : `${seatsAvailable} boş koltuk`}
             </AppText>
           </View>
           {reservationStatus ? (
@@ -390,62 +491,39 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
               </AppText>
             </View>
           ) : null}
+          <View style={styles.metaActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={saved ? 'Güzergâh kaydedildi' : 'Güzergâhı kaydet'}
+              onPress={handleSave}
+              disabled={saved || saveFavorite.isPending}
+              hitSlop={4}
+              style={({ pressed }) => [styles.metaIcon, { opacity: pressed ? 0.6 : 1 }]}
+            >
+              <Ionicons
+                name={saved ? 'bookmark' : 'bookmark-outline'}
+                size={15}
+                color={saved ? theme.colors.success : theme.colors.textTertiary}
+              />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="İlanı paylaş"
+              onPress={handleShare}
+              hitSlop={4}
+              style={({ pressed }) => [styles.metaIcon, { opacity: pressed ? 0.6 : 1 }]}
+            >
+              <Ionicons
+                name="share-social-outline"
+                size={15}
+                color={theme.colors.textTertiary}
+              />
+            </Pressable>
+          </View>
         </View>
 
-        {/* Araç: fotoğraf tam ekran açılır */}
-        <View style={[styles.vehicleRow, { borderColor: theme.colors.divider }]}>
-          <Pressable
-            accessibilityRole="imagebutton"
-            accessibilityLabel={
-              viewerItems.length
-                ? `${vehicleName} araç fotoğrafını tam ekran aç`
-                : 'Araç fotoğrafı yok'
-            }
-            disabled={!viewerItems.length}
-            onPress={openViewer}
-            style={({ pressed }) => [
-              styles.vehicleThumb,
-              {
-                borderColor: theme.colors.border,
-                backgroundColor: theme.colors.surfaceMuted,
-                opacity: pressed ? 0.82 : 1,
-              },
-            ]}
-          >
-            {coverPhoto && !photoError ? (
-              <AppImage
-                source={{ uri: coverPhoto }}
-                style={StyleSheet.absoluteFill}
-                contentFit="cover"
-                recycleKey={`${offer.id}:vehicle`}
-                accessibilityIgnoresInvertColors
-                onError={() => setPhotoError(true)}
-              />
-            ) : (
-              <View style={styles.vehicleFallback}>
-                <Ionicons name="car-sport" size={24} color={theme.colors.primaryDeep} />
-              </View>
-            )}
-            {viewerItems.length ? (
-              <>
-                <LinearGradient
-                  colors={['transparent', 'rgba(4,8,18,0.62)']}
-                  style={StyleSheet.absoluteFill}
-                  pointerEvents="none"
-                />
-                <View style={styles.photoCount}>
-                  <Ionicons name="images-outline" size={10} color="#FFFFFF" />
-                  <AppText variant="caption" style={styles.photoCountText}>
-                    {viewerItems.length}
-                  </AppText>
-                </View>
-                <View style={styles.expandIcon}>
-                  <Ionicons name="expand-outline" size={11} color="#FFFFFF" />
-                </View>
-              </>
-            ) : null}
-          </Pressable>
-
+        {/* Alt bölüm: araç bilgisi + fiyat + ana eylem */}
+        <View style={[styles.footer, { borderColor: theme.colors.divider }]}>
           <View style={styles.vehicleBody}>
             <View style={styles.vehicleTitleRow}>
               <AppText variant="label" numberOfLines={1} style={styles.vehicleTitle}>
@@ -469,68 +547,15 @@ export const RideOfferCard = memo(function RideOfferCard({ offer }: { offer: Rid
             </AppText>
           </View>
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="İlan detayını gör"
-            onPress={(event) => {
-              event.stopPropagation();
-              openDetails();
-            }}
-            style={[styles.chevron, { backgroundColor: theme.colors.surfaceMuted }]}
-          >
-            <Ionicons name="chevron-forward" size={14} color={theme.colors.textSecondary} />
-          </Pressable>
-        </View>
-
-        {/* Alt bölüm: fiyat ve eylemler */}
-        <View style={styles.footer}>
-          <View style={styles.priceBlock}>
-            <AppText variant="h3" color="primaryDeep" numberOfLines={1}>
-              {formatMoney(offer.price_per_seat_cents, offer.currency)}
-            </AppText>
-            <AppText variant="caption" color="textTertiary">
-              koltuk başı
-            </AppText>
-          </View>
-
-          <View style={styles.actions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={saved ? 'Güzergâh kaydedildi' : 'Güzergâhı kaydet'}
-              onPress={handleSave}
-              disabled={saved || saveFavorite.isPending}
-              hitSlop={4}
-              style={({ pressed }) => [
-                styles.iconBtn,
-                {
-                  borderColor: theme.colors.border,
-                  backgroundColor: saved ? theme.colors.successSoft : theme.colors.surfaceMuted,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons
-                name={saved ? 'bookmark' : 'bookmark-outline'}
-                size={16}
-                color={saved ? theme.colors.success : theme.colors.textSecondary}
-              />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="İlanı paylaş"
-              onPress={handleShare}
-              hitSlop={4}
-              style={({ pressed }) => [
-                styles.iconBtn,
-                {
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.surfaceMuted,
-                  opacity: pressed ? 0.7 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="share-social-outline" size={16} color={theme.colors.textSecondary} />
-            </Pressable>
+          <View style={styles.footerRight}>
+            <View style={[styles.pricePill, { backgroundColor: theme.colors.primarySoft }]}>
+              <AppText variant="h3" color="primaryDeep" numberOfLines={1}>
+                {formatMoney(offer.price_per_seat_cents, offer.currency)}
+              </AppText>
+              <AppText variant="caption" color="primaryDeep" numberOfLines={1}>
+                / koltuk
+              </AppText>
+            </View>
             <Button
               label={primaryLabel}
               size="sm"
@@ -588,6 +613,15 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
   header: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  newBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+  },
+  newBadgeText: { color: '#FFFFFF', fontSize: 9, fontWeight: '700', letterSpacing: 0.8 },
   driver: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, minWidth: 0 },
   driverText: { flex: 1, minWidth: 0, gap: 1 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
@@ -602,23 +636,62 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     maxWidth: 132,
   },
-  routeCard: {
+  mainRow: { flexDirection: 'row', alignItems: 'stretch', gap: 10 },
+  vehicleHero: {
+    flex: 5,
+    minHeight: 96,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  vehicleFallback: { alignItems: 'center', justifyContent: 'center' },
+  expandIcon: {
+    position: 'absolute',
+    right: 5,
+    top: 5,
+    width: 22,
+    height: 22,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(4,8,18,0.5)',
+  },
+  photoCount: {
+    position: 'absolute',
+    left: 5,
+    bottom: 5,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    borderRadius: 15,
-    paddingHorizontal: 11,
-    paddingVertical: 10,
+    gap: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(4,8,18,0.5)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
-  routeRail: { alignItems: 'center', alignSelf: 'stretch', width: 14, paddingVertical: 4 },
+  photoCountText: { color: '#FFFFFF', fontSize: 9, fontWeight: '600' },
+  routeCol: {
+    flex: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  routeRail: {
+    alignItems: 'center',
+    alignSelf: 'stretch',
+    width: 14,
+    paddingVertical: 6,
+    justifyContent: 'space-between',
+  },
   routeDot: { width: 8, height: 8, borderRadius: 4 },
-  routeDotLarge: { width: 10, height: 10, borderRadius: 5 },
-  routeLine: { flex: 1, width: 2, marginVertical: 3, borderRadius: 1, minHeight: 16 },
-  routeBody: { flex: 1, gap: 8, minWidth: 0 },
+  routeDashes: { flex: 1, justifyContent: 'space-evenly', alignItems: 'center', width: 2 },
+  routeDash: { width: 2, height: 7, borderRadius: 1 },
+  routeBody: { flex: 1, gap: 14, minWidth: 0 },
   routeRow: { gap: 0 },
   routeLabel: { flexShrink: 1 },
-  routeTime: { alignItems: 'flex-end', gap: 0, minWidth: 54 },
-  metaRow: { flexDirection: 'row', gap: 5, flexWrap: 'wrap' },
+  metaRow: { flexDirection: 'row', gap: 5, flexWrap: 'wrap', alignItems: 'center' },
+  metaActions: { flexDirection: 'row', gap: 2, marginLeft: 'auto' },
+  metaIcon: { width: 26, height: 24, alignItems: 'center', justifyContent: 'center' },
   metaChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -628,45 +701,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 999,
-  },
-  vehicleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingTop: 10,
-  },
-  vehicleThumb: {
-    width: 82,
-    height: 58,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-  },
-  vehicleFallback: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  photoCount: {
-    position: 'absolute',
-    left: 5,
-    bottom: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(4,8,18,0.5)',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-  },
-  photoCountText: { color: '#FFFFFF', fontSize: 9 },
-  expandIcon: {
-    position: 'absolute',
-    right: 4,
-    top: 4,
-    width: 18,
-    height: 18,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(4,8,18,0.48)',
   },
   vehicleBody: { flex: 1, minWidth: 0, gap: 1 },
   vehicleTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
@@ -686,16 +720,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  footer: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  priceBlock: { minWidth: 70, gap: 0 },
-  actions: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    borderWidth: StyleSheet.hairlineWidth,
+  footer: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 11,
   },
-  cta: { minWidth: 112, paddingHorizontal: 12 },
+  footerRight: { alignItems: 'flex-end', gap: 6 },
+  pricePill: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 4,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  cta: { minWidth: 128, paddingHorizontal: 14 },
 });

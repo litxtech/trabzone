@@ -41,7 +41,7 @@ import {
 } from './LandingVisuals';
 
 const FALLBACK_ITEMS: Record<string, string[]> = {
-  social: ['Gönderi ve hikâye paylaşımı', 'Yorum, beğeni ve kaydetme', 'Profil ve takip sistemi', 'Keşfet akışı'],
+  social: ['Gönderi ve hikâye paylaşımı', 'Yorum, beğeni ve kaydetme', 'Profil ve bağlantı sistemi', 'Keşfet akışı'],
   reels: ['Dikey tam ekran oynatma', 'Beğeni, yorum ve paylaşım', 'Keşfet ve öneri akışı', 'Sessiz başlangıç'],
   marketplace: ['Alışveriş ve ikinci el', 'Emlak ilanları', 'Araç ilanları', 'İşletme ve hizmetler', 'Haritada keşfet'],
   map: ['Restoran ve kafeler', 'Otel ve konaklama', 'Kiralık ve satılık', 'Gezilecek yerler'],

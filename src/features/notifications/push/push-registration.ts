@@ -59,7 +59,7 @@ type ChannelDef = {
 };
 
 const CHANNELS: ChannelDef[] = [
-  { id: 'social', name: 'Sosyal etkileşimler', description: 'Beğeni, yorum, takip ve davetler', importance: 'DEFAULT' },
+  { id: 'social', name: 'Sosyal etkileşimler', description: 'Beğeni, yorum, bağlantı ve davetler', importance: 'DEFAULT' },
   { id: 'messages', name: 'Mesajlar', description: 'Sohbet ve pazaryeri mesajları', importance: 'HIGH' },
   { id: 'alerts', name: 'Sipariş, destek ve güvenlik', description: 'Sipariş, destek, güvenlik ve yolculuk bildirimleri', importance: 'HIGH' },
   { id: 'pharmacy', name: 'Nöbetçi eczane', description: 'Günlük nöbetçi eczane duyuruları', importance: 'HIGH' },

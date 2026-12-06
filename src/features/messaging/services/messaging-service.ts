@@ -22,6 +22,7 @@ export type Conversation = {
   last_message_status?: 'sent' | 'delivered' | 'read' | null;
   is_muted: boolean;
   is_pinned: boolean;
+  is_archived?: boolean;
   unread_count: number;
 };
 
@@ -38,7 +39,7 @@ export type ChatMember = {
   joined_at: string;
 };
 
-export type MessageKind = 'text' | 'image' | 'video' | 'audio' | 'file' | 'share';
+export type MessageKind = 'text' | 'image' | 'video' | 'audio' | 'file' | 'share' | 'system';
 
 /** Giden mesajın istemci taraflı yaşam döngüsü (optimistic UI). */
 export type DeliveryStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
@@ -111,6 +112,10 @@ export type ChatMessage = {
   } | null;
   edited_at: string | null;
   deleted_at: string | null;
+  /** Tek görüntülük medya: alıcı bir kez açar, sonra medya herkesten gizlenir. */
+  view_once?: boolean;
+  viewed_at?: string | null;
+  viewed_by?: string | null;
   created_at: string;
   client_id: string | null;
   is_mine: boolean;
@@ -153,6 +158,9 @@ function normalizeMessage(message: ChatMessage): ChatMessage {
     client_id: message.client_id ?? null,
     delivery_status: message.delivery_status ?? (message.is_mine ? 'sent' : 'read'),
     reply_preview: message.reply_preview ?? null,
+    view_once: Boolean(message.view_once),
+    viewed_at: message.viewed_at ?? null,
+    viewed_by: message.viewed_by ?? null,
   };
 }
 
@@ -268,6 +276,35 @@ export async function leaveConversation(conversationId: string): Promise<Result<
   return ok(null);
 }
 
+/**
+ * Sohbet silme: geçmiş yalnızca bu kullanıcıdan gizlenir. DM'de üyelik durur
+ * ve yeni mesajda sohbet geri gelir; grupta silme ayrılmayı da kapsar.
+ */
+export async function deleteConversations(conversationIds: string[]): Promise<Result<number>> {
+  const { data, error } = await supabase.rpc('chat_delete_many', {
+    p_conversation_ids: conversationIds,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(typeof data === 'number' ? data : conversationIds.length);
+}
+
+export async function setConversationArchived(
+  conversationId: string,
+  archived: boolean,
+): Promise<Result<boolean>> {
+  const { data, error } = await supabase.rpc('chat_set_archive', {
+    p_conversation_id: conversationId,
+    p_archived: archived,
+  });
+
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(Boolean(data));
+}
+
 export async function setConversationMuted(
   conversationId: string,
   muted: boolean,
@@ -343,6 +380,8 @@ export async function sendMessage(input: {
   replyToId?: string | null;
   media?: MessageMediaInput[];
   clientId?: string | null;
+  /** Tek foto/video "bir kez açılır" modu. */
+  viewOnce?: boolean;
 }): Promise<Result<ChatMessage>> {
   const { data, error } = await supabase.rpc('chat_send_message', {
     p_conversation_id: input.conversationId,
@@ -353,6 +392,7 @@ export async function sendMessage(input: {
     p_reply_to: input.replyToId ?? null,
     p_media: input.media ?? [],
     p_client_id: input.clientId ?? null,
+    p_view_once: input.viewOnce ?? false,
   });
 
   if (error) {
@@ -382,6 +422,46 @@ export async function replyToStory(input: {
     return fail(rpcError(error));
   }
   return ok(normalizeMessage(data as ChatMessage));
+}
+
+/**
+ * Tek görüntülük medyayı açar: sunucu `viewed_at` yazar ve medya yollarını
+ * tek seferlik döndürür. İkinci çağrı `already_viewed` hatası verir.
+ */
+export async function openViewOnceMessage(
+  messageId: string,
+): Promise<Result<{ media: MessageMediaItem[] }>> {
+  const { data, error } = await supabase.rpc('chat_view_once_open', {
+    p_message_id: messageId,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok({
+    media: ((data as { media?: MessageMediaItem[] } | null)?.media ?? []) as MessageMediaItem[],
+  });
+}
+
+/** Tek görüntülük medyada ekran görüntüsü denemesini mesaja bağlı bildirir. */
+export async function notifyViewOnceScreenshot(messageId: string): Promise<Result<null>> {
+  const { error } = await supabase.rpc('chat_view_once_notify', {
+    p_message_id: messageId,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(null);
+}
+
+/** Sohbet odasında ekran görüntüsü denemesini sistem mesajı olarak bildirir. */
+export async function notifyChatScreenshot(conversationId: string): Promise<Result<null>> {
+  const { error } = await supabase.rpc('chat_screenshot_notify', {
+    p_conversation_id: conversationId,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(null);
 }
 
 /** Realtime tek mesaj yaması için dar kapsamlı okuma (tüm sohbeti yeniden çekmez). */

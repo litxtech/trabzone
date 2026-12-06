@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { Stack } from 'expo-router';
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
@@ -27,6 +28,28 @@ export function FeatureGate({
     return <FeatureDisabled title={title} />;
   }
   return <>{children}</>;
+}
+
+/**
+ * Bir dizindeki tüm ekranları tek bayrakla kapar. `feature` kapalıysa alt
+ * rotaların hiçbiri çizilmez — doğrudan bağlantıyla gelen kullanıcı bile
+ * "kapalı" ekranını görür; bayrak açılınca içerik anında geri gelir.
+ * Kullanım: <dizin>/_layout.tsx içinde `export default () => <FeatureGateLayout .../>`.
+ */
+export function FeatureGateLayout({ feature, title }: { feature: string; title: string }) {
+  const { theme } = useTheme();
+  const enabled = useFeature(feature);
+  if (!enabled) {
+    return <FeatureDisabled title={title} />;
+  }
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        contentStyle: { backgroundColor: theme.colors.background },
+      }}
+    />
+  );
 }
 
 export function FeatureDisabled({ title }: { title: string }) {

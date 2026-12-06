@@ -5,34 +5,27 @@ import { AppText } from '@/components/ui';
 import { useActiveLiveStreams, useMyLiveParticipation } from '@/features/live/hooks/use-live';
 import { LivePreviewTile } from '@/features/live/components/LivePreviewTile';
 import { useWatchedLiveIds } from '@/features/live/live-watch-store';
-import { useScreenActive } from '@/hooks/use-screen-active';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 
-/** Aynı anda önizleme üretilen üst sınır: her kart bir LiveKit odasına bağlanır. */
+/** Rayda gösterilen üst sınır. */
 const MAX_PREVIEW_TILES = 8;
 
 /**
  * Feed üstündeki yatay canlı yayın rayı. Aktif yayın yoksa hiçbir şey
- * çizmez; liste `postgres_changes` ile anlık tazelenir.
+ * çizmez; liste `postgres_changes` ile anlık tazelenir. Kartlar yayına
+ * bağlanmaz — buzlu önizlemedir, ses/video oynatmaz.
  */
 export function LiveRail() {
   const { theme } = useTheme();
   const router = useRouter();
-  // Akış başka sekmenin/ekranın arkasındayken kartların LiveKit odaları
-  // açık kalıp video çözmeye devam ediyordu — ısınma ve sekme geçişinde
-  // takılmanın ana kaynağı.
-  const screenActive = useScreenActive();
   const streams = useActiveLiveStreams();
   const uid = useAuthStore((state) => state.session?.user?.id);
   const participation = useMyLiveParticipation(uid);
   const watchedIds = useWatchedLiveIds();
 
-  // Kendi yayınımızın (veya konuk olduğumuz yayının) önizleme kartı
-  // viewer token'ıyla aynı LiveKit kimliğine bağlanırsa sunucu yayıncı
-  // bağlantısını "duplicate identity" ile düşürür — kart hiç gösterilmez.
-  // Tam ekran izlenen yayın da aynı sebeple bu sürede listeden düşer.
+  // Kendi yayınımızı ve tam ekran izlediğimiz yayını raydan düşürürüz.
   const items = (streams.data ?? [])
     .filter(
       (stream) =>
@@ -66,10 +59,6 @@ export function LiveRail() {
           </AppText>
         </Pressable>
       </View>
-      {/* Yatay FlatList: ScrollView'un aksine ekran dışındaki kartlar
-          sökülür — her kart bir LiveKit odasına bağlandığı için pencereleme
-          feed'in üstündeki eşzamanlı bağlantı sayısını görünür kartlarla
-          sınırlar. */}
       <FlatList
         horizontal
         data={items}
@@ -77,16 +66,13 @@ export function LiveRail() {
         renderItem={({ item: stream }) => (
           <LivePreviewTile
             stream={stream}
-            enabled={screenActive}
             onPress={() => router.push(`/live/${stream.id}` as never)}
           />
         )}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.row}
-        initialNumToRender={3}
-        maxToRenderPerBatch={2}
+        initialNumToRender={4}
         windowSize={3}
-        removeClippedSubviews
       />
     </View>
   );

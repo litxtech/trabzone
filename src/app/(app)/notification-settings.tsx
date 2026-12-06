@@ -34,6 +34,7 @@ import type {
 import { useWebMeta } from '@/features/web/use-web-meta';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 type Permission = Awaited<ReturnType<typeof currentPermission>>;
 
@@ -94,6 +95,14 @@ function toggleRow(
 }
 
 export default function NotificationSettingsAllScreen() {
+  return (
+    <FeatureGate feature="module.notifications" title="Bildirim ayarları">
+      <NotificationSettingsAllScreenInner />
+    </FeatureGate>
+  );
+}
+
+function NotificationSettingsAllScreenInner() {
   const { theme } = useTheme();
   const communityName = useCommunityName();
   const konseyName = useKonseyName();

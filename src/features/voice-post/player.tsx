@@ -9,9 +9,11 @@ import {
   type ReactNode,
 } from 'react';
 
+import { konseyAudio } from '@/features/konsey/audio/konsey-audio';
 import { useExpoAudioModule, type ExpoAudioModule } from '@/features/messaging/voice/expo-audio';
 
 export type VoicePostTarget = { id: string; uri: string };
+type PreviewBounds = { id: string; start: number; end: number };
 
 export type VoicePostPlayerContextValue = {
   /** Şu an yüklü/çalınan gönderinin medya kimliği; yoksa null. */
@@ -23,6 +25,8 @@ export type VoicePostPlayerContextValue = {
   durationSec: number;
   rate: number;
   toggle: (target: VoicePostTarget) => void;
+  setPreviewBounds: (bounds: PreviewBounds | null) => void;
+  stopIfActive: (id: string) => void;
   seekTo: (seconds: number) => void;
   cycleRate: () => void;
 };
@@ -64,26 +68,41 @@ function VoicePostPlayerInner({
   const [rateIndex, setRateIndex] = useState(0);
   const rateRef = useRef<number>(PLAYBACK_RATES[0]);
   const activeRef = useRef(active);
+  const [bounds, setPreviewBounds] = useState<PreviewBounds | null>(null);
+  const pendingPlay = useRef<string | null>(null);
+  const playToken = useRef(0);
 
   useEffect(() => {
     activeRef.current = active;
   });
 
   useEffect(() => {
+    // Konsey (LiveKit) ses oturumu açıkken Android'de setAudioModeAsync
+    // AudioManager.mode'u MODE_NORMAL'e çekip oda sesini kesiyor — oturum
+    // sürerken yapılandırma atlanır; oynatma yine de çalışır.
+    if (konseyAudio.connected) {
+      return;
+    }
     void setAudioModeAsync({
       playsInSilentMode: true,
       interruptionMode: 'duckOthers',
-    });
+    }).catch(() => undefined);
   }, [setAudioModeAsync]);
 
   const playTarget = useCallback(
     (target: VoicePostTarget) => {
+      activeRef.current = target;
       setActive(target);
       player.replace({ uri: target.uri });
       player.setPlaybackRate(rateRef.current);
-      player.play();
+      ++playToken.current;
+      if (bounds?.id === target.id) pendingPlay.current = target.id;
+      else {
+        pendingPlay.current = null;
+        player.play();
+      }
     },
-    [player],
+    [bounds, player],
   );
 
   const toggle = useCallback(
@@ -92,8 +111,13 @@ function VoicePostPlayerInner({
         if (status.playing) {
           player.pause();
         } else {
-          if (status.didJustFinish || status.currentTime >= status.duration - 0.05) {
-            void player.seekTo(0);
+          if (bounds?.id === target.id) {
+            pendingPlay.current = target.id;
+            // Also schedules playback when the selected source is already loaded.
+            setActive({ ...target });
+            return;
+          } else if (status.didJustFinish || status.currentTime >= status.duration - 0.05) {
+            void player.seekTo(0).catch(() => undefined);
           }
           player.play();
         }
@@ -103,6 +127,7 @@ function VoicePostPlayerInner({
     },
     [
       active?.id,
+      bounds,
       playTarget,
       player,
       status.currentTime,
@@ -112,20 +137,54 @@ function VoicePostPlayerInner({
     ],
   );
 
+  // Preview bounds are in original-file seconds; no encoding during a drag.
+  useEffect(() => {
+    if (!active || pendingPlay.current !== active.id || !player.isLoaded) return;
+    pendingPlay.current = null;
+    const token = ++playToken.current;
+    const pos = player.currentTime;
+    if (bounds?.id === active.id && (pos < bounds.start || pos >= bounds.end - 0.02)) {
+      void player.seekTo(bounds.start, 0, 0).then(() => {
+        if (playToken.current === token && activeRef.current?.id === active.id) player.play();
+      }).catch(() => undefined);
+    } else player.play();
+  }, [active, bounds, player, status.isLoaded]);
+
+  useEffect(() => {
+    if (!bounds || bounds.id !== active?.id || !status.isLoaded) return;
+    const pos = player.currentTime;
+    if (pos >= bounds.end && status.playing) {
+      player.pause();
+      void player.seekTo(bounds.start, 0, 0).catch(() => undefined);
+      return;
+    }
+    if (pos < bounds.start || pos > bounds.end) {
+      void player.seekTo(bounds.start, 0, 0).catch(() => undefined);
+    }
+    if (!status.playing) return;
+    const from = pos < bounds.start || pos > bounds.end ? bounds.start : pos;
+    const timer = setTimeout(() => {
+      if (activeRef.current?.id !== bounds.id) return;
+      player.pause();
+      void player.seekTo(bounds.start, 0, 0).catch(() => undefined);
+    }, Math.max(0, (bounds.end - from) * 1000 / rateRef.current));
+    return () => clearTimeout(timer);
+  }, [active?.id, bounds, player, status.isLoaded, status.playing, status.currentTime]);
+
   // Parça bitince başa sar; otomatik sonraki sesli yok (akışta istenmez).
   useEffect(() => {
     if (!status.didJustFinish) {
       return;
     }
-    void player.seekTo(0);
+    void player.seekTo(bounds && bounds.id === active?.id ? bounds.start : 0).catch(() => undefined);
     player.pause();
-  }, [player, status.didJustFinish]);
+  }, [active?.id, bounds, player, status.didJustFinish]);
 
   useEffect(() => () => player.pause(), [player]);
 
   const seekTo = useCallback(
     (seconds: number) => {
-      void player.seekTo(Math.max(0, seconds));
+      void player.seekTo(Math.max(0, seconds)).catch(() => undefined);
     },
     [player],
   );
@@ -138,6 +197,16 @@ function VoicePostPlayerInner({
     player.setPlaybackRate(rate);
   }, [player, rateIndex]);
 
+  const stopIfActive = useCallback((id: string) => {
+    if (activeRef.current?.id !== id) return;
+    ++playToken.current;
+    pendingPlay.current = null;
+    player.pause();
+    player.replace(null);
+    activeRef.current = null;
+    setActive(null);
+  }, [player]);
+
   const value = useMemo<VoicePostPlayerContextValue>(
     () => ({
       activeId: active?.id ?? null,
@@ -147,6 +216,8 @@ function VoicePostPlayerInner({
       durationSec: active && status.duration > 0 ? status.duration : 0,
       rate: PLAYBACK_RATES[rateIndex] ?? 1,
       toggle,
+      setPreviewBounds,
+      stopIfActive,
       seekTo,
       cycleRate,
     }),
@@ -162,6 +233,7 @@ function VoicePostPlayerInner({
       status.isLoaded,
       status.playing,
       toggle,
+      stopIfActive,
     ],
   );
 

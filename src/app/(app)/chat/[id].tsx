@@ -1,7 +1,15 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,6 +26,18 @@ import {
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Crypto from 'expo-crypto';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -33,17 +53,24 @@ import {
 import { useActiveCall } from '@/features/calls/active-call-context';
 import { CallPermissionSheet } from '@/features/calls/components/CallPermissionSheet';
 import { callPermissionsGranted } from '@/features/calls/call-permissions';
+import { CapsQuickPickSheet } from '@/features/caps/components/CapsQuickPickSheet';
+import { CapsVideo } from '@/features/caps/components/CapsVideo';
+import { useVisibleIds } from '@/features/caps/hooks/use-visible-ids';
+import { useCapsRepost } from '@/features/caps/hooks/use-caps';
+import { capsQueryKeys, fetchCapsPost } from '@/features/caps/services/caps-service';
+import { useCapsRecency } from '@/features/caps/caps-recency';
+import type { CapsPost } from '@/features/caps/types';
 import { MediaViewer, type ViewerMedia } from '@/features/feed/components/MediaViewer';
 import { StoryViewer } from '@/features/feed/components/StoryViewer';
-import {
-  fetchStoriesForUser,
-  type StoryGroup,
-} from '@/features/feed/services/stories-service';
+import { fetchStoriesForUser, type StoryGroup } from '@/features/feed/services/stories-service';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { useReportSheet } from '@/features/safety/components/ReportSheetProvider';
 import { shareContent } from '@/features/share/share-action';
+import { shareMetaFor, sharePayload } from '@/features/share/in-app/share-meta';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { useBlockUser } from '@/features/profile/hooks/use-profile-mutations';
 import { pickMedia } from '@/features/media/media-picker';
+import { releaseTempFile } from '@/features/media/local-file';
 import { signedMessageUrls } from '@/features/media/media-service';
 import { ChatAreaBackground } from '@/features/chat-theme/components/ChatAreaBackground';
 import {
@@ -52,8 +79,15 @@ import {
 } from '@/features/chat-theme/use-chat-theme';
 import { areaBaseColor, resolveChatTheme } from '@/features/chat-theme/resolve-theme';
 import { VoiceMessageCard } from '@/features/messaging/components/VoiceMessageCard';
-import { useVoiceRecorder, MIN_VOICE_DURATION_MS } from '@/features/messaging/hooks/use-voice-recorder';
-import { VoicePlayerProvider } from '@/features/messaging/voice/VoicePlayerProvider';
+import {
+  useVoiceRecorder,
+  MIN_VOICE_DURATION_MS,
+  type VoiceRecordingResult,
+} from '@/features/messaging/hooks/use-voice-recorder';
+import {
+  VoicePlayerProvider,
+  useVoicePlayer,
+} from '@/features/messaging/voice/VoicePlayerProvider';
 import {
   formatAudioDuration,
   isVoiceMessage,
@@ -79,26 +113,25 @@ import {
   useStartCall,
   useStoryActiveStatus,
   useTypingIndicator,
+  useViewOnceOpen,
   type PendingMediaUpload,
 } from '@/features/messaging/hooks/use-chat';
+import { ScreenCaptureGuard } from '@/features/messaging/components/ScreenCaptureGuard';
 import {
   isLocalMediaPath,
+  notifyChatScreenshot,
+  notifyViewOnceScreenshot,
   type ChatMessage,
   type MessageKind,
 } from '@/features/messaging/services/messaging-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { publicMediaUrl } from '@/features/media/media-service';
-import {
-  profileViewKeys,
-  prefetchProfileView,
-} from '@/features/profile/hooks/use-profile-view';
+import { profileViewKeys, prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { fetchProfileView } from '@/features/profile/services/social-service';
-import {
-  feedQueryKeys,
-  fetchProfilePosts,
-} from '@/features/feed/services/feed-service';
+import { feedQueryKeys, fetchProfilePosts } from '@/features/feed/services/feed-service';
 import { unwrap } from '@/utils/result';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { useKeyboard } from '@/providers/keyboard';
 import { useSession } from '@/stores/auth-store';
@@ -107,7 +140,15 @@ import { formatDayLabelTr, formatTimeTr } from '@/utils/date';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
 
-type ReplyTarget = { id: string; name: string; body: string; hasMedia: boolean } | null;
+type ReplyTarget = {
+  id: string;
+  name: string;
+  body: string;
+  hasMedia: boolean;
+  /** Görsel/video yanıtında yanıt çubuğunda gösterilen küçük önizleme. */
+  thumbUri?: string | null;
+  mediaKind?: 'image' | 'video' | null;
+} | null;
 
 type PendingAttachment = {
   id: string;
@@ -123,13 +164,28 @@ type PendingAttachment = {
   posterUri?: string | null;
 };
 
-type ViewerState = { items: ViewerMedia[]; index: number } | null;
+type ViewerState = {
+  items: ViewerMedia[];
+  index: number;
+  /** Tek görüntülük medya: ekran koruması + kapanınca tekrar açılamaz. */
+  secure?: boolean;
+  messageId?: string;
+} | null;
+
+/** Sola kaydırınca iptal eşiği (px). */
+const VOICE_CANCEL_X = -90;
+/** Mesajı sağa kaydırınca yanıtlama eşiği — parmak mesafesi (px). */
+const REPLY_SWIPE_X = 64;
+/** Balonun görsel kayması parmak mesafesinden küçük tutulur (sönüm + üst sınır). */
+const REPLY_SWIPE_DAMP = 0.55;
+const REPLY_SWIPE_SHIFT_MAX = 44;
 
 export default function ChatScreen() {
   const { theme } = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
   const keyboard = useKeyboard();
   const conversationId = typeof params.id === 'string' ? params.id : '';
   const session = useSession();
@@ -140,11 +196,16 @@ export default function ChatScreen() {
   const sendMessage = useSendMessage(conversationId);
   const editMessage = useEditMessage(conversationId);
   const deleteMessage = useDeleteMessage(conversationId);
+  const viewOnceOpen = useViewOnceOpen(conversationId);
   const markRead = useMarkConversationRead(conversationId);
   const markDelivered = useMarkMessagesDelivered(conversationId);
   const startCall = useStartCall();
   const activeCall = useActiveCall();
   const blockUser = useBlockUser();
+  const capsRepost = useCapsRepost();
+  const myUsername = (
+    (session?.user.user_metadata ?? {}) as { username?: string }
+  ).username?.toLowerCase();
   const { openReport } = useReportSheet();
   useConversationRealtime(conversationId);
 
@@ -152,11 +213,7 @@ export default function ChatScreen() {
   // hesap genelindeki varsayılan tema. Karşı tarafın görünümünü etkilemez.
   const chatThemePrefs = useChatThemePrefs();
   const chatTheme = useMemo(
-    () =>
-      resolveChatTheme(
-        theme,
-        resolvePrefsTheme(chatThemePrefs.data, conversationId || null),
-      ),
+    () => resolveChatTheme(theme, resolvePrefsTheme(chatThemePrefs.data, conversationId || null)),
     [theme, chatThemePrefs.data, conversationId],
   );
 
@@ -167,7 +224,13 @@ export default function ChatScreen() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [pending, setPending] = useState<PendingAttachment[]>([]);
+  // Tek görüntüleme: tek foto/video seçiliyken "1" düğmesiyle açılır.
+  const [viewOnce, setViewOnce] = useState(false);
+  const [viewOnceBusy, setViewOnceBusy] = useState<string | null>(null);
   const [viewer, setViewer] = useState<ViewerState>(null);
+  // Hızlı caps: composer'daki gülen-yüz düğmesi bu seçici paneli açar.
+  const [capsPick, setCapsPick] = useState(false);
+  const capsEnabled = useFeature('module.caps');
   // Hikâye yanıtı kartına dokununca yanıtlanan hikâye StoryViewer'da açılır.
   const [storyView, setStoryView] = useState<{ group: StoryGroup; index: number } | null>(null);
   const [openingFile, setOpeningFile] = useState(false);
@@ -363,18 +426,48 @@ export default function ChatScreen() {
     [clearHighlightSoon, reversed],
   );
 
-  const beginReply = useCallback((message: ChatMessage) => {
-    setEditing(null);
-    setReply({
-      id: message.id,
-      name: message.is_mine ? 'Kendine' : (message.sender_first_name ?? message.sender_username),
-      body: message.deleted_at
-        ? 'Bu mesaj silindi'
-        : (message.body ?? (message.media.length > 0 ? 'Medya' : 'Mesaj')),
-      hasMedia: message.media.length > 0 || Boolean(message.media_path),
-    });
-    inputRef.current?.focus();
-  }, []);
+  const beginReply = useCallback(
+    (message: ChatMessage) => {
+      setEditing(null);
+
+      // Görsel/video yanıtında yanıt çubuğunda küçük önizleme gösterilir:
+      // önce cihazdaki dosya (optimistic), sonra video kapağı / görsel yolu.
+      let thumbUri: string | null = null;
+      let mediaKind: 'image' | 'video' | null = null;
+      const item = message.media[0];
+      if (item && (item.media_type === 'image' || item.media_type === 'video')) {
+        mediaKind = item.media_type;
+        if (item.local_uri) {
+          thumbUri = item.local_uri;
+        } else {
+          const path = item.thumbnail_path ?? item.storage_path;
+          thumbUri = isLocalMediaPath(path)
+            ? path.slice('local:'.length)
+            : (signedMedia.data?.[path] ?? null);
+        }
+      } else if (message.media_path && (message.kind === 'image' || message.kind === 'video')) {
+        mediaKind = message.kind;
+        const metaThumb = (message.media_meta as { thumb_path?: unknown } | null)?.thumb_path;
+        const path = typeof metaThumb === 'string' && metaThumb ? metaThumb : message.media_path;
+        thumbUri = isLocalMediaPath(path)
+          ? path.slice('local:'.length)
+          : (signedMedia.data?.[path] ?? null);
+      }
+
+      setReply({
+        id: message.id,
+        name: message.is_mine ? 'Kendine' : (message.sender_first_name ?? message.sender_username),
+        body: message.deleted_at
+          ? 'Bu mesaj silindi'
+          : (message.body ?? (message.media.length > 0 ? 'Medya' : 'Mesaj')),
+        hasMedia: message.media.length > 0 || Boolean(message.media_path),
+        thumbUri,
+        mediaKind,
+      });
+      inputRef.current?.focus();
+    },
+    [signedMedia.data],
+  );
 
   /**
    * Eklentileri gönderir.
@@ -409,6 +502,7 @@ export default function ChatScreen() {
       setPending([]);
       setDraft('');
       setReply(null);
+      setViewOnce(false);
 
       sendMessage.mutate(
         {
@@ -416,6 +510,7 @@ export default function ChatScreen() {
           body: caption || null,
           uploads,
           replyToId: replyId,
+          viewOnce: viewOnce && uploads.length === 1,
           onUploadProgress: (ratio) => setUploadProgress(ratio),
         },
         {
@@ -434,72 +529,231 @@ export default function ChatScreen() {
         },
       );
     },
-    [draft, myId, pending, reply?.id, sendMessage],
+    [draft, myId, pending, reply?.id, sendMessage, viewOnce],
   );
 
-  const startVoiceRecording = useCallback(async () => {
-    haptics.tap();
-    const ok = await voiceRecorder.start();
-    if (!ok) {
-      Alert.alert(
-        'Mikrofon izni gerekli',
-        'Sesli mesaj göndermek için mikrofon iznini ayarlardan açmalısın.',
-      );
-    }
-  }, [voiceRecorder]);
+  // Basılı tut-konuş-bırak akışı: mikrofon düğmesi Pan jestiyle sürüklenir;
+  // sola kaydırma iptal eder, bırakma kaydı durdurup önizleme taslağı açar
+  // (WhatsApp'ın kilitli kayıt ekranı gibi; gönderme önizlemeden yapılır).
+  // `voiceCancelledRef` jest sonunda taslak açılmasını engeller.
+  const [voiceHolding, setVoiceHolding] = useState(false);
+  const voiceCancelledRef = useRef(false);
+  const voiceSlideX = useSharedValue(0);
+  // Basmaya bağlı büyüme/kayma animasyonunu süren UI-thread bayrakları.
+  const voiceActive = useSharedValue(false);
+  const voiceDone = useSharedValue(false);
+  // Bırakınca gönderilmek yerine önizlemesi açılan kayıt taslağı.
+  const [voiceDraft, setVoiceDraft] = useState<VoiceRecordingResult | null>(null);
+  // Kısa dokunuşta gösterilen "basılı tut" ipucu.
+  const [micHint, setMicHint] = useState(false);
+  const micHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const cancelVoiceRecording = useCallback(async () => {
-    haptics.tap();
-    await voiceRecorder.cancel();
-  }, [voiceRecorder]);
-
-  const sendVoiceRecording = useCallback(async () => {
-    const recording = await voiceRecorder.stop();
-    if (!recording || recording.durationMs < MIN_VOICE_DURATION_MS) {
-      // Çok kısa kayıt "kazara dokunuş" sayılır; dosya zaten çöpe gitti.
+  const beginVoiceRecording = useCallback(() => {
+    if (voiceRecorder.busy || voiceRecorder.isRecording || voiceDraft) {
       return;
     }
-    if (!myId) {
+    voiceCancelledRef.current = false;
+    setVoiceHolding(true);
+    haptics.tap();
+    void voiceRecorder.start().then((ok) => {
+      if (!ok) {
+        setVoiceHolding(false);
+        Alert.alert(
+          'Mikrofon izni gerekli',
+          'Sesli mesaj göndermek için mikrofon iznini ayarlardan açmalısın.',
+        );
+      }
+    });
+  }, [voiceRecorder, voiceDraft]);
+
+  const cancelVoiceRecording = useCallback(() => {
+    if (voiceCancelledRef.current) {
       return;
     }
-    const replyId = reply?.id ?? null;
-
+    voiceCancelledRef.current = true;
+    setVoiceHolding(false);
     haptics.tap();
-    uploadCountRef.current += 1;
-    setUploadProgress(0);
-    setReply(null);
+    void voiceRecorder.cancel();
+  }, [voiceRecorder]);
 
-    sendMessage.mutate(
-      {
-        kind: 'audio',
-        uploads: [
-          {
-            media_type: 'audio',
-            uri: recording.uri,
-            mime: recording.mime,
-            durationMs: recording.durationMs,
-            size: recording.size,
+  const sendVoiceDraft = useCallback(
+    (recording: VoiceRecordingResult) => {
+      if (!myId) {
+        return;
+      }
+      const replyId = reply?.id ?? null;
+
+      haptics.tap();
+      uploadCountRef.current += 1;
+      setUploadProgress(0);
+      setVoiceDraft(null);
+      setReply(null);
+
+      sendMessage.mutate(
+        {
+          kind: 'audio',
+          uploads: [
+            {
+              media_type: 'audio',
+              uri: recording.uri,
+              mime: recording.mime,
+              durationMs: recording.durationMs,
+              size: recording.size,
+            },
+          ],
+          replyToId: replyId,
+          onUploadProgress: (ratio) => setUploadProgress(ratio),
+        },
+        {
+          onSettled: () => {
+            uploadCountRef.current = Math.max(0, uploadCountRef.current - 1);
+            if (uploadCountRef.current === 0) {
+              setUploadProgress(null);
+            }
           },
-        ],
-        replyToId: replyId,
-        onUploadProgress: (ratio) => setUploadProgress(ratio),
-      },
-      {
-        onSettled: () => {
-          uploadCountRef.current = Math.max(0, uploadCountRef.current - 1);
-          if (uploadCountRef.current === 0) {
-            setUploadProgress(null);
+          onError: (error) => {
+            Alert.alert(
+              'Sesli mesaj gönderilemedi',
+              `${toMessage(error)}\n\nMesajın üzerine dokunarak tekrar deneyebilirsin.`,
+            );
+          },
+        },
+      );
+    },
+    [myId, reply?.id, sendMessage],
+  );
+
+  const discardVoiceDraft = useCallback(() => {
+    haptics.tap();
+    setVoiceDraft((current) => {
+      if (current) {
+        void releaseTempFile(current.uri);
+      }
+      return null;
+    });
+  }, []);
+
+  // Kaydı durdurur; yeterince uzunsa direkt göndermek yerine önizleme
+  // taslağı olarak saklar.
+  const finishVoiceRecording = useCallback(async () => {
+    const recording = await voiceRecorder.stop();
+    if (recording && recording.durationMs < MIN_VOICE_DURATION_MS) {
+      // Çok kısa kayıt "kazara dokunuş" sayılır — basılı tut ipucu gösterilir.
+      if (micHintTimer.current) {
+        clearTimeout(micHintTimer.current);
+      }
+      setMicHint(true);
+      micHintTimer.current = setTimeout(() => setMicHint(false), 1800);
+      void voiceRecorder.cancel();
+      return;
+    }
+    if (!recording) {
+      return;
+    }
+    setVoiceDraft(recording);
+  }, [voiceRecorder]);
+
+  const endVoiceRecording = useCallback(() => {
+    setVoiceHolding(false);
+    if (voiceCancelledRef.current) {
+      voiceCancelledRef.current = false;
+      return;
+    }
+    void finishVoiceRecording();
+  }, [finishVoiceRecording]);
+
+  // Mikrofon düğmesi: dokununca kayıt başlar, sola kaydırınca iptal,
+  // bırakınca önizleme açılır. shouldCancelWhenOutside(false) — parmak
+  // düğmeden çıksa bile sürükleme devam eder (iptal kaydırması düğmeyi
+  // geçer). `voiceDone` iptal/bırakma sonrası sürüklemenin düğmeyi
+  // sürüklemeye devam etmesini engeller; aksi halde buton kaydırıldığı
+  // yerde takılı kalıyordu.
+  const micGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(0)
+        .shouldCancelWhenOutside(false)
+        // SharedValue'lar ref gibi davranir; bu callback'ler render sirasinda
+        // degil, yalnizca kullanici hareketi sirasinda calisir.
+        // eslint-disable-next-line react-hooks/refs
+        .onBegin(() => {
+          voiceDone.set(false);
+          voiceActive.set(true);
+          voiceSlideX.set(0);
+          runOnJS(beginVoiceRecording)();
+        })
+        // eslint-disable-next-line react-hooks/refs
+        .onUpdate((event) => {
+          if (voiceDone.get()) {
+            return;
           }
-        },
-        onError: (error) => {
-          Alert.alert(
-            'Sesli mesaj gönderilemedi',
-            `${toMessage(error)}\n\nMesajın üzerine dokunarak tekrar deneyebilirsin.`,
-          );
-        },
-      },
-    );
-  }, [myId, reply?.id, sendMessage, voiceRecorder]);
+          if (event.translationX <= VOICE_CANCEL_X) {
+            // İptal eşiği geçildi: düğme parmağı bırakır ve animasyonla
+            // yerine döner; sürükleme devam etse de artık izlenmez.
+            voiceDone.set(true);
+            voiceActive.set(false);
+            voiceSlideX.set(withTiming(0, { duration: 160 }));
+            runOnJS(cancelVoiceRecording)();
+            return;
+          }
+          voiceSlideX.set(Math.min(0, event.translationX));
+        })
+        // eslint-disable-next-line react-hooks/refs
+        .onFinalize(() => {
+          voiceDone.set(true);
+          voiceActive.set(false);
+          voiceSlideX.set(withTiming(0, { duration: 140 }));
+          runOnJS(endVoiceRecording)();
+        }),
+    [
+      beginVoiceRecording,
+      cancelVoiceRecording,
+      endVoiceRecording,
+      voiceActive,
+      voiceDone,
+      voiceSlideX,
+    ],
+  );
+
+  // "İptal için kaydır" ipucu parmakla birlikte kayar ve söner.
+  const recordHintStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(voiceSlideX.value, [VOICE_CANCEL_X, 0], [0.15, 1], Extrapolation.CLAMP),
+    transform: [{ translateX: voiceSlideX.value * 0.45 }],
+  }));
+
+  // Basılı tutulan mikrofon hafif büyür ve parmakla kısmen kayar.
+  // Stil her zaman uygulanır; `voiceActive` kapanınca ölçek animasyonla
+  // 1'e döner, kayma da slideX'in 0'a animasyonuyla yumuşar.
+  const micHoldStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: voiceSlideX.value * 0.5 },
+      { scale: withTiming(voiceActive.value ? 1.12 : 1, { duration: 140 }) },
+    ],
+  }));
+
+  useEffect(
+    () => () => {
+      if (micHintTimer.current) {
+        clearTimeout(micHintTimer.current);
+      }
+    },
+    [],
+  );
+
+  // Sohbetten taslak ses varken çıkılırsa geçici dosya diskte kalmasın.
+  // Gönderime geçen taslak `null`landığı için yüklenen dosya silinmez.
+  const voiceDraftRef = useRef<VoiceRecordingResult | null>(null);
+  useEffect(() => {
+    voiceDraftRef.current = voiceDraft;
+  }, [voiceDraft]);
+  useEffect(
+    () => () => {
+      if (voiceDraftRef.current) {
+        void releaseTempFile(voiceDraftRef.current.uri);
+      }
+    },
+    [],
+  );
 
   // Video seçildiği anda sıkıştırma ve kapak üretimi başlar: "gönder"e
   // basıldığında iş çoğunlukla bitmiş olur ve yükleme beklemeden başlar.
@@ -575,39 +829,150 @@ export default function ChatScreen() {
     sendMessage.mutate({ kind: 'text', body, replyToId: replyId });
   }, [draft, editing, editMessage, pending.length, reply?.id, sendMessage, uploadPending]);
 
+  /** Seçilen/çekilen varlıkları bekleme listesine ekler (üst sınır 10). */
+  const appendPicked = useCallback(
+    (
+      picked: {
+        uri: string;
+        mediaType: 'image' | 'video';
+        mimeType: string | null;
+        fileName: string | null;
+        width: number | null;
+        height: number | null;
+        durationMs: number | null;
+        fileSize: number | null;
+      }[],
+    ) => {
+      setPending((current) => [
+        ...current,
+        ...picked.slice(0, Math.max(0, 10 - current.length)).map((asset) => ({
+          id: Crypto.randomUUID(),
+          uri: asset.uri,
+          kind: (asset.mediaType === 'video' ? 'video' : 'image') as MessageKind,
+          mime: asset.mimeType ?? null,
+          fileName: asset.fileName ?? null,
+          width: asset.width ?? null,
+          height: asset.height ?? null,
+          durationMs: asset.durationMs ?? null,
+          size: asset.fileSize ?? null,
+        })),
+      ]);
+      inputRef.current?.focus();
+    },
+    [],
+  );
+
   const attachImage = useCallback(async () => {
     const picked = await pickMedia({ source: 'library', kind: 'all', multiple: true, limit: 10 });
-    if (!picked || picked.length === 0) {
-      return;
+    if (picked && picked.length > 0) {
+      appendPicked(picked);
     }
-    setPending((current) => [
-      ...current,
-      ...picked.slice(0, Math.max(0, 10 - current.length)).map((asset) => ({
-        id: Crypto.randomUUID(),
-        uri: asset.uri,
-        kind: (asset.mediaType === 'video' ? 'video' : 'image') as MessageKind,
-        mime: asset.mimeType ?? null,
-        fileName: asset.fileName ?? null,
-        width: asset.width ?? null,
-        height: asset.height ?? null,
-        durationMs: asset.durationMs ?? null,
-        size: asset.fileSize ?? null,
-      })),
-    ]);
-    inputRef.current?.focus();
-  }, []);
+  }, [appendPicked]);
+
+  // Kamera: sistem kamerası foto/video modunu kendisi sunar — kullanıcı
+  // fotoğraf çeker ya da videoya geçip kaydeder; çıktı bekleme listesine girer.
+  const attachCamera = useCallback(async () => {
+    const picked = await pickMedia({ source: 'camera', kind: 'all' });
+    if (picked && picked.length > 0) {
+      appendPicked(picked);
+    }
+  }, [appendPicked]);
+
+  // Hızlı caps: panelde seçilen caps, 'share' mesajı olarak anında düşer
+  // (iyimser satır sayesinde balon beklemeden görünür).
+  const sendCaps = useCallback(
+    (caps: CapsPost) => {
+      setCapsPick(false);
+      // Kullanım kaydı yerel tutulur — sıralama bir sonraki açılışta
+      // bu caps'i en üste taşır, sunucuya ek istek gitmez.
+      useCapsRecency.getState().markUsed(caps.id);
+      const meta = shareMetaFor({ kind: 'caps', caps });
+      sendMessage.mutate({
+        kind: 'share',
+        body: null,
+        mediaMeta: { share: { ...sharePayload(meta), has_note: false } },
+      });
+    },
+    [sendMessage],
+  );
 
   const removePending = useCallback((id: string) => {
     setPending((current) => current.filter((item) => item.id !== id));
   }, []);
+
+  // "1" düğmesi yalnızca tek foto/video seçiliyken görünür; gönderimde
+  // ve uygunluk kaybolunca (uploadPending'de) sıfırlanır.
+  const viewOnceEligible =
+    pending.length === 1 && (pending[0]?.kind === 'image' || pending[0]?.kind === 'video');
+
+  /**
+   * Tek görüntülük mesajı açar: sunucu `viewed_at` yazar, medya tek seferlik
+   * döner ve güvenli görüntüleyicide açılır. Kapatınca mesaj artık "Açıldı".
+   */
+  const openViewOnce = useCallback(
+    async (message: ChatMessage) => {
+      if (viewOnceBusy || message.is_mine || message.viewed_at) {
+        return;
+      }
+      setViewOnceBusy(message.id);
+      try {
+        const result = await viewOnceOpen.mutateAsync(message.id);
+        const paths = result.media.map((item) => item.storage_path);
+        const signed = await signedMessageUrls(paths);
+        const items = result.media.flatMap<ViewerMedia>((item) => {
+          const uri = signed[item.storage_path];
+          if (!uri) {
+            return [];
+          }
+          return [
+            {
+              id: item.id,
+              uri,
+              media_type: item.media_type === 'video' ? ('video' as const) : ('image' as const),
+              width: item.width,
+              height: item.height,
+            },
+          ];
+        });
+        if (items.length > 0) {
+          Keyboard.dismiss();
+          setViewer({ items, index: 0, secure: true, messageId: message.id });
+        }
+      } catch (error) {
+        Alert.alert('Açılamadı', toMessage(error));
+      } finally {
+        setViewOnceBusy(null);
+      }
+    },
+    [viewOnceBusy, viewOnceOpen],
+  );
+
+  /**
+   * Sohbet odası açıkken ekran koruması aktif: Android'de görüntü/kayıt
+   * siyah çıkar; iOS'ta deneme algılanır ve sohbete uyarı mesajı düşer.
+   * Güvenli görüntüleyici açıkken deneme olursa mesaj o medyaya bağlanır
+   * ve görüntüleyici kapatılır.
+   */
+  const handleRoomScreenshot = useCallback(() => {
+    const secureMessageId = viewer?.secure ? (viewer.messageId ?? null) : null;
+    if (secureMessageId) {
+      setViewer(null);
+      void notifyViewOnceScreenshot(secureMessageId).catch(() => undefined);
+      Alert.alert(
+        'Engellendi',
+        'Tek görüntülük medyanın ekran görüntüsü alınamaz. Sohbete bildirim gönderildi.',
+      );
+      return;
+    }
+    void notifyChatScreenshot(conversationId).catch(() => undefined);
+  }, [conversationId, viewer]);
 
   const openMessageMedia = useCallback(
     (message: ChatMessage, startIndex: number) => {
       // Dosya olarak yüklenen video ekleri medya görüntüleyicide video
       // olarak açılmalı; mime bilgisi mesaj düzeyinde media_meta'dadır.
       const metaMime = (message.media_meta as { mime?: unknown } | null)?.mime;
-      const fileIsVideo =
-        typeof metaMime === 'string' && metaMime.startsWith('video/');
+      const fileIsVideo = typeof metaMime === 'string' && metaMime.startsWith('video/');
       const items = message.media.flatMap<ViewerMedia>((item) => {
         // Yükleme sürerken sunucu adresi yoktur; iyimser satır kendi yerel
         // dosyasını gösterir.
@@ -623,8 +988,7 @@ export default function ChatScreen() {
             id: item.id,
             uri,
             media_type:
-              item.media_type === 'video' ||
-              (item.media_type === 'file' && fileIsVideo)
+              item.media_type === 'video' || (item.media_type === 'file' && fileIsVideo)
                 ? ('video' as const)
                 : ('image' as const),
             thumbnailUri: thumb ?? (item.local_uri ? cachedVideoPoster(item.local_uri) : null),
@@ -700,8 +1064,7 @@ export default function ChatScreen() {
       const viewable =
         item.media_type === 'image' ||
         item.media_type === 'video' ||
-        (typeof mime === 'string' &&
-          (mime.startsWith('image/') || mime.startsWith('video/')));
+        (typeof mime === 'string' && (mime.startsWith('image/') || mime.startsWith('video/')));
       if (viewable) {
         openMessageMedia(message, index);
         return;
@@ -821,11 +1184,58 @@ export default function ChatScreen() {
     [router],
   );
 
+  // Sohbette yalnızca ekranın ortasındaki caps'ler oynar: %78 eşiği kenardaki
+  // yarı görünür kartları eler, aynı anda ~2 caps aktif kalır. Bekleme 0 —
+  // görünür olduğu anda oynatma başlar.
+  const { visible, onViewableItemsChanged, viewabilityConfig } = useVisibleIds<ChatMessage>({
+    threshold: 70,
+    minimumViewTime: 0,
+  });
+
   const renderMessage = useCallback(
     ({ item, index }: { item: ChatMessage; index: number }) => {
       const older = reversed[index + 1];
       const showDay =
         !older || formatDayLabelTr(older.created_at) !== formatDayLabelTr(item.created_at);
+
+      // Sistem satırları (ör. "ekran görüntüsü engellendi") ortalanmış
+      // pill olarak akar; balon/avatar/menü kullanılmaz.
+      if (item.kind === 'system') {
+        return (
+          <View>
+            {showDay ? (
+              <View style={styles.dayRow}>
+                <View style={[styles.dayPill, { backgroundColor: theme.colors.surfaceMuted }]}>
+                  <AppText variant="caption" color="textSecondary">
+                    {formatDayLabelTr(item.created_at)}
+                  </AppText>
+                </View>
+              </View>
+            ) : null}
+            <View style={styles.systemRow}>
+              <View
+                style={[
+                  styles.systemPill,
+                  {
+                    backgroundColor: theme.colors.surfaceMuted,
+                    borderColor: theme.colors.border,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="shield-checkmark-outline"
+                  size={12}
+                  color={theme.colors.textSecondary}
+                />
+                <AppText variant="caption" color="textSecondary" style={{ flexShrink: 1 }}>
+                  {item.body}
+                </AppText>
+              </View>
+            </View>
+          </View>
+        );
+      }
+
       const showSender =
         conversation.isGroup &&
         !item.is_mine &&
@@ -865,9 +1275,7 @@ export default function ChatScreen() {
             ) : null}
             <AppText
               variant="caption"
-              color={
-                item.delivery_status === 'failed' ? failedColor : metaColor
-              }
+              color={item.delivery_status === 'failed' ? failedColor : metaColor}
             >
               {formatTimeTr(item.created_at)}
             </AppText>
@@ -910,10 +1318,22 @@ export default function ChatScreen() {
             >
               {item.reply_preview.deleted_at
                 ? 'Bu mesaj silindi'
-                : (item.reply_preview.body ?? (item.reply_preview.has_media ? 'Medya' : 'Mesaj'))}
+                : item.reply_preview.kind === 'share'
+                  ? (item.reply_preview.body ?? 'Paylaşım')
+                  : (item.reply_preview.body ?? (item.reply_preview.has_media ? 'Medya' : 'Mesaj'))}
             </AppText>
           </Pressable>
         ) : null;
+
+      // Caps paylaşımı düz medya gibi düşer: sunucunun share mesajlarına
+      // eklediği 'Bir içerik paylaştı' otomatik metni gösterilmez; yalnızca
+      // kullanıcının not eklediği (has_note) paylaşımlar caption taşır.
+      const shareMeta =
+        item.kind === 'share'
+          ? ((item.media_meta ?? {}) as { share?: ShareMessagePayload }).share
+          : undefined;
+      const captionBody =
+        shareMeta?.type === 'caps' && shareMeta.has_note !== true ? null : item.body;
 
       const retryRow =
         item.is_mine && item.delivery_status === 'failed' ? (
@@ -950,158 +1370,176 @@ export default function ChatScreen() {
               {item.sender_is_founder ? (
                 <FounderBadge size={12} username={item.sender_username} />
               ) : null}
+              {item.sender_is_supporter ? <SupporterBadge size={12} /> : null}
             </View>
           ) : null}
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Mesaj seçenekleri"
-            onLongPress={() => openMessageMenu(item)}
-            onPress={() => {
-              if (item.delivery_status === 'failed') {
-                sendMessage.retryMessage(item);
-              } else if (keyboard.isVisible) {
-                // Satır balon genişliğine yayılır; balon yanlarındaki boşluğa
-                // dokunmak klavyeyi kapatır (içerideki Pressable'lar dokunuşu
-                // kendileri yakaladığı için medya/profil akışı bozulmaz).
-                Keyboard.dismiss();
-              }
+          <SwipeReplyRow
+            onReply={() => {
+              haptics.tap();
+              beginReply(item);
             }}
-            delayLongPress={260}
-            style={[
-              styles.bubbleRow,
-              item.is_mine ? styles.rowMine : styles.rowOther,
-              highlightId === item.id
-                ? { backgroundColor: theme.colors.primarySoft, borderRadius: 14 }
-                : null,
-            ]}
           >
-            {!item.is_mine ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${item.sender_first_name ?? item.sender_username} profilini aç`}
-                disabled={!item.sender_username}
-                onPressIn={() => prefetchSenderProfile(item.sender_username)}
-                onPress={() =>
-                  item.sender_username
-                    ? router.push(`/profile/${item.sender_username}` as never)
-                    : undefined
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Mesaj seçenekleri"
+              onLongPress={() => openMessageMenu(item)}
+              onPress={() => {
+                if (item.delivery_status === 'failed') {
+                  sendMessage.retryMessage(item);
+                } else if (keyboard.isVisible) {
+                  // Satır balon genişliğine yayılır; balon yanlarındaki boşluğa
+                  // dokunmak klavyeyi kapatır (içerideki Pressable'lar dokunuşu
+                  // kendileri yakaladığı için medya/profil akışı bozulmaz).
+                  Keyboard.dismiss();
                 }
-                hitSlop={4}
-              >
-                <Avatar
-                  uri={mediaPublicUrl('avatar', item.sender_avatar_path)}
-                  name={item.sender_first_name ?? item.sender_username}
-                  size={30}
-                  recycleKey={item.sender_id}
-                />
-              </Pressable>
-            ) : null}
+              }}
+              delayLongPress={260}
+              style={[
+                styles.bubbleRow,
+                item.is_mine ? styles.rowMine : styles.rowOther,
+                highlightId === item.id
+                  ? { backgroundColor: theme.colors.primarySoft, borderRadius: 14 }
+                  : null,
+              ]}
+            >
+              {!item.is_mine ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.sender_first_name ?? item.sender_username} profilini aç`}
+                  disabled={!item.sender_username}
+                  onPressIn={() => prefetchSenderProfile(item.sender_username)}
+                  onPress={() =>
+                    item.sender_username
+                      ? router.push(`/profile/${item.sender_username}` as never)
+                      : undefined
+                  }
+                  hitSlop={4}
+                >
+                  <Avatar
+                    uri={mediaPublicUrl('avatar', item.sender_avatar_path)}
+                    name={item.sender_first_name ?? item.sender_username}
+                    size={30}
+                    recycleKey={item.sender_id}
+                  />
+                </Pressable>
+              ) : null}
 
-            {visual ? (
-              <View
-                style={[
-                  styles.mediaBubble,
-                  item.is_mine ? styles.mediaBubbleMine : styles.mediaBubbleOther,
-                ]}
-              >
-                {renderReplyQuote(false)}
-                <View>
-                  {item.kind === 'share' ? (
-                    <ShareMessageCard
-                      message={item}
-                      onLongPress={() => openMessageMenu(item)}
-                    />
-                  ) : (
-                    <MessageMedia
-                      message={item}
-                      signed={signedMedia.data}
-                      onOpen={(mediaIndex) => openMessageMedia(item, mediaIndex)}
-                      onOpenFile={(mediaIndex) => void openFileMessage(item, mediaIndex)}
-                      onLongPress={() => openMessageMenu(item)}
-                    />
-                  )}
-                  {!item.body ? (
-                    <View pointerEvents="none" style={styles.mediaStamp}>
-                      {renderFoot(true, themedFoot)}
-                    </View>
-                  ) : null}
-                </View>
-                {item.body ? (
-                  <View style={[styles.bubble, styles.captionBubble, bubbleTint]}>
-                    <AppText
-                      variant="body"
-                      color={bubbleTextColor}
-                      style={styles.bubbleText}
-                    >
-                      {item.body}
-                    </AppText>
-                    {renderFoot(item.is_mine, themedFoot)}
-                  </View>
-                ) : null}
-                {retryRow}
-              </View>
-            ) : (
-              <View style={[styles.bubble, bubbleTint]}>
-                {item.deleted_at ? (
-                  <AppText
-                    variant="body"
-                    color={item.is_mine ? (chatTheme?.outgoing.meta ?? 'rgba(255,255,255,0.75)') : 'textTertiary'}
-                  >
-                    Bu mesaj silindi
-                  </AppText>
-                ) : (
-                  <>
-                    {renderReplyQuote(item.is_mine)}
-
-                    <MessageMedia
-                      message={item}
-                      signed={signedMedia.data}
-                      onOpen={(mediaIndex) => openMessageMedia(item, mediaIndex)}
-                      onOpenFile={(mediaIndex) => void openFileMessage(item, mediaIndex)}
-                      onLongPress={() => openMessageMenu(item)}
-                    />
-
+              {visual ? (
+                <View
+                  style={[
+                    styles.mediaBubble,
+                    item.is_mine ? styles.mediaBubbleMine : styles.mediaBubbleOther,
+                  ]}
+                >
+                  {renderReplyQuote(false)}
+                  <View>
                     {item.kind === 'share' ? (
-                      <ShareMessageCard message={item} />
-                    ) : storyReplyOf(item) ? (
-                      <StoryReplyBubble
+                      <ShareMessageCard
                         message={item}
-                        story={storyReplyOf(item)!}
-                        textColor={bubbleTextColor}
-                        onPress={() => void openStoryReply(item)}
+                        active={visible.has(item.id)}
                         onLongPress={() => openMessageMenu(item)}
                       />
-                    ) : item.body ? (
-                      <AppText
-                        variant="body"
-                        color={bubbleTextColor}
-                        style={styles.bubbleText}
-                      >
-                        {item.body}
-                      </AppText>
+                    ) : (
+                      <MessageMedia
+                        message={item}
+                        signed={signedMedia.data}
+                        onOpen={(mediaIndex) => openMessageMedia(item, mediaIndex)}
+                        onOpenFile={(mediaIndex) => void openFileMessage(item, mediaIndex)}
+                        onLongPress={() => openMessageMenu(item)}
+                      />
+                    )}
+                    {!captionBody ? (
+                      <View pointerEvents="none" style={styles.mediaStamp}>
+                        {renderFoot(true, themedFoot)}
+                      </View>
                     ) : null}
-                  </>
-                )}
+                  </View>
+                  {captionBody ? (
+                    <View style={[styles.bubble, styles.captionBubble, bubbleTint]}>
+                      <AppText variant="body" color={bubbleTextColor} style={styles.bubbleText}>
+                        {captionBody}
+                      </AppText>
+                      {renderFoot(item.is_mine, themedFoot)}
+                    </View>
+                  ) : null}
+                  {retryRow}
+                </View>
+              ) : (
+                <View style={[styles.bubble, bubbleTint]}>
+                  {item.deleted_at ? (
+                    <AppText
+                      variant="body"
+                      color={
+                        item.is_mine
+                          ? (chatTheme?.outgoing.meta ?? 'rgba(255,255,255,0.75)')
+                          : 'textTertiary'
+                      }
+                    >
+                      Bu mesaj silindi
+                    </AppText>
+                  ) : (
+                    <>
+                      {renderReplyQuote(item.is_mine)}
 
-                {renderFoot(item.is_mine, themedFoot)}
-                {retryRow}
-              </View>
-            )}
-          </Pressable>
+                      {item.view_once ? (
+                        <ViewOnceBubble
+                          message={item}
+                          busy={viewOnceBusy === item.id}
+                          onOpen={() => void openViewOnce(item)}
+                          onLongPress={() => openMessageMenu(item)}
+                        />
+                      ) : (
+                        <MessageMedia
+                          message={item}
+                          signed={signedMedia.data}
+                          onOpen={(mediaIndex) => openMessageMedia(item, mediaIndex)}
+                          onOpenFile={(mediaIndex) => void openFileMessage(item, mediaIndex)}
+                          onLongPress={() => openMessageMenu(item)}
+                        />
+                      )}
+
+                      {item.kind === 'share' ? (
+                        <ShareMessageCard message={item} />
+                      ) : storyReplyOf(item) ? (
+                        <StoryReplyBubble
+                          message={item}
+                          story={storyReplyOf(item)!}
+                          textColor={bubbleTextColor}
+                          onPress={() => void openStoryReply(item)}
+                          onLongPress={() => openMessageMenu(item)}
+                        />
+                      ) : item.body ? (
+                        <AppText variant="body" color={bubbleTextColor} style={styles.bubbleText}>
+                          {item.body}
+                        </AppText>
+                      ) : null}
+                    </>
+                  )}
+
+                  {renderFoot(item.is_mine, themedFoot)}
+                  {retryRow}
+                </View>
+              )}
+            </Pressable>
+          </SwipeReplyRow>
         </View>
       );
     },
     [
+      beginReply,
       conversation.isGroup,
       highlightId,
       jumpToMessage,
       openMessageMedia,
       openMessageMenu,
       openStoryReply,
+      openViewOnce,
+      viewOnceBusy,
       reversed,
       sendMessage,
       signedMedia.data,
+      visible,
       openFileMessage,
       theme.colors,
       chatTheme,
@@ -1110,704 +1548,993 @@ export default function ChatScreen() {
     ],
   );
 
-  // Giriş boşken gönder yerine mikrofon görünür (WhatsApp akışı).
-  const voiceMicVisible = !draft.trim() && !editing && pending.length === 0;
+  // Giriş boşken gönder yerine mikrofon görünür (WhatsApp akışı). Ses
+  // taslağı varken de mikrofon gizlenir: sağda gönder düğmesi çıkar.
+  const voiceMicVisible = !draft.trim() && !editing && pending.length === 0 && !voiceDraft;
+
+  // Uzun basma menüsü: caps paylaşımıysa seçenek kartının üstünde oynayan
+  // önizleme gösterilir; video caps CapsVideo ile, görsel caps kapakla.
+  const menuCapsShare =
+    menuMessage && menuMessage.kind === 'share'
+      ? ((menuMessage.media_meta ?? {}) as { share?: ShareMessagePayload }).share
+      : undefined;
+  const menuCapsPreview =
+    menuCapsShare?.type === 'caps' && menuCapsShare.id
+      ? (() => {
+          const w = Math.min(148, Math.max(112, Math.round(windowWidth * 0.34)));
+          // Caps videosu hafif dikey pencerede oynar (en fazla 4:5); gerçek
+          // oranı bilinmiyorsa 4:5 varsayılır.
+          const menuRatio =
+            typeof menuCapsShare.ratio === 'number' && menuCapsShare.ratio > 0
+              ? menuCapsShare.ratio
+              : null;
+          const ratio =
+            menuCapsShare.is_video || menuCapsShare.media_type === 'video'
+              ? Math.min(menuRatio ?? 4 / 5, 4 / 5)
+              : (menuRatio ?? 1.25);
+          return (
+            <View
+              style={[
+                styles.menuCapsPreview,
+                {
+                  width: w,
+                  height: Math.min(170, Math.round(w / ratio)),
+                  backgroundColor: theme.colors.surfaceMuted,
+                },
+              ]}
+            >
+              {menuCapsShare.media_type === 'video' && menuCapsShare.media_url ? (
+                <CapsVideo
+                  uri={menuCapsShare.media_url}
+                  posterUri={menuCapsShare.image_url}
+                  active={menuOpen}
+                  hideRestBadge
+                  style={StyleSheet.absoluteFill}
+                />
+              ) : menuCapsShare.image_url ? (
+                <AppImage
+                  source={{ uri: menuCapsShare.image_url }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                />
+              ) : null}
+            </View>
+          );
+        })()
+      : undefined;
 
   return (
     <VoicePlayerProvider resolveNext={resolveNextVoice}>
-    <Screen
-      edges={['top', 'left', 'right']}
-      padded={false}
-      keyboardAware
-      // Status bar şeridi dahil tüm ekranın zemini temaya uysun:
-      // SafeAreaView'in kendi arka planı üst boşluğu boyar.
-      style={
-        chatTheme
-          ? { backgroundColor: areaBaseColor(chatTheme.areaBg) }
-          : undefined
-      }
-      footer={
-        <View
-          style={[
-            styles.composerWrap,
-            {
-              // Kart zemini yok: input doğrudan sohbet arka planı üzerinde.
-              backgroundColor: 'transparent',
-              borderTopColor: chatTheme ? 'transparent' : theme.colors.divider,
-              // `Screen` klavye + sistem çubuğu payını ayırır; burada yalnızca
-              // klavye ile giriş arasındaki ince nefes payı bırakılır.
-              paddingBottom: keyboard.isVisible ? 6 : Math.max(insets.bottom, 8),
-            },
-          ]}
-        >
-          {uploadProgress !== null ? (
-            <View style={[styles.uploadTrack, { backgroundColor: theme.colors.surfaceMuted }]}>
-              <View
-                style={[
-                  styles.uploadFill,
-                  {
-                    width: `${Math.round(uploadProgress * 100)}%`,
-                    backgroundColor: theme.colors.primary,
-                  },
-                ]}
-              />
-            </View>
-          ) : null}
-          {pending.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.pendingRow}
-              keyboardShouldPersistTaps="handled"
-            >
-              {pending.map((item) => (
+      {/* Sohbet odası açıkken ekran koruması: Android'de görüntü siyah çıkar,
+        iOS'ta denemeler sohbete uyarı mesajı olarak düşer. */}
+      <ScreenCaptureGuard guardKey="chat-room" onScreenshot={handleRoomScreenshot} />
+      <Screen
+        edges={['top', 'left', 'right']}
+        padded={false}
+        keyboardAware
+        // Status bar şeridi dahil tüm ekranın zemini temaya uysun:
+        // SafeAreaView'in kendi arka planı üst boşluğu boyar.
+        style={chatTheme ? { backgroundColor: areaBaseColor(chatTheme.areaBg) } : undefined}
+        footer={
+          <View
+            style={[
+              styles.composerWrap,
+              {
+                // Kart zemini yok: input doğrudan sohbet arka planı üzerinde.
+                backgroundColor: 'transparent',
+                borderTopColor: chatTheme ? 'transparent' : theme.colors.divider,
+                // `Screen` klavye + sistem çubuğu payını ayırır; burada yalnızca
+                // klavye ile giriş arasındaki ince nefes payı bırakılır.
+                paddingBottom: keyboard.isVisible ? 6 : Math.max(insets.bottom, 8),
+              },
+            ]}
+          >
+            {uploadProgress !== null ? (
+              <View style={[styles.uploadTrack, { backgroundColor: theme.colors.surfaceMuted }]}>
                 <View
-                  key={item.id}
-                  style={[styles.pendingTile, { backgroundColor: theme.colors.surfaceMuted }]}
-                >
-                  {item.kind === 'image' ? (
-                    <AppImage source={{ uri: item.uri }} style={styles.pendingImage} />
-                  ) : item.kind === 'video' && item.posterUri ? (
-                    <AppImage source={{ uri: item.posterUri }} style={styles.pendingImage} />
-                  ) : (
-                    <View style={styles.pendingIcon}>
-                      <Ionicons
-                        name={item.kind === 'video' ? 'videocam-outline' : 'document-outline'}
-                        size={20}
-                        color={theme.colors.textSecondary}
-                      />
-                      <AppText variant="caption" color="textSecondary" numberOfLines={1}>
-                        {item.kind === 'video' ? 'Video' : (item.fileName ?? 'Dosya')}
-                      </AppText>
-                    </View>
-                  )}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Eklentiyi kaldır"
-                    onPress={() => removePending(item.id)}
-                    style={styles.pendingRemove}
+                  style={[
+                    styles.uploadFill,
+                    {
+                      width: `${Math.round(uploadProgress * 100)}%`,
+                      backgroundColor: theme.colors.primary,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+            {pending.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.pendingRow}
+                keyboardShouldPersistTaps="handled"
+              >
+                {pending.map((item) => (
+                  <View
+                    key={item.id}
+                    style={[styles.pendingTile, { backgroundColor: theme.colors.surfaceMuted }]}
                   >
-                    <Ionicons name="close" size={13} color="#FFFFFF" />
-                  </Pressable>
-                </View>
-              ))}
-            </ScrollView>
-          ) : null}
+                    {item.kind === 'image' ? (
+                      <AppImage source={{ uri: item.uri }} style={styles.pendingImage} />
+                    ) : item.kind === 'video' && item.posterUri ? (
+                      <AppImage source={{ uri: item.posterUri }} style={styles.pendingImage} />
+                    ) : (
+                      <View style={styles.pendingIcon}>
+                        <Ionicons
+                          name={item.kind === 'video' ? 'videocam-outline' : 'document-outline'}
+                          size={20}
+                          color={theme.colors.textSecondary}
+                        />
+                        <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                          {item.kind === 'video' ? 'Video' : (item.fileName ?? 'Dosya')}
+                        </AppText>
+                      </View>
+                    )}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Eklentiyi kaldır"
+                      onPress={() => removePending(item.id)}
+                      style={styles.pendingRemove}
+                    >
+                      <Ionicons name="close" size={13} color="#FFFFFF" />
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            ) : null}
 
-          {reply ? (
-            <View style={[styles.replyBar, { backgroundColor: theme.colors.surfaceMuted }]}>
-              <View style={styles.replyText}>
-                <AppText variant="caption" color="primaryDeep">
-                  {reply.name} kişisine yanıt
-                </AppText>
-                <View style={styles.replyPreviewRow}>
-                  {reply.hasMedia ? (
-                    <Ionicons name="image-outline" size={12} color={theme.colors.textSecondary} />
-                  ) : null}
-                  <AppText variant="caption" color="textSecondary" numberOfLines={1}>
-                    {reply.body}
+            {/* Tek görüntüleme geçişi — yalnızca tek foto/video seçiliyken. */}
+            {viewOnceEligible ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tek görüntüleme"
+                accessibilityState={{ selected: viewOnce }}
+                onPress={() => {
+                  haptics.tap();
+                  setViewOnce((current) => !current);
+                }}
+                style={({ pressed }) => [styles.viewOnceToggle, { opacity: pressed ? 0.7 : 1 }]}
+              >
+                <View
+                  style={[
+                    styles.viewOnceDot,
+                    {
+                      borderColor: viewOnce ? theme.colors.primary : theme.colors.textTertiary,
+                      backgroundColor: viewOnce ? theme.colors.primary : 'transparent',
+                    },
+                  ]}
+                >
+                  <AppText
+                    variant="caption"
+                    color={viewOnce ? 'onPrimary' : 'textTertiary'}
+                    style={{ fontWeight: '800' }}
+                  >
+                    1
                   </AppText>
                 </View>
-              </View>
-              <IconButton
-                name="close"
-                accessibilityLabel="Yanıtı iptal et"
-                size={16}
-                onPress={() => setReply(null)}
-              />
-            </View>
-          ) : null}
-
-          {editing ? (
-            <View style={[styles.replyBar, { backgroundColor: theme.colors.surfaceMuted }]}>
-              <View style={styles.replyText}>
-                <AppText variant="caption" color="primaryDeep">
-                  Mesaj düzenleniyor
+                <AppText variant="caption" color={viewOnce ? 'primaryDeep' : 'textSecondary'}>
+                  Tek görüntüleme — alıcı bir kez açar, ekran görüntüsü engellenir
                 </AppText>
-                <AppText variant="caption" color="textSecondary" numberOfLines={1}>
-                  {editing.body ?? ''}
-                </AppText>
-              </View>
-              <IconButton
-                name="close"
-                accessibilityLabel="Düzenlemeyi iptal et"
-                size={16}
-                onPress={() => {
-                  setEditing(null);
-                  setDraft('');
-                }}
-              />
-            </View>
-          ) : null}
+              </Pressable>
+            ) : null}
 
-          {/* "X yazıyor…" göstergesi giriş alanının hemen üstünde, sol altta
+            {reply ? (
+              <View style={[styles.replyBar, { backgroundColor: theme.colors.surfaceMuted }]}>
+                {reply.thumbUri ? (
+                  <View style={styles.replyThumbWrap}>
+                    <AppImage source={{ uri: reply.thumbUri }} style={styles.replyThumb} />
+                    {reply.mediaKind === 'video' ? (
+                      <View style={styles.replyThumbPlay}>
+                        <Ionicons name="play" size={11} color="#FFFFFF" />
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+                <View style={styles.replyText}>
+                  <AppText variant="caption" color="primaryDeep">
+                    {reply.name} kişisine yanıt
+                  </AppText>
+                  <View style={styles.replyPreviewRow}>
+                    {reply.hasMedia && !reply.thumbUri ? (
+                      <Ionicons
+                        name={reply.mediaKind === 'video' ? 'videocam-outline' : 'image-outline'}
+                        size={12}
+                        color={theme.colors.textSecondary}
+                      />
+                    ) : null}
+                    <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                      {reply.body}
+                    </AppText>
+                  </View>
+                </View>
+                <IconButton
+                  name="close"
+                  accessibilityLabel="Yanıtı iptal et"
+                  size={16}
+                  onPress={() => setReply(null)}
+                />
+              </View>
+            ) : null}
+
+            {editing ? (
+              <View style={[styles.replyBar, { backgroundColor: theme.colors.surfaceMuted }]}>
+                <View style={styles.replyText}>
+                  <AppText variant="caption" color="primaryDeep">
+                    Mesaj düzenleniyor
+                  </AppText>
+                  <AppText variant="caption" color="textSecondary" numberOfLines={1}>
+                    {editing.body ?? ''}
+                  </AppText>
+                </View>
+                <IconButton
+                  name="close"
+                  accessibilityLabel="Düzenlemeyi iptal et"
+                  size={16}
+                  onPress={() => {
+                    setEditing(null);
+                    setDraft('');
+                  }}
+                />
+              </View>
+            ) : null}
+
+            {/* "X yazıyor…" göstergesi giriş alanının hemen üstünde, sol altta
               durur. Satırın yüksekliği her zaman ayrılır: etiket görünüp
               kaybolduğunda liste alanı yeniden ölçülmez, mesajlar zıplamaz. */}
-          <View style={styles.typingRow} pointerEvents="none">
-            {typing.typingLabel ? (
-              <AppText
-                variant="caption"
-                color="textTertiary"
-                numberOfLines={1}
-                accessibilityLiveRegion="polite"
-              >
-                {typing.typingLabel} yazıyor…
-              </AppText>
-            ) : null}
-          </View>
-
-          {voiceRecorder.isRecording ? (
-            <View
-              style={[
-                styles.recordBar,
-                { backgroundColor: theme.colors.surfaceMuted },
-              ]}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Kaydı iptal et"
-                onPress={() => void cancelVoiceRecording()}
-                style={({ pressed }) => [styles.attach, { opacity: pressed ? 0.5 : 1 }]}
-              >
-                <Ionicons name="trash-outline" size={20} color={theme.colors.danger} />
-              </Pressable>
-              <View style={styles.recordInfo}>
-                <View style={[styles.recordDot, { backgroundColor: theme.colors.danger }]} />
-                <AppText variant="label" color="text">
-                  {formatAudioDuration(voiceRecorder.durationMs / 1000)}
+            <View style={styles.typingRow} pointerEvents="none">
+              {micHint ? (
+                <AppText variant="caption" color="primaryDeep" numberOfLines={1}>
+                  Sesli mesaj için mikrofonu basılı tut
                 </AppText>
-                <RecordingLevelMeter metering={voiceRecorder.metering} />
+              ) : typing.typingLabel ? (
+                <AppText
+                  variant="caption"
+                  color="textTertiary"
+                  numberOfLines={1}
+                  accessibilityLiveRegion="polite"
+                >
+                  {typing.typingLabel} yazıyor…
+                </AppText>
+              ) : null}
+            </View>
+
+            <View style={styles.composer}>
+              {voiceDraft ? (
+                <View
+                  style={[
+                    styles.inputShell,
+                    styles.recordOverlay,
+                    {
+                      backgroundColor: chatTheme?.composer.input ?? theme.colors.inputBackground,
+                      borderColor: chatTheme
+                        ? (chatTheme.composer.border ?? 'transparent')
+                        : theme.colors.border,
+                      borderRadius: chatTheme?.composer.radius ?? theme.radius.pill,
+                    },
+                  ]}
+                >
+                  <VoiceDraftPreview recording={voiceDraft} onDiscard={discardVoiceDraft} />
+                </View>
+              ) : voiceHolding || voiceRecorder.isRecording ? (
+                <Animated.View
+                  style={[
+                    styles.inputShell,
+                    styles.recordOverlay,
+                    {
+                      backgroundColor: chatTheme?.composer.input ?? theme.colors.inputBackground,
+                      borderColor: chatTheme
+                        ? (chatTheme.composer.border ?? 'transparent')
+                        : theme.colors.border,
+                      borderRadius: chatTheme?.composer.radius ?? theme.radius.pill,
+                    },
+                  ]}
+                >
+                  <RecordingPulse />
+                  <AppText variant="label" color="text">
+                    {formatAudioDuration(voiceRecorder.durationMs / 1000)}
+                  </AppText>
+                  <RecordingLevelMeter metering={voiceRecorder.metering} />
+                  <Animated.View style={[styles.recordHint, recordHintStyle]}>
+                    <Ionicons name="chevron-back" size={13} color={theme.colors.textTertiary} />
+                    <AppText variant="caption" color="textTertiary">
+                      İptal için kaydır
+                    </AppText>
+                  </Animated.View>
+                </Animated.View>
+              ) : (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Medya ekle"
+                    onPress={() => void attachImage()}
+                    style={({ pressed }) => [styles.attach, { opacity: pressed ? 0.5 : 1 }]}
+                  >
+                    <Ionicons
+                      name="add"
+                      size={22}
+                      color={chatTheme?.composer.icon ?? theme.colors.textSecondary}
+                    />
+                  </Pressable>
+                  {Platform.OS !== 'web' ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Kamera — fotoğraf çek veya videoya geç"
+                      onPress={() => void attachCamera()}
+                      style={({ pressed }) => [styles.attach, { opacity: pressed ? 0.5 : 1 }]}
+                    >
+                      <Ionicons
+                        name="camera-outline"
+                        size={21}
+                        color={chatTheme?.composer.icon ?? theme.colors.textSecondary}
+                      />
+                    </Pressable>
+                  ) : null}
+                  <View
+                    style={[
+                      styles.inputShell,
+                      {
+                        backgroundColor: chatTheme?.composer.input ?? theme.colors.inputBackground,
+                        borderColor: chatTheme
+                          ? (chatTheme.composer.border ?? 'transparent')
+                          : theme.colors.border,
+                        borderRadius: chatTheme?.composer.radius ?? theme.radius.pill,
+                      },
+                    ]}
+                  >
+                    <View style={styles.inputRow}>
+                      <TextInput
+                        ref={inputRef}
+                        value={draft}
+                        onChangeText={(value) => {
+                          setDraft(value.slice(0, 4000));
+                          typing.notifyTyping();
+                        }}
+                        placeholder={
+                          editing
+                            ? 'Mesajı düzenle...'
+                            : pending.length > 0
+                              ? 'Açıklama ekle...'
+                              : 'Mesaj yaz...'
+                        }
+                        placeholderTextColor={
+                          chatTheme?.composer.placeholder ?? theme.colors.textTertiary
+                        }
+                        style={[
+                          styles.input,
+                          styles.inputFlex,
+                          { color: chatTheme?.composer.inputText ?? theme.colors.text },
+                        ]}
+                        multiline
+                        maxLength={4000}
+                        accessibilityLabel="Mesaj metni"
+                      />
+                      {capsEnabled ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Caps gönder"
+                          onPress={() => {
+                            haptics.tap();
+                            setCapsPick(true);
+                          }}
+                          style={({ pressed }) => [
+                            styles.inputAction,
+                            { opacity: pressed ? 0.5 : 1 },
+                          ]}
+                        >
+                          <Ionicons
+                            name="happy-outline"
+                            size={20}
+                            color={chatTheme?.composer.icon ?? theme.colors.textTertiary}
+                          />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  </View>
+                </>
+              )}
+
+              {/* Gönder düğmesi her zaman monte kalır; mikrofon jesti
+                gerektiğinde üzerine gelen bir katmandır. İki düğmenin aynı
+                yuvada takas edilmesi ilk dokunuşun jest yöneticisi
+                sökülürken yutulmasına yol açıyordu. */}
+              <View style={styles.send}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    voiceDraft
+                      ? 'Sesli mesajı gönder'
+                      : editing
+                        ? 'Düzenlemeyi kaydet'
+                        : 'Mesajı gönder'
+                  }
+                  disabled={!voiceDraft && !draft.trim() && !editing && pending.length === 0}
+                  onPress={() => {
+                    if (voiceDraft) {
+                      sendVoiceDraft(voiceDraft);
+                    } else {
+                      submit();
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.send,
+                    {
+                      backgroundColor: chatTheme?.composer.send ?? theme.colors.primary,
+                      opacity:
+                        !voiceDraft && !draft.trim() && !editing && pending.length === 0
+                          ? 0.4
+                          : pressed
+                            ? 0.7
+                            : 1,
+                    },
+                  ]}
+                >
+                  {editMessage.isPending ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={chatTheme?.composer.sendText ?? theme.colors.onPrimary}
+                    />
+                  ) : (
+                    <Ionicons
+                      name="arrow-up"
+                      size={19}
+                      color={chatTheme?.composer.sendText ?? theme.colors.onPrimary}
+                    />
+                  )}
+                </Pressable>
+                {voiceMicVisible ? (
+                  <GestureDetector gesture={micGesture}>
+                    <Animated.View
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        voiceHolding || voiceRecorder.isRecording
+                          ? 'Bırak önizle, sola kaydır iptal'
+                          : 'Sesli mesaj için basılı tut'
+                      }
+                      style={[
+                        StyleSheet.absoluteFill,
+                        styles.send,
+                        voiceHolding || voiceRecorder.isRecording
+                          ? {
+                              backgroundColor: chatTheme?.composer.send ?? theme.colors.primary,
+                            }
+                          : {
+                              backgroundColor:
+                                chatTheme?.composer.input ?? theme.colors.inputBackground,
+                              borderColor: chatTheme
+                                ? (chatTheme.composer.border ?? 'transparent')
+                                : theme.colors.border,
+                              borderWidth: StyleSheet.hairlineWidth,
+                              opacity: voiceRecorder.busy ? 0.6 : 1,
+                            },
+                        micHoldStyle,
+                      ]}
+                    >
+                      {voiceHolding || voiceRecorder.isRecording ? (
+                        <Ionicons
+                          name="mic"
+                          size={20}
+                          color={chatTheme?.composer.sendText ?? theme.colors.onPrimary}
+                        />
+                      ) : voiceRecorder.busy ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={chatTheme?.composer.icon ?? theme.colors.primaryDeep}
+                        />
+                      ) : (
+                        <Ionicons
+                          name="mic"
+                          size={19}
+                          color={chatTheme?.composer.icon ?? theme.colors.primaryDeep}
+                        />
+                      )}
+                    </Animated.View>
+                  </GestureDetector>
+                ) : null}
               </View>
+            </View>
+          </View>
+        }
+      >
+        {chatTheme && chatTheme.areaBg !== 'default' ? (
+          <ChatAreaBackground
+            background={chatTheme.areaBg}
+            scrim={chatTheme.scrim}
+            scrimOpacity={chatTheme.scrimOpacity}
+          />
+        ) : null}
+        <View style={styles.headerWrap}>
+          {conversation.isGroup ? (
+            <ScreenHeader
+              title={conversation.title}
+              subtitle={`${members.data?.length ?? 0} katılımcı`}
+              onBack={() => router.back()}
+              titleColor={chatTheme?.header.text}
+              subtitleColor={chatTheme?.header.subtitle}
+              iconColor={chatTheme?.header.icon}
+              dividerColor={chatTheme ? 'transparent' : undefined}
+              right={
+                <View style={styles.headerActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Sohbet temasını özelleştir"
+                    onPress={() =>
+                      router.push(`/chat-theme?conversationId=${conversationId}` as never)
+                    }
+                    style={styles.headerAction}
+                  >
+                    <Ionicons
+                      name="color-palette-outline"
+                      size={20}
+                      color={chatTheme?.header.icon ?? theme.colors.text}
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Grup bilgisi"
+                    onPress={() => router.push(`/chat/${conversationId}/info` as never)}
+                    style={styles.headerAction}
+                  >
+                    <Ionicons
+                      name="information-circle-outline"
+                      size={22}
+                      color={chatTheme?.header.icon ?? theme.colors.text}
+                    />
+                  </Pressable>
+                </View>
+              }
+            />
+          ) : (
+            <View style={styles.header}>
+              <IconButton
+                name="chevron-back"
+                accessibilityLabel="Geri"
+                size={22}
+                color={chatTheme?.header.icon}
+                onPress={() => router.back()}
+              />
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Sesli mesajı gönder"
-                onPress={() => void sendVoiceRecording()}
-                style={({ pressed }) => [
-                  styles.send,
-                  {
-                    backgroundColor: chatTheme?.composer.send ?? theme.colors.primary,
-                    opacity: pressed ? 0.7 : 1,
-                  },
-                ]}
+                accessibilityLabel={`${conversation.title} profilini aç`}
+                disabled={!conversation.peerName}
+                onPressIn={prefetchPeerProfile}
+                onPress={() =>
+                  conversation.peerName
+                    ? router.push(`/profile/${conversation.peerName}` as never)
+                    : undefined
+                }
+                style={styles.headerPerson}
+              >
+                <Avatar
+                  uri={mediaPublicUrl('avatar', conversation.avatarPath)}
+                  name={conversation.title}
+                  size={40}
+                />
+                <View style={styles.headerText}>
+                  <View style={styles.headerTitleRow}>
+                    <AppText
+                      variant="title"
+                      numberOfLines={1}
+                      color={chatTheme?.header.text ?? 'text'}
+                      style={styles.headerTitle}
+                    >
+                      {conversation.title}
+                    </AppText>
+                    {conversation.peerIsFounder ? (
+                      <FounderBadge size={15} username={conversation.peerName} />
+                    ) : null}
+                    {conversation.peerIsSupporter ? <SupporterBadge size={14} /> : null}
+                  </View>
+                  <AppText
+                    variant="caption"
+                    color={chatTheme?.header.subtitle ?? 'textTertiary'}
+                    numberOfLines={1}
+                  >
+                    {typing.typingLabel ? 'yazıyor…' : 'Sohbet'}
+                  </AppText>
+                </View>
+              </Pressable>
+              <View style={styles.headerSpacer} />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sohbet temasını özelleştir"
+                onPress={() => router.push(`/chat-theme?conversationId=${conversationId}` as never)}
+                style={styles.headerAction}
               >
                 <Ionicons
-                  name="checkmark"
+                  name="color-palette-outline"
                   size={20}
-                  color={chatTheme?.composer.sendText ?? theme.colors.onPrimary}
+                  color={chatTheme?.header.icon ?? theme.colors.text}
                 />
               </Pressable>
-            </View>
-          ) : (
-            <View style={styles.composer}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Medya ekle"
-              onPress={() => void attachImage()}
-              style={({ pressed }) => [styles.attach, { opacity: pressed ? 0.5 : 1 }]}
-            >
-              <Ionicons name="add" size={22} color={chatTheme?.composer.icon ?? theme.colors.textSecondary} />
-            </Pressable>
-            <View
-              style={[
-                styles.inputShell,
-                {
-                  backgroundColor: chatTheme?.composer.input ?? theme.colors.inputBackground,
-                  borderColor: chatTheme
-                    ? (chatTheme.composer.border ?? 'transparent')
-                    : theme.colors.border,
-                  borderRadius: chatTheme?.composer.radius ?? theme.radius.pill,
-                },
-              ]}
-            >
-              <TextInput
-                ref={inputRef}
-                value={draft}
-                onChangeText={(value) => {
-                  setDraft(value.slice(0, 4000));
-                  typing.notifyTyping();
-                }}
-                placeholder={
-                  editing
-                    ? 'Mesajı düzenle...'
-                    : pending.length > 0
-                      ? 'Açıklama ekle...'
-                      : 'Mesaj yaz...'
-                }
-                placeholderTextColor={chatTheme?.composer.placeholder ?? theme.colors.textTertiary}
-                style={[styles.input, { color: chatTheme?.composer.inputText ?? theme.colors.text }]}
-                multiline
-                maxLength={4000}
-                accessibilityLabel="Mesaj metni"
-              />
-            </View>
-
-            {voiceMicVisible ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Sesli mesaj kaydet"
-                disabled={voiceRecorder.busy}
-                onPress={() => void startVoiceRecording()}
-                style={({ pressed }) => [
-                  styles.send,
-                  {
-                    backgroundColor: chatTheme?.composer.input ?? theme.colors.inputBackground,
-                    borderColor: chatTheme
-                      ? (chatTheme.composer.border ?? 'transparent')
-                      : theme.colors.border,
-                    borderWidth: StyleSheet.hairlineWidth,
-                    opacity: pressed || voiceRecorder.busy ? 0.6 : 1,
-                  },
-                ]}
-              >
-                {voiceRecorder.busy ? (
-                  <ActivityIndicator size="small" color={chatTheme?.composer.icon ?? theme.colors.primaryDeep} />
-                ) : (
-                  <Ionicons name="mic" size={19} color={chatTheme?.composer.icon ?? theme.colors.primaryDeep} />
-                )}
-              </Pressable>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={editing ? 'Düzenlemeyi kaydet' : 'Mesajı gönder'}
-                disabled={!draft.trim() && !editing && pending.length === 0}
-                onPress={submit}
-                style={({ pressed }) => [
-                  styles.send,
-                  {
-                    backgroundColor: chatTheme?.composer.send ?? theme.colors.primary,
-                    opacity:
-                      !draft.trim() && !editing && pending.length === 0
-                        ? 0.4
-                        : pressed
-                          ? 0.7
-                          : 1,
-                  },
-                ]}
-              >
-                {editMessage.isPending ? (
-                  <ActivityIndicator size="small" color={chatTheme?.composer.sendText ?? theme.colors.onPrimary} />
-                ) : (
-                  <Ionicons name="arrow-up" size={19} color={chatTheme?.composer.sendText ?? theme.colors.onPrimary} />
-                )}
-              </Pressable>
-            )}
+              {!conversation.isGroup ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Sesli arama"
+                    onPress={() => void requestCall('audio')}
+                    style={styles.headerAction}
+                  >
+                    <Ionicons
+                      name="call-outline"
+                      size={21}
+                      color={chatTheme?.header.icon ?? theme.colors.text}
+                    />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Görüntülü arama"
+                    onPress={() => void requestCall('video')}
+                    style={styles.headerAction}
+                  >
+                    <Ionicons
+                      name="videocam-outline"
+                      size={22}
+                      color={chatTheme?.header.icon ?? theme.colors.text}
+                    />
+                  </Pressable>
+                </>
+              ) : null}
             </View>
           )}
         </View>
-      }
-    >
-      {chatTheme && chatTheme.areaBg !== 'default' ? (
-        <ChatAreaBackground
-          background={chatTheme.areaBg}
-          scrim={chatTheme.scrim}
-          scrimOpacity={chatTheme.scrimOpacity}
-        />
-      ) : null}
-      <View style={styles.headerWrap}>
-        {conversation.isGroup ? (
-          <ScreenHeader
-            title={conversation.title}
-            subtitle={`${members.data?.length ?? 0} katılımcı`}
-            onBack={() => router.back()}
-            titleColor={chatTheme?.header.text}
-            subtitleColor={chatTheme?.header.subtitle}
-            iconColor={chatTheme?.header.icon}
-            dividerColor={chatTheme ? 'transparent' : undefined}
-            right={
-              <View style={styles.headerActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Sohbet temasını özelleştir"
-                  onPress={() =>
-                    router.push(`/chat-theme?conversationId=${conversationId}` as never)
-                  }
-                  style={styles.headerAction}
-                >
-                  <Ionicons
-                    name="color-palette-outline"
-                    size={20}
-                    color={chatTheme?.header.icon ?? theme.colors.text}
-                  />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Grup bilgisi"
-                  onPress={() => router.push(`/chat/${conversationId}/info` as never)}
-                  style={styles.headerAction}
-                >
-                  <Ionicons
-                    name="information-circle-outline"
-                    size={22}
-                    color={chatTheme?.header.icon ?? theme.colors.text}
-                  />
-                </Pressable>
-              </View>
-            }
-          />
-        ) : (
-          <View style={styles.header}>
-            <IconButton
-              name="chevron-back"
-              accessibilityLabel="Geri"
-              size={22}
-              color={chatTheme?.header.icon}
-              onPress={() => router.back()}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${conversation.title} profilini aç`}
-              disabled={!conversation.peerName}
-              onPressIn={prefetchPeerProfile}
-              onPress={() =>
-                conversation.peerName
-                  ? router.push(`/profile/${conversation.peerName}` as never)
-                  : undefined
-              }
-              style={styles.headerPerson}
-            >
-              <Avatar
-                uri={mediaPublicUrl('avatar', conversation.avatarPath)}
-                name={conversation.title}
-                size={40}
-              />
-              <View style={styles.headerText}>
-                <View style={styles.headerTitleRow}>
-                  <AppText
-                    variant="title"
-                    numberOfLines={1}
-                    color={chatTheme?.header.text ?? 'text'}
-                    style={styles.headerTitle}
-                  >
-                    {conversation.title}
-                  </AppText>
-                  {conversation.peerIsFounder ? (
-                    <FounderBadge size={15} username={conversation.peerName} />
-                  ) : null}
-                </View>
-                <AppText
-                  variant="caption"
-                  color={chatTheme?.header.subtitle ?? 'textTertiary'}
-                  numberOfLines={1}
-                >
-                  {typing.typingLabel ? 'yazıyor…' : 'Sohbet'}
-                </AppText>
-              </View>
-            </Pressable>
-            <View style={styles.headerSpacer} />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Sohbet temasını özelleştir"
-              onPress={() =>
-                router.push(`/chat-theme?conversationId=${conversationId}` as never)
-              }
-              style={styles.headerAction}
-            >
-              <Ionicons
-                name="color-palette-outline"
-                size={20}
-                color={chatTheme?.header.icon ?? theme.colors.text}
-              />
-            </Pressable>
-            {!conversation.isGroup ? (
-              <>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Sesli arama"
-                  onPress={() => void requestCall('audio')}
-                  style={styles.headerAction}
-                >
-                  <Ionicons
-                    name="call-outline"
-                    size={21}
-                    color={chatTheme?.header.icon ?? theme.colors.text}
-                  />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Görüntülü arama"
-                  onPress={() => void requestCall('video')}
-                  style={styles.headerAction}
-                >
-                  <Ionicons
-                    name="videocam-outline"
-                    size={22}
-                    color={chatTheme?.header.icon ?? theme.colors.text}
-                  />
-                </Pressable>
-              </>
-            ) : null}
-          </View>
-        )}
-      </View>
 
-      {/* Boş alana dokununca klavye kapansın. Klavye kapalıyken dokunuş
+        {/* Boş alana dokununca klavye kapansın. Klavye kapalıyken dokunuş
           hiçbir şey yapmaz; balon/avatar Pressable'ları dokunuşu kendileri
           yakaladığı için menü/yanıt/profil akışı bozulmaz. */}
-      <Pressable
-        style={{ flex: 1 }}
-        onPress={() => {
-          if (keyboard.isVisible) {
-            Keyboard.dismiss();
-          }
-        }}
-      >
-      {messagesQuery.isLoading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={theme.colors.primary} />
-        </View>
-      ) : messagesQuery.isError ? (
-        <View style={styles.state}>
-          <Ionicons name="cloud-offline-outline" size={28} color={theme.colors.textSecondary} />
-          <AppText variant="body" color="textSecondary" align="center">
-            Mesajlar yüklenemedi.
-          </AppText>
+        <Pressable
+          style={{ flex: 1 }}
+          onPress={() => {
+            if (keyboard.isVisible) {
+              Keyboard.dismiss();
+            }
+          }}
+        >
+          {messagesQuery.isLoading ? (
+            <View style={styles.loading}>
+              <ActivityIndicator color={theme.colors.primary} />
+            </View>
+          ) : messagesQuery.isError ? (
+            <View style={styles.state}>
+              <Ionicons name="cloud-offline-outline" size={28} color={theme.colors.textSecondary} />
+              <AppText variant="body" color="textSecondary" align="center">
+                Mesajlar yüklenemedi.
+              </AppText>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tekrar dene"
+                onPress={() => void messagesQuery.refetch()}
+              >
+                <AppText variant="label" color="primaryDeep">
+                  Tekrar dene
+                </AppText>
+              </Pressable>
+            </View>
+          ) : messages.length === 0 ? (
+            <View style={styles.state}>
+              <View style={[styles.stateIcon, { backgroundColor: theme.colors.primarySoft }]}>
+                <Ionicons
+                  name="chatbubble-ellipses-outline"
+                  size={24}
+                  color={theme.colors.primaryDeep}
+                />
+              </View>
+              <AppText variant="bodyStrong" align="center">
+                Sohbeti başlat
+              </AppText>
+              <AppText variant="body" color="textSecondary" align="center">
+                İlk mesajı göndererek sohbeti başlatabilirsin.
+              </AppText>
+            </View>
+          ) : (
+            <FlatList
+              ref={listRef}
+              data={reversed}
+              renderItem={renderMessage}
+              keyExtractor={(item) => item.id}
+              inverted
+              // Android'de sohbet listesi sonsuz buyumesin: pencere sinirli tutulur,
+              // boylece medya mesajlari bellekte birikip kaydirmayi yavaslatmaz.
+              initialNumToRender={14}
+              maxToRenderPerBatch={10}
+              windowSize={11}
+              contentContainerStyle={styles.listContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              scrollEventThrottle={120}
+              onScroll={(event) => {
+                // Ters liste: 0 en güncel mesaj. Kullanıcı geçmişe indikçe
+                // "son mesaja dön" düğmesi görünür; konum zorla değiştirilmez.
+                const away = event.nativeEvent.contentOffset.y > 520;
+                if (away !== awayRef.current) {
+                  awayRef.current = away;
+                  setAwayFromLatest(away);
+                }
+              }}
+              onScrollToIndexFailed={({ index }) => {
+                listRef.current?.scrollToOffset({
+                  offset: Math.max(0, index * 76),
+                  animated: true,
+                });
+              }}
+              onEndReachedThreshold={0.4}
+              viewabilityConfig={viewabilityConfig}
+              onViewableItemsChanged={onViewableItemsChanged}
+              onEndReached={() => {
+                if (messagesQuery.hasNextPage && !messagesQuery.isFetchingNextPage) {
+                  void messagesQuery.fetchNextPage();
+                }
+              }}
+              ListFooterComponent={
+                messagesQuery.isFetchingNextPage ? (
+                  <ActivityIndicator color={theme.colors.primary} style={styles.olderLoader} />
+                ) : undefined
+              }
+            />
+          )}
+        </Pressable>
+
+        {awayFromLatest ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Tekrar dene"
-            onPress={() => void messagesQuery.refetch()}
+            accessibilityLabel="Son mesaja dön"
+            onPress={() => {
+              awayRef.current = false;
+              setAwayFromLatest(false);
+              listRef.current?.scrollToOffset({ offset: 0, animated: true });
+            }}
+            style={({ pressed }) => [
+              styles.jumpLatest,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                opacity: pressed ? 0.7 : 1,
+              },
+            ]}
           >
-            <AppText variant="label" color="primaryDeep">
-              Tekrar dene
-            </AppText>
+            <Ionicons name="arrow-down" size={17} color={theme.colors.primaryDeep} />
           </Pressable>
-        </View>
-      ) : messages.length === 0 ? (
-        <View style={styles.state}>
-          <View style={[styles.stateIcon, { backgroundColor: theme.colors.primarySoft }]}>
-            <Ionicons
-              name="chatbubble-ellipses-outline"
-              size={24}
-              color={theme.colors.primaryDeep}
-            />
-          </View>
-          <AppText variant="bodyStrong" align="center">
-            Sohbeti başlat
-          </AppText>
-          <AppText variant="body" color="textSecondary" align="center">
-            İlk mesajı göndererek sohbeti başlatabilirsin.
-          </AppText>
-        </View>
-      ) : (
-        <FlatList
-          ref={listRef}
-          data={reversed}
-          renderItem={renderMessage}
-          keyExtractor={(item) => item.id}
-          inverted
-          // Android'de sohbet listesi sonsuz buyumesin: pencere sinirli tutulur,
-          // boylece medya mesajlari bellekte birikip kaydirmayi yavaslatmaz.
-          initialNumToRender={14}
-          maxToRenderPerBatch={10}
-          windowSize={11}
-          contentContainerStyle={styles.listContent}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="interactive"
-          scrollEventThrottle={120}
-          onScroll={(event) => {
-            // Ters liste: 0 en güncel mesaj. Kullanıcı geçmişe indikçe
-            // "son mesaja dön" düğmesi görünür; konum zorla değiştirilmez.
-            const away = event.nativeEvent.contentOffset.y > 520;
-            if (away !== awayRef.current) {
-              awayRef.current = away;
-              setAwayFromLatest(away);
-            }
-          }}
-          onScrollToIndexFailed={({ index }) => {
-            listRef.current?.scrollToOffset({
-              offset: Math.max(0, index * 76),
-              animated: true,
-            });
-          }}
-          onEndReachedThreshold={0.4}
-          onEndReached={() => {
-            if (messagesQuery.hasNextPage && !messagesQuery.isFetchingNextPage) {
-              void messagesQuery.fetchNextPage();
-            }
-          }}
-          ListFooterComponent={
-            messagesQuery.isFetchingNextPage ? (
-              <ActivityIndicator color={theme.colors.primary} style={styles.olderLoader} />
-            ) : undefined
-          }
+        ) : null}
+
+        <MediaViewer
+          visible={Boolean(viewer)}
+          media={viewer?.items ?? []}
+          startIndex={viewer?.index ?? 0}
+          onClose={() => setViewer(null)}
+          closeOnBackdropPress
         />
-      )}
-      </Pressable>
 
-      {awayFromLatest ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Son mesaja dön"
-          onPress={() => {
-            awayRef.current = false;
-            setAwayFromLatest(false);
-            listRef.current?.scrollToOffset({ offset: 0, animated: true });
+        <CallPermissionSheet
+          visible={callPermissionKind !== null}
+          kind={callPermissionKind ?? 'audio'}
+          onClose={() => setCallPermissionKind(null)}
+          onProceed={() => {
+            const kind = callPermissionKind;
+            setCallPermissionKind(null);
+            if (kind) {
+              beginCall(kind);
+            }
           }}
-          style={({ pressed }) => [
-            styles.jumpLatest,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
-              opacity: pressed ? 0.7 : 1,
-            },
-          ]}
-        >
-          <Ionicons name="arrow-down" size={17} color={theme.colors.primaryDeep} />
-        </Pressable>
-      ) : null}
+        />
 
-      <MediaViewer
-        visible={Boolean(viewer)}
-        media={viewer?.items ?? []}
-        startIndex={viewer?.index ?? 0}
-        onClose={() => setViewer(null)}
-        closeOnBackdropPress
-      />
-
-      <CallPermissionSheet
-        visible={callPermissionKind !== null}
-        kind={callPermissionKind ?? 'audio'}
-        onClose={() => setCallPermissionKind(null)}
-        onProceed={() => {
-          const kind = callPermissionKind;
-          setCallPermissionKind(null);
-          if (kind) {
-            beginCall(kind);
+        <ActionSheet
+          visible={menuOpen}
+          title="Mesaj"
+          preview={menuCapsPreview}
+          items={
+            menuMessage
+              ? [
+                  { key: 'reply', label: 'Yanıtla', icon: 'arrow-undo-outline' },
+                  // Caps paylaşımı: sahip kartta gizlidir, uzun basınca bu
+                  // satırdan görünür — dokununca profiline gider.
+                  ...((menuMessage.media_meta as { share?: ShareMessagePayload } | null)?.share
+                    ?.type === 'caps' &&
+                  (menuMessage.media_meta as { share?: ShareMessagePayload }).share?.author_username
+                    ? [
+                        {
+                          key: 'caps_owner',
+                          label: `Caps sahibi · ${
+                            (menuMessage.media_meta as { share?: ShareMessagePayload }).share
+                              ?.author_name ??
+                            `@${(menuMessage.media_meta as { share?: ShareMessagePayload }).share?.author_username}`
+                          }`,
+                          icon: 'happy-outline' as const,
+                        },
+                      ]
+                    : []),
+                  // Caps, repost ile karşı tarafın "Caps'lerim" listesine
+                  // düşer. Caps sahibi kullanıcının kendisiyse gizli — kendi
+                  // caps'i zaten onundur (sunucu cannot_repost_own döndürür).
+                  ...(capsEnabled &&
+                  !menuMessage.deleted_at &&
+                  (menuMessage.media_meta as { share?: ShareMessagePayload } | null)?.share
+                    ?.type === 'caps' &&
+                  (menuMessage.media_meta as { share?: ShareMessagePayload }).share?.id &&
+                  (
+                    menuMessage.media_meta as { share?: ShareMessagePayload }
+                  ).share?.author_username?.toLowerCase() !== myUsername
+                    ? [
+                        {
+                          key: 'caps_save',
+                          label: "Caps'lerime ekle",
+                          icon: 'repeat-outline' as const,
+                        },
+                      ]
+                    : []),
+                  ...(menuMessage.kind === 'text' && !menuMessage.deleted_at && menuMessage.is_mine
+                    ? [{ key: 'edit', label: 'Düzenle', icon: 'create-outline' as const }]
+                    : []),
+                  {
+                    key: 'copy',
+                    label: 'Metni kopyala',
+                    icon: 'copy-outline',
+                    disabled: !menuMessage.body,
+                  },
+                  {
+                    key: 'share',
+                    label: 'Paylaş',
+                    icon: 'share-outline',
+                    disabled:
+                      menuMessage.view_once ||
+                      (!menuMessage.body && menuMessage.media.length === 0),
+                  },
+                  ...(menuMessage.is_mine && !menuMessage.deleted_at
+                    ? [
+                        {
+                          key: 'delete',
+                          label: 'Geri al',
+                          icon: 'trash-outline' as const,
+                          destructive: true,
+                        },
+                      ]
+                    : [
+                        {
+                          key: 'report',
+                          label: 'Şikâyet et',
+                          icon: 'flag-outline' as const,
+                          destructive: true,
+                        },
+                        {
+                          key: 'block',
+                          label: 'Kullanıcıyı engelle',
+                          icon: 'ban-outline' as const,
+                          destructive: true,
+                        },
+                      ]),
+                ]
+              : []
           }
-        }}
-      />
-
-      <ActionSheet
-        visible={menuOpen}
-        title="Mesaj"
-        items={
-          menuMessage
-            ? [
-                { key: 'reply', label: 'Yanıtla', icon: 'arrow-undo-outline' },
-                ...(menuMessage.kind === 'text' && !menuMessage.deleted_at && menuMessage.is_mine
-                  ? [{ key: 'edit', label: 'Düzenle', icon: 'create-outline' as const }]
-                  : []),
-                {
-                  key: 'copy',
-                  label: 'Metni kopyala',
-                  icon: 'copy-outline',
-                  disabled: !menuMessage.body,
-                },
-                {
-                  key: 'share',
-                  label: 'Paylaş',
-                  icon: 'share-outline',
-                  disabled: !menuMessage.body && menuMessage.media.length === 0,
-                },
-                ...(menuMessage.is_mine && !menuMessage.deleted_at
-                  ? [
+          onClose={closeMenus}
+          onSelect={(key) => {
+            const message = menuMessage;
+            setMenuOpen(false);
+            setMenuMessage(null);
+            if (!message) {
+              return;
+            }
+            if (key === 'reply') {
+              beginReply(message);
+            } else if (key === 'caps_owner') {
+              const username = (message.media_meta as { share?: ShareMessagePayload } | null)?.share
+                ?.author_username;
+              if (username) {
+                router.push(`/profile/${username}` as never);
+              }
+            } else if (key === 'caps_save') {
+              const capsId = (message.media_meta as { share?: ShareMessagePayload } | null)?.share
+                ?.id;
+              if (capsId) {
+                haptics.tap();
+                capsRepost.mutate(capsId, {
+                  onSuccess: (created) =>
+                    Alert.alert("Caps'lerine eklendi", 'Caps, Caps’lerim listene düştü.', [
+                      { text: 'Tamam' },
                       {
-                        key: 'delete',
-                        label: 'Sil',
-                        icon: 'trash-outline' as const,
-                        destructive: true,
-                      },
-                    ]
-                  : [
-                      {
-                        key: 'report',
-                        label: 'Şikâyet et',
-                        icon: 'flag-outline' as const,
-                        destructive: true,
-                      },
-                      {
-                        key: 'block',
-                        label: 'Kullanıcıyı engelle',
-                        icon: 'ban-outline' as const,
-                        destructive: true,
+                        text: 'Görüntüle',
+                        onPress: () => router.push('/caps/mine' as never),
                       },
                     ]),
-              ]
-            : []
-        }
-        onClose={closeMenus}
-        onSelect={(key) => {
-          const message = menuMessage;
-          setMenuOpen(false);
-          setMenuMessage(null);
-          if (!message) {
-            return;
-          }
-          if (key === 'reply') {
-            beginReply(message);
-          } else if (key === 'edit') {
-            setEditing(message);
-            setDraft(message.body ?? '');
-            inputRef.current?.focus();
-          } else if (key === 'copy') {
-            if (message.body) {
-              void Clipboard.setStringAsync(message.body);
-            }
-          } else if (key === 'share') {
-            void shareContent({
-              message:
-                message.body ??
-                (message.media.length > 0 ? 'Trabzone üzerinden paylaşılan medya' : ''),
-            });
-          } else if (key === 'delete') {
-            Alert.alert('Mesajı sil', 'Bu mesaj silinecek.', [
-              { text: 'Vazgeç', style: 'cancel' },
-              {
-                text: 'Sil',
-                style: 'destructive',
-                onPress: () =>
-                  deleteMessage.mutate(message.id, {
-                    onError: (error) => Alert.alert('Silinemedi', toMessage(error)),
-                  }),
-              },
-            ]);
-          } else if (key === 'report') {
-            setTimeout(
-              () =>
-                openReport({
-                  targetType: 'message',
-                  targetId: message.id,
-                  targetLabel: message.body?.slice(0, 60) ?? 'Mesaj',
-                }),
-              280,
-            );
-          } else if (key === 'block') {
-            Alert.alert(
-              'Kullanıcıyı engelle',
-              `@${message.sender_username} engellenecek. Sohbet geçmişi korunur, yeni mesaj gönderilemez.`,
-              [
+                  onError: (error) => Alert.alert('Eklenemedi', toMessage(error)),
+                });
+              }
+            } else if (key === 'edit') {
+              setEditing(message);
+              setDraft(message.body ?? '');
+              inputRef.current?.focus();
+            } else if (key === 'copy') {
+              if (message.body) {
+                void Clipboard.setStringAsync(message.body);
+              }
+            } else if (key === 'share') {
+              void shareContent({
+                message:
+                  message.body ??
+                  (message.media.length > 0 ? 'Trabzone üzerinden paylaşılan medya' : ''),
+              });
+            } else if (key === 'delete') {
+              Alert.alert('Mesajı geri al', 'Bu mesaj herkesten silinecek.', [
                 { text: 'Vazgeç', style: 'cancel' },
                 {
-                  text: 'Engelle',
+                  text: 'Geri al',
                   style: 'destructive',
                   onPress: () =>
-                    blockUser.mutate(message.sender_id, {
-                      onError: (error) => Alert.alert('Engellenemedi', toMessage(error)),
+                    deleteMessage.mutate(message.id, {
+                      onError: (error) => Alert.alert('Silinemedi', toMessage(error)),
                     }),
                 },
-              ],
-            );
-          }
-        }}
-      />
+              ]);
+            } else if (key === 'report') {
+              setTimeout(
+                () =>
+                  openReport({
+                    targetType: 'message',
+                    targetId: message.id,
+                    targetLabel: message.body?.slice(0, 60) ?? 'Mesaj',
+                  }),
+                280,
+              );
+            } else if (key === 'block') {
+              Alert.alert(
+                'Kullanıcıyı engelle',
+                `@${message.sender_username} engellenecek. Sohbet geçmişi korunur, yeni mesaj gönderilemez.`,
+                [
+                  { text: 'Vazgeç', style: 'cancel' },
+                  {
+                    text: 'Engelle',
+                    style: 'destructive',
+                    onPress: () =>
+                      blockUser.mutate(message.sender_id, {
+                        onError: (error) => Alert.alert('Engellenemedi', toMessage(error)),
+                      }),
+                  },
+                ],
+              );
+            }
+          }}
+        />
 
-      <StoryViewer
-        key={storyView ? `${storyView.group.author_id}-${storyView.index}` : 'closed'}
-        group={storyView?.group ?? null}
-        groups={storyView ? [storyView.group] : undefined}
-        startIndex={storyView?.index ?? 0}
-        onOpenProfile={openStoryProfile}
-        onClose={closeStoryView}
-      />
-    </Screen>
+        <StoryViewer
+          key={storyView ? `${storyView.group.author_id}-${storyView.index}` : 'closed'}
+          group={storyView?.group ?? null}
+          groups={storyView ? [storyView.group] : undefined}
+          startIndex={storyView?.index ?? 0}
+          onOpenProfile={openStoryProfile}
+          onClose={closeStoryView}
+        />
+
+        <CapsQuickPickSheet
+          visible={capsPick}
+          onClose={() => setCapsPick(false)}
+          onPick={sendCaps}
+        />
+      </Screen>
     </VoicePlayerProvider>
+  );
+}
+
+/** Basılı-tut kaydı sırasında atan kırmızı nokta göstergesi. */
+function RecordingPulse() {
+  const { theme } = useTheme();
+  const opacity = useSharedValue(1);
+  useEffect(() => {
+    opacity.value = withRepeat(
+      withSequence(withTiming(0.3, { duration: 420 }), withTiming(1, { duration: 420 })),
+      -1,
+      false,
+    );
+    return () => {
+      opacity.value = 1;
+    };
+  }, [opacity]);
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  return (
+    <Animated.View style={[styles.recordDot, { backgroundColor: theme.colors.danger }, style]} />
   );
 }
 
 /** Kayıt sırasında mikrofon seviyesini gösteren mini eşitlik çubuğu. */
 function RecordingLevelMeter({ metering }: { metering: number | null }) {
   const { theme } = useTheme();
-  const level =
-    metering == null ? 0.35 : Math.max(0.12, Math.min(1, (metering + 60) / 60));
+  const level = metering == null ? 0.35 : Math.max(0.12, Math.min(1, (metering + 60) / 60));
   const heights = [5, 9, 13, 9, 5];
   return (
     <View style={styles.levelMeter}>
@@ -1825,6 +2552,158 @@ function RecordingLevelMeter({ metering }: { metering: number | null }) {
         />
       ))}
     </View>
+  );
+}
+
+/**
+ * Bırakılan sesli mesaj kaydının önizleme çubuğu: çöp, oynat/duraklat,
+ * ilerleme çubuğu ve süre. Gönderme sağdaki ana "gönder" düğmesiyle
+ * yapılır; kayıt artık bırakılır bırakılmaz gönderilmez.
+ */
+function VoiceDraftPreview({
+  recording,
+  onDiscard,
+}: {
+  recording: VoiceRecordingResult;
+  onDiscard: () => void;
+}) {
+  const { theme } = useTheme();
+  const voice = useVoicePlayer();
+  const target = useMemo<VoiceTarget>(
+    () => ({ id: 'voice-draft', uri: recording.uri }),
+    [recording.uri],
+  );
+  const voiceRef = useRef(voice);
+  useEffect(() => {
+    voiceRef.current = voice;
+  });
+
+  const active = voice?.activeId === target.id;
+  const playing = Boolean(active && voice?.playing);
+  const loading = Boolean(active && voice?.loading);
+  const positionSec = active ? (voice?.positionSec ?? 0) : 0;
+  const totalSec =
+    active && (voice?.durationSec ?? 0) > 0
+      ? (voice?.durationSec ?? 0)
+      : recording.durationMs / 1000;
+  const progress = totalSec > 0 ? Math.min(1, positionSec / totalSec) : 0;
+
+  // Önizleme kapanırken (sil/gönder) çalmakta olan taslağı duraklat.
+  useEffect(
+    () => () => {
+      const current = voiceRef.current;
+      if (current?.activeId === target.id && current.playing) {
+        current.toggle(target);
+      }
+    },
+    [target],
+  );
+
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Sesli mesajı sil"
+        onPress={onDiscard}
+        style={({ pressed }) => [styles.draftBtn, { opacity: pressed ? 0.6 : 1 }]}
+      >
+        <Ionicons name="trash-outline" size={19} color={theme.colors.danger} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={playing ? 'Duraklat' : 'Kaydı dinle'}
+        disabled={!voice}
+        onPress={() => voice?.toggle(target)}
+        style={({ pressed }) => [styles.draftBtn, { opacity: pressed ? 0.6 : 1 }]}
+      >
+        {loading ? (
+          <ActivityIndicator size="small" color={theme.colors.primary} />
+        ) : (
+          <Ionicons
+            name={playing ? 'pause' : 'play'}
+            size={20}
+            color={theme.colors.primary}
+            style={playing ? undefined : { marginLeft: 2 }}
+          />
+        )}
+      </Pressable>
+      <View style={[styles.draftTrack, { backgroundColor: theme.colors.surfaceMuted }]}>
+        <View
+          style={[
+            styles.draftFill,
+            { width: `${progress * 100}%`, backgroundColor: theme.colors.primary },
+          ]}
+        />
+      </View>
+      <AppText variant="caption" color="textSecondary" style={styles.draftTime}>
+        {formatAudioDuration(positionSec > 0 ? positionSec : totalSec)}
+      </AppText>
+    </>
+  );
+}
+
+/**
+ * WhatsApp deseni: mesaj satırını sağa kaydırınca yanıtla. Satır parmağı
+ * izler, eşik geçilince bir kez `onReply` ateşlenir ve satır yay ile
+ * yerine döner; dikey kaydırma liste kaydırmasına bırakılır.
+ */
+function SwipeReplyRow({ onReply, children }: { onReply: () => void; children: ReactNode }) {
+  const { theme } = useTheme();
+  const tx = useSharedValue(0);
+  const triggered = useSharedValue(false);
+
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        // Yalnızca sağa kaydırma aktive olur; dikey hareket FlatList'e kalır.
+        .activeOffsetX(12)
+        .failOffsetY([-8, 8])
+        .onBegin(() => {
+          triggered.set(false);
+        })
+        .onUpdate((event) => {
+          const x = Math.max(0, event.translationX);
+          tx.set(Math.min(x * REPLY_SWIPE_DAMP, REPLY_SWIPE_SHIFT_MAX));
+          if (!triggered.get() && x >= REPLY_SWIPE_X) {
+            triggered.set(true);
+            runOnJS(onReply)();
+          }
+        })
+        .onFinalize(() => {
+          tx.set(withSpring(0, { damping: 18, stiffness: 280 }));
+        }),
+    [onReply, triggered, tx],
+  );
+
+  const rowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: tx.value }],
+  }));
+
+  const iconStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(tx.value, [0, REPLY_SWIPE_SHIFT_MAX * 0.6], [0, 1], Extrapolation.CLAMP),
+    transform: [
+      {
+        scale: interpolate(
+          tx.value,
+          [0, REPLY_SWIPE_SHIFT_MAX * 0.9],
+          [0.4, 1],
+          Extrapolation.CLAMP,
+        ),
+      },
+    ],
+  }));
+
+  return (
+    <GestureDetector gesture={pan}>
+      <View collapsable={false}>
+        <Animated.View
+          style={[styles.replySwipeIcon, { backgroundColor: theme.colors.primary }, iconStyle]}
+        >
+          <Ionicons name="arrow-undo" size={15} color="#FFFFFF" />
+        </Animated.View>
+        <Animated.View style={rowStyle}>{children}</Animated.View>
+      </View>
+    </GestureDetector>
   );
 }
 
@@ -1886,14 +2765,23 @@ function bubbleMediaEstimate(single: boolean, windowWidth: number): number {
 
 /** Medya ve geçerli paylaşım kartları balonsuz (şeffaf kenarlı) çizilir; ses hariç. */
 function hasVisualMedia(message: ChatMessage): boolean {
-  if (message.deleted_at || message.kind === 'audio') {
+  if (message.deleted_at || message.kind === 'audio' || message.view_once) {
     return false;
   }
   if (message.kind === 'share') {
-    const share = ((message.media_meta ?? {}) as {
-      share?: { id?: string; type?: string };
-    }).share;
-    return Boolean(share?.id && (share.type === 'post' || share.type === 'reel'));
+    const share = (
+      (message.media_meta ?? {}) as {
+        share?: { id?: string; type?: string };
+      }
+    ).share;
+    return Boolean(
+      share?.id &&
+      (share.type === 'post' ||
+        share.type === 'reel' ||
+        share.type === 'listing' ||
+        share.type === 'marketplace_listing' ||
+        share.type === 'caps'),
+    );
   }
   return message.media.length > 0 || Boolean(message.media_path);
 }
@@ -1929,17 +2817,27 @@ type ShareMessagePayload = {
  */
 function ShareMessageCard({
   message,
+  active,
   onLongPress,
 }: {
   message: ChatMessage;
+  active?: boolean;
   onLongPress?: () => void;
 }) {
   const { theme } = useTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { width: windowWidth } = useWindowDimensions();
   const share = ((message.media_meta ?? {}) as { share?: ShareMessagePayload }).share;
 
-  if (!share?.id || (share.type !== 'post' && share.type !== 'reel')) {
+  if (
+    !share?.id ||
+    (share.type !== 'post' &&
+      share.type !== 'reel' &&
+      share.type !== 'listing' &&
+      share.type !== 'marketplace_listing' &&
+      share.type !== 'caps')
+  ) {
     return message.body ? (
       <AppText variant="body" style={styles.bubbleText}>
         {message.body}
@@ -1947,28 +2845,66 @@ function ShareMessageCard({
     ) : null;
   }
 
-  const open = () =>
+  const open = () => {
+    Keyboard.dismiss();
     router.push(
-      (share.type === 'reel' ? `/reel/${share.id}` : `/post/${share.id}`) as never,
+      (share.type === 'reel'
+        ? `/reel/${share.id}`
+        : share.type === 'listing'
+          ? `/marketplace/real-estate/${share.id}`
+          : share.type === 'marketplace_listing'
+            ? `/marketplace/${share.id}`
+            : share.type === 'caps'
+              ? `/caps/${share.id}`
+              : `/post/${share.id}`) as never,
     );
+  };
 
-  const mediaW = Math.min(300, Math.max(200, Math.round(windowWidth * 0.62)));
+  // Caps kartına basılır basılmaz detayı önden getir: itme animasyonu
+  // sırasında ekran yükleme beklemesiz mount olur — titreme azalır.
+  const warm = () => {
+    if (share.type !== 'caps' || !share.id) {
+      return;
+    }
+    const postId = share.id;
+    void queryClient.prefetchQuery({
+      queryKey: capsQueryKeys.detail(postId),
+      queryFn: async () => unwrap(await fetchCapsPost(postId)),
+      staleTime: 30_000,
+    });
+  };
+
+  // Caps'ler WhatsApp paylaşım penceresi gibi küçük gösterilir; diğer
+  // içerikler daha geniş kartta kalır.
+  const mediaW =
+    share.type === 'caps'
+      ? Math.min(148, Math.max(112, Math.round(windowWidth * 0.34)))
+      : Math.min(300, Math.max(200, Math.round(windowWidth * 0.62)));
   // Video paylaşımları sohbet videolarıyla aynı dikdörtgen oranı kullanır
   // (16:9); kapak görseli cover ile kırpılır. Görsel gönderiler kendi
-  // oranını korur.
-  const ratio = share.is_video
-    ? 16 / 9
-    : typeof share.ratio === 'number' && share.ratio > 0
-      ? share.ratio
-      : 1.25;
-  const mediaH = share.image_url ? Math.round(mediaW / ratio) : 190;
+  // oranını korur. Caps videosu ise hafif dikey pencerede oynar (en çok 4:5).
+  const realRatio = typeof share.ratio === 'number' && share.ratio > 0 ? share.ratio : null;
+  const ratio =
+    share.type === 'caps' && share.is_video
+      ? Math.min(realRatio ?? 4 / 5, 4 / 5)
+      : share.is_video
+        ? 16 / 9
+        : (realRatio ?? 1.25);
+  const mediaH = share.image_url
+    ? Math.min(share.type === 'caps' ? 170 : 9999, Math.round(mediaW / ratio))
+    : 190;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${share.kind_label ?? 'İçerik'} aç`}
-      onPress={open}
-      onLongPress={onLongPress}
+      onPress={
+        share.type === 'caps' || (share.media_type === 'video' && share.media_url)
+          ? undefined
+          : open
+      }
+      onPressIn={warm}
+      onLongPress={share.media_type === 'video' && share.media_url ? undefined : onLongPress}
       delayLongPress={350}
       style={({ pressed }) => [styles.shareWrap, { opacity: pressed ? 0.85 : 1 }]}
     >
@@ -1978,7 +2914,16 @@ function ShareMessageCard({
           { width: mediaW, height: mediaH, backgroundColor: theme.colors.surfaceMuted },
         ]}
       >
-        {share.image_url ? (
+        {share.type === 'caps' && share.media_type === 'video' && share.media_url ? (
+          <CapsVideo
+            uri={share.media_url}
+            posterUri={share.image_url}
+            active={active ?? false}
+            onLongPress={onLongPress}
+            hideRestBadge
+            style={StyleSheet.absoluteFill}
+          />
+        ) : share.image_url ? (
           <AppImage
             source={{ uri: share.image_url }}
             style={StyleSheet.absoluteFill}
@@ -1987,42 +2932,56 @@ function ShareMessageCard({
         ) : (
           <View style={styles.shareMediaFallback}>
             <Ionicons
-              name={share.type === 'reel' ? 'videocam-outline' : 'document-text-outline'}
+              name={
+                share.type === 'reel'
+                  ? 'videocam-outline'
+                  : share.type === 'listing'
+                    ? 'home-outline'
+                    : share.type === 'marketplace_listing'
+                      ? 'pricetag-outline'
+                      : share.type === 'caps'
+                        ? 'happy-outline'
+                        : 'document-text-outline'
+              }
               size={30}
               color={theme.colors.textTertiary}
             />
           </View>
         )}
-        {share.is_video ? (
+        {share.is_video && share.type !== 'caps' ? (
           <View style={styles.sharePlay} pointerEvents="none">
             <Ionicons name="play" size={22} color="#FFFFFF" />
           </View>
         ) : null}
       </View>
-      <View style={[styles.shareInfo, { width: mediaW }]}>
-        <Avatar
-          uri={share.avatar_url ?? undefined}
-          name={share.author_name ?? share.author_username ?? share.subtitle ?? ''}
-          size={26}
-        />
-        <View style={styles.shareInfoText}>
-          {share.kind_label ? (
-            <AppText variant="caption" color="primaryDeep">
-              {share.kind_label}
-            </AppText>
-          ) : null}
-          {share.title ? (
-            <AppText variant="label" color="text" numberOfLines={1}>
-              {share.title}
-            </AppText>
-          ) : null}
-          {share.subtitle ? (
-            <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-              {share.subtitle}
-            </AppText>
-          ) : null}
+      {/* Caps sahibi kartta gösterilmez — normal medya mesajı gibi yalnız
+          görsel düşer; sahip uzun basma menüsünden görünür/açılır. */}
+      {share.type === 'caps' ? null : (
+        <View style={[styles.shareInfo, { width: mediaW }]}>
+          <Avatar
+            uri={share.avatar_url ?? undefined}
+            name={share.author_name ?? share.author_username ?? share.subtitle ?? ''}
+            size={26}
+          />
+          <View style={styles.shareInfoText}>
+            {share.kind_label ? (
+              <AppText variant="caption" color="primaryDeep">
+                {share.kind_label}
+              </AppText>
+            ) : null}
+            {share.title ? (
+              <AppText variant="label" color="text" numberOfLines={1}>
+                {share.title}
+              </AppText>
+            ) : null}
+            {share.subtitle ? (
+              <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+                {share.subtitle}
+              </AppText>
+            ) : null}
+          </View>
         </View>
-      </View>
+      )}
     </Pressable>
   );
 }
@@ -2065,12 +3024,13 @@ function StoryReplyBubble({
 
   const isUnavailable = !isLoading && status && status.is_active === false;
 
-  const uri = story.media_path && !isUnavailable
-    ? publicMediaUrl(
-        (story.media_bucket as 'stories' | 'posts' | 'reels' | null) ?? 'stories',
-        story.media_path,
-      )
-    : null;
+  const uri =
+    story.media_path && !isUnavailable
+      ? publicMediaUrl(
+          (story.media_bucket as 'stories' | 'posts' | 'reels' | null) ?? 'stories',
+          story.media_path,
+        )
+      : null;
   const isVideo = story.media_type === 'video';
   // Balon içeriğe göre daraldığı için kart genişliği ekrandan hesaplanır;
   // aksi halde kısa yanıtlarda kart ince bir sütuna çöker.
@@ -2101,7 +3061,11 @@ function StoryReplyBubble({
           style={[
             styles.storyReplyThumb,
             {
-              borderColor: isUnavailable ? (light ? 'rgba(255,255,255,0.35)' : theme.colors.border) : accentColor,
+              borderColor: isUnavailable
+                ? light
+                  ? 'rgba(255,255,255,0.35)'
+                  : theme.colors.border
+                : accentColor,
               backgroundColor: 'rgba(0,0,0,0.2)',
             },
           ]}
@@ -2113,11 +3077,7 @@ function StoryReplyBubble({
               <Ionicons name="play" size={12} color="#FFFFFF" />
             </View>
           ) : uri ? (
-            <AppImage
-              source={{ uri }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-            />
+            <AppImage source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
           ) : (
             <Ionicons name="image-outline" size={16} color={mutedIcon} />
           )}
@@ -2136,9 +3096,7 @@ function StoryReplyBubble({
             </AppText>
           </View>
           <AppText variant="caption" color={subColor} numberOfLines={2}>
-            {isUnavailable
-              ? 'Artık mevcut değil'
-              : (message.is_mine ? 'Yanıtladın' : 'Yanıt verdi')}
+            {isUnavailable ? 'Artık mevcut değil' : message.is_mine ? 'Yanıtladın' : 'Yanıt verdi'}
           </AppText>
         </View>
       </Pressable>
@@ -2155,8 +3113,90 @@ function StoryReplyBubble({
 /** Paylaşım/dosya sistemi için güvenli dosya adı (uzantı korunur). */
 function safeFileName(name: string | null, fallbackId: string): string {
   const base = (name ?? '').split(/[\\/]/).pop() ?? '';
-  const clean = base.replace(/[^\w.\- ]/g, '_').slice(0, 80).trim();
+  const clean = base
+    .replace(/[^\w.\- ]/g, '_')
+    .slice(0, 80)
+    .trim();
   return clean || `dosya-${fallbackId.slice(0, 8)}`;
+}
+
+/**
+ * Tek görüntülük medya balonu — WhatsApp "1" rozetli satır.
+ * Gönderende "Tek görüntüleme"/"Açıldı", alıcıda açılmamışsa dokunulabilir
+ * "Açmak için dokun", açıldıktan sonra her iki tarafta da soluk "Açıldı".
+ */
+function ViewOnceBubble({
+  message,
+  busy,
+  onOpen,
+  onLongPress,
+}: {
+  message: ChatMessage;
+  busy?: boolean;
+  onOpen?: () => void;
+  onLongPress?: () => void;
+}) {
+  const { theme } = useTheme();
+  const opened = Boolean(message.viewed_at);
+  const mine = message.is_mine;
+  const label = message.kind === 'video' ? 'Video' : 'Fotoğraf';
+  const state = opened
+    ? 'Açıldı'
+    : mine
+      ? message.delivery_status === 'sending'
+        ? 'Gönderiliyor…'
+        : 'Tek görüntüleme'
+      : 'Açmak için dokun';
+  const dimmed = opened || mine;
+  const tappable = !mine && !opened && !busy;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Tek görüntülük ${label.toLocaleLowerCase('tr')} — ${state}`}
+      disabled={!tappable}
+      onPress={onOpen}
+      onLongPress={onLongPress}
+      delayLongPress={260}
+      style={({ pressed }) => [styles.voRow, { opacity: dimmed ? 0.62 : pressed ? 0.75 : 1 }]}
+    >
+      <View
+        style={[
+          styles.voCircle,
+          {
+            borderColor: dimmed ? theme.colors.textTertiary : theme.colors.primary,
+            backgroundColor: opened
+              ? 'transparent'
+              : dimmed
+                ? theme.colors.surfaceMuted
+                : theme.colors.primary,
+          },
+        ]}
+      >
+        {busy ? (
+          <ActivityIndicator size="small" color="#FFFFFF" />
+        ) : opened ? (
+          <Ionicons name="checkmark" size={15} color={theme.colors.textTertiary} />
+        ) : (
+          <AppText
+            variant="caption"
+            color={mine ? 'textSecondary' : 'onPrimary'}
+            style={{ fontWeight: '800' }}
+          >
+            1
+          </AppText>
+        )}
+      </View>
+      <View style={styles.voTexts}>
+        <AppText variant="bodyStrong" numberOfLines={1}>
+          {label}
+        </AppText>
+        <AppText variant="caption" color="textTertiary" numberOfLines={1}>
+          {state}
+        </AppText>
+      </View>
+    </Pressable>
+  );
 }
 
 function MessageMedia({
@@ -2251,11 +3291,7 @@ function MessageMedia({
               ]}
             >
               <View style={[styles.fileIcon, { backgroundColor: theme.colors.primarySoft }]}>
-                <Ionicons
-                  name="document-outline"
-                  size={17}
-                  color={theme.colors.primaryDeep}
-                />
+                <Ionicons name="document-outline" size={17} color={theme.colors.primaryDeep} />
               </View>
               <View style={styles.fileText}>
                 <AppText variant="caption" color="text" numberOfLines={1}>
@@ -2267,11 +3303,7 @@ function MessageMedia({
                   </AppText>
                 ) : null}
               </View>
-              <Ionicons
-                name="chevron-forward"
-                size={14}
-                color={theme.colors.textTertiary}
-              />
+              <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
             </Pressable>
           );
         })}
@@ -2385,6 +3417,42 @@ const styles = StyleSheet.create({
   listContent: { paddingHorizontal: 16, paddingVertical: 12, gap: 4 },
   dayRow: { alignItems: 'center', paddingVertical: 10 },
   dayPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  systemRow: { alignItems: 'center', paddingVertical: 4 },
+  systemPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: '88%',
+  },
+  viewOnceToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+  },
+  viewOnceDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1.6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 170, paddingVertical: 2 },
+  voCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1.6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voTexts: { flex: 1, gap: 1 },
   senderLabel: { marginLeft: 42, marginBottom: 2 },
   senderRow: {
     flexDirection: 'row',
@@ -2396,6 +3464,17 @@ const styles = StyleSheet.create({
   headerTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   headerTitle: { flexShrink: 1 },
   bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, marginVertical: 2 },
+  replySwipeIcon: {
+    position: 'absolute',
+    left: 12,
+    top: '50%',
+    marginTop: -14,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   rowMine: { justifyContent: 'flex-end' },
   rowOther: { justifyContent: 'flex-start' },
   bubble: { maxWidth: '78%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, gap: 4 },
@@ -2417,6 +3496,7 @@ const styles = StyleSheet.create({
   },
   shareInfo: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 2 },
   shareInfoText: { flex: 1, gap: 1 },
+  menuCapsPreview: { borderRadius: 16, overflow: 'hidden' },
   storyReplyCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2585,24 +3665,43 @@ const styles = StyleSheet.create({
   },
   uploadFill: { height: 2.5, borderRadius: 2 },
   replyBar: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 8, borderRadius: 12 },
+  replyThumbWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  replyThumb: { width: 34, height: 34 },
+  replyThumbPlay: {
+    position: 'absolute',
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   replyText: { flex: 1, gap: 1 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
-  recordBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderRadius: 24,
-    paddingHorizontal: 6,
-    paddingVertical: 5,
-  },
-  recordInfo: {
-    flex: 1,
+  recordOverlay: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 8,
+  },
+  recordHint: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 2,
   },
   recordDot: { width: 8, height: 8, borderRadius: 4 },
+  draftBtn: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
+  draftTrack: { flex: 1, height: 4, borderRadius: 2, overflow: 'hidden' },
+  draftFill: { height: 4, borderRadius: 2 },
+  draftTime: { fontVariant: ['tabular-nums'] },
   levelMeter: { flexDirection: 'row', alignItems: 'flex-end', gap: 2, height: 14 },
   levelBar: { width: 3, borderRadius: 1.5 },
   attach: { width: 34, height: 40, alignItems: 'center', justifyContent: 'center' },
@@ -2614,6 +3713,9 @@ const styles = StyleSheet.create({
     minHeight: 42,
   },
   input: { fontSize: 15, maxHeight: 110, paddingTop: 9, paddingBottom: 9 },
+  inputRow: { flexDirection: 'row', alignItems: 'flex-end' },
+  inputFlex: { flex: 1 },
+  inputAction: { paddingLeft: 8, paddingRight: 2, paddingVertical: 10 },
   send: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   /**
    * Yazıyor göstergesi için ayrılan satır. İçerik boşken de yer kaplar;

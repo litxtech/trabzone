@@ -12,6 +12,7 @@ import {
 
 import { AppText, Avatar, Screen, ScreenHeader } from '@/components/ui';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 import {
   useCancelFriendRequest,
   useFriendRequests,
@@ -123,6 +124,7 @@ export default function ConnectionsScreen() {
             {item.is_founder ? (
               <FounderBadge size={14} username={item.username ?? ''} displayName={name} />
             ) : null}
+            {item.is_supporter ? <SupporterBadge size={14} /> : null}
           </View>
           <AppText variant="caption" color="textSecondary" numberOfLines={1}>
             {item.username ? `@${item.username}` : ''}
@@ -197,6 +199,7 @@ export default function ConnectionsScreen() {
             {item.is_verified ? (
               <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
             ) : null}
+            {item.is_supporter ? <SupporterBadge size={14} /> : null}
           </View>
           <AppText variant="caption" color="textSecondary" numberOfLines={1}>
             @{item.username}

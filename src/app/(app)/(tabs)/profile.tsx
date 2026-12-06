@@ -2,8 +2,14 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
-import { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Pressable,
+  StyleSheet,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 
 import { AppText, Avatar, Card, IconButton, Screen, Skeleton, QuickRefreshControl, StaffBadge } from '@/components/ui';
 import {
@@ -25,14 +31,24 @@ import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { useSubscriptionStore } from '@/features/subscription/subscription-store';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 import { AccountSwitcherSheet } from '@/features/accounts/components/AccountSwitcherSheet';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 
 export default function ProfileScreen() {
+  return (
+    <FeatureGate feature="tab.profile" title="Profil">
+      <ProfileScreenInner />
+    </FeatureGate>
+  );
+}
+
+function ProfileScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const { open: openDrawer } = useDrawer();
@@ -64,6 +80,26 @@ export default function ProfileScreen() {
   }, []);
   const closeViewer = useCallback(() => setViewer(null), []);
 
+  // Sayfa tek ScrollView'da akar; sekmelerin kendi kaydırması yok. Sona
+  // yaklaşıldığında sayaç artar — Check-in sekmesi bir sonraki sayfayı
+  // ister (6'şar grup, aşağı indikçe yüklenir).
+  const [tabsBottomSignal, setTabsBottomSignal] = useState(0);
+  const tabsBottomAt = useRef(0);
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const now = Date.now();
+      if (
+        contentOffset.y + layoutMeasurement.height >= contentSize.height - 480 &&
+        now - tabsBottomAt.current > 800
+      ) {
+        tabsBottomAt.current = now;
+        setTabsBottomSignal((tick) => tick + 1);
+      }
+    },
+    [],
+  );
+
   const shareProfile = useCallback(async () => {
     if (!profile) {
       return;
@@ -80,6 +116,8 @@ export default function ProfileScreen() {
     <Screen
       edges={['top', 'left', 'right']}
       scroll
+      onScroll={handleScroll}
+      scrollEventThrottle={160}
       // Yüzen tab kapsülü içerik üstünde durur; son satırlar altında kalmasın.
       contentContainerStyle={{ paddingBottom: theme.layout.tabBarOverlay + 20 }}
       refreshControl={
@@ -100,8 +138,8 @@ export default function ProfileScreen() {
         />
         <AppText variant="h3">Profilim</AppText>
         <IconButton
-          name="settings-outline"
-          accessibilityLabel="Ayarları aç"
+          name="menu-outline"
+          accessibilityLabel="Menüyü aç"
           size={21}
           onPress={() => openDrawer('profile')}
         />
@@ -237,6 +275,7 @@ export default function ProfileScreen() {
                   member={{ number: profile.founder_number, joinedAt: profile.founder_joined_at }}
                 />
               ) : null}
+              {profile.is_supporter ? <SupporterBadge size={17} /> : null}
             </View>
             <AppText variant="body" color="textSecondary">
               @{profile.username}
@@ -349,6 +388,7 @@ export default function ProfileScreen() {
             username={profile.username}
             userId={profile.id}
             isOwner
+            bottomSignal={tabsBottomSignal}
           />
         </>
       )}

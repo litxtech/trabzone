@@ -21,8 +21,8 @@ const VISIBILITY_OPTIONS = [
   },
   {
     value: 'followers',
-    label: 'Takipçilerim',
-    hint: 'Yalnızca seni takip edenler biyografini ve gönderilerini görür.',
+    label: 'Bağlantılarım',
+    hint: 'Yalnızca bağlantıların biyografini ve gönderilerini görür.',
   },
   {
     value: 'private',
@@ -41,8 +41,8 @@ const MENTION_OPTIONS = [
   { value: 'everyone', label: 'Herkes', hint: 'Tüm üyeler seni @ ile etiketleyebilir.' },
   {
     value: 'following',
-    label: 'Takip ettiklerim',
-    hint: 'Yalnızca takip ettiğin kişiler seni etiketleyebilir.',
+    label: 'Bağlantı kurduklarım',
+    hint: 'Yalnızca bağlantı kurduğun kişiler seni etiketleyebilir.',
   },
   { value: 'nobody', label: 'Kimse', hint: 'Kimse seni içeriklerinde etiketleyemez.' },
 ] as const;

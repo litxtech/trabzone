@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import { ActionSheet, AppText, Badge, Button, Card, IconButton, Screen, TextField } from '@/components/ui';
+import { ActionSheet, AppText, Badge, Button, IconButton, Screen, TextField } from '@/components/ui';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatRelativeTr } from '@/utils/date';
 import { useRouter } from '@/utils/router';
@@ -14,6 +14,7 @@ import {
   usePollsCanManage,
 } from '@/features/polls/hooks/use-polls';
 import type { Poll, PollState } from '@/features/polls/types';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const STATE_META: Record<PollState, { label: string; tone: 'primary' | 'warning' | 'success' | 'danger' | 'neutral' }> = {
   draft: { label: 'Taslak', tone: 'neutral' },
@@ -56,6 +57,14 @@ const EMPTY_FORM: CreateForm = {
 };
 
 export default function PollAdminSettingsScreen() {
+  return (
+    <FeatureGate feature="module.polls" title="Anketler">
+      <PollAdminSettingsScreenInner />
+    </FeatureGate>
+  );
+}
+
+function PollAdminSettingsScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const canManage = usePollsCanManage();
@@ -246,7 +255,7 @@ export default function PollAdminSettingsScreen() {
                   backgroundColor: form.closeKey === opt.key ? theme.colors.primarySoft : theme.colors.surface,
                 }]}
               >
-                <AppText variant="label" color={form.closeKey === opt.key ? 'primary' : 'textPrimary'}>
+                <AppText variant="label" color={form.closeKey === opt.key ? 'primary' : 'text'}>
                   {opt.label}
                 </AppText>
               </Pressable>
@@ -264,7 +273,7 @@ export default function PollAdminSettingsScreen() {
                   backgroundColor: form.visibility === opt.key ? theme.colors.primarySoft : theme.colors.surface,
                 }]}
               >
-                <AppText variant="label" color={form.visibility === opt.key ? 'primary' : 'textPrimary'}>
+                <AppText variant="label" color={form.visibility === opt.key ? 'primary' : 'text'}>
                   {opt.label}
                 </AppText>
               </Pressable>

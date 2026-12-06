@@ -86,7 +86,7 @@ export default function BlockedUsersScreen() {
         </View>
         <AppText variant="caption" color="textSecondary" style={styles.flex}>
           Engellediğin kişiler profiline, gönderilerine, yorumlarına ve hikâyelerine hiçbir
-          koşulda erişemez. Seni arayamaz, mesaj gönderemez, takip edemez ve seni aramalarda
+          koşulda erişemez. Seni arayamaz, mesaj gönderemez, bağlantı kuramaz ve seni aramalarda
           bulamaz. Sohbet geçmişin yalnızca sende kalır.
         </AppText>
       </Card>

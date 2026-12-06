@@ -27,6 +27,7 @@ import {
 import { RideEmptyState, RideSection, StatusPill } from '@/features/ride/components/RideBits';
 import { RideHeader } from '@/features/ride/components/RideHeader';
 import { RideMapPreview } from '@/features/ride/components/RideMapPreview';
+import { RideReviewsSheet } from '@/features/ride/components/RideReviewsSheet';
 import { RouteTimeline } from '@/features/ride/components/RouteTimeline';
 import {
   useAlightPassenger,
@@ -73,6 +74,12 @@ const DISPUTE_LABEL: Record<DisputeCategory, string> = {
   other: 'Diğer',
 };
 
+const REVIEW_CATEGORIES = [
+  { key: 'safety', label: 'Güvenlik' },
+  { key: 'punctuality', label: 'Dakiklik' },
+  { key: 'communication', label: 'İletişim' },
+] as const;
+
 export default function RideTripDetailScreen() {
   const { theme } = useTheme();
   const router = useRouter();
@@ -107,6 +114,8 @@ export default function RideTripDetailScreen() {
   const [broadcasting, setBroadcasting] = useState(false);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
+  const [catRatings, setCatRatings] = useState<Record<string, number>>({});
+  const [reviewsOpen, setReviewsOpen] = useState(false);
   const [disputeOpen, setDisputeOpen] = useState(false);
   const [disputeCategory, setDisputeCategory] = useState<DisputeCategory>('other');
   const [disputeText, setDisputeText] = useState('');
@@ -430,6 +439,19 @@ export default function RideTripDetailScreen() {
                   </AppText>
                 </View>
               ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${partnerName} değerlendirmelerini gör`}
+                onPress={() => setReviewsOpen(true)}
+                hitSlop={4}
+                style={({ pressed }) => [styles.reviewsLink, { opacity: pressed ? 0.7 : 1 }]}
+              >
+                <Ionicons name="star" size={12} color={theme.colors.warning} />
+                <AppText variant="caption" color="primary" style={styles.reviewsLinkText}>
+                  Değerlendirmeleri gör
+                </AppText>
+                <Ionicons name="chevron-forward" size={11} color={theme.colors.primary} />
+              </Pressable>
             </View>
           </Pressable>
           <Pressable
@@ -952,6 +974,38 @@ export default function RideTripDetailScreen() {
                 </Pressable>
               ))}
             </View>
+            <View style={styles.catRows}>
+              {REVIEW_CATEGORIES.map((cat) => (
+                <View key={cat.key} style={styles.catRow}>
+                  <AppText variant="caption" color="textSecondary" style={styles.catLabel}>
+                    {cat.label}
+                  </AppText>
+                  <View style={styles.catStars}>
+                    {[1, 2, 3, 4, 5].map((value) => (
+                      <Pressable
+                        key={value}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${cat.label} ${value} yıldız`}
+                        onPress={() =>
+                          setCatRatings((prev) => ({ ...prev, [cat.key]: value }))
+                        }
+                        hitSlop={3}
+                      >
+                        <Ionicons
+                          name={value <= (catRatings[cat.key] ?? 0) ? 'star' : 'star-outline'}
+                          size={17}
+                          color={
+                            value <= (catRatings[cat.key] ?? 0)
+                              ? theme.colors.warning
+                              : theme.colors.textTertiary
+                          }
+                        />
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </View>
             <TextInput
               value={comment}
               onChangeText={setComment}
@@ -977,6 +1031,7 @@ export default function RideTripDetailScreen() {
                     reservationId: reservation.id,
                     rating,
                     comment: comment.trim() || null,
+                    categories: catRatings,
                   },
                   {
                     onSuccess: () => setNotice('Değerlendirmen kaydedildi.'),
@@ -1078,6 +1133,13 @@ export default function RideTripDetailScreen() {
           onIndexChange={setViewerIndex}
         />
       ) : null}
+
+      <RideReviewsSheet
+        userId={partnerId}
+        subjectName={partnerName}
+        visible={reviewsOpen}
+        onClose={() => setReviewsOpen(false)}
+      />
     </Screen>
   );
 }
@@ -1160,4 +1222,10 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   stars: { flexDirection: 'row', gap: 8, alignSelf: 'center' },
+  catRows: { gap: 8 },
+  catRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  catLabel: { fontWeight: '600' },
+  catStars: { flexDirection: 'row', gap: 3 },
+  reviewsLink: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
+  reviewsLinkText: { fontWeight: '600' },
 });

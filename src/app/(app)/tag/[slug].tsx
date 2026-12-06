@@ -75,7 +75,7 @@ export default function TagScreen() {
             {tag?.display ?? slug}
           </AppText>
           <AppText variant="caption" color="textTertiary">
-            {tag ? `${tag.post_count} gönderi · ${tag.follower_count} takipçi` : ' '}
+            {tag ? `${tag.post_count} gönderi · ${tag.follower_count} bağlantı` : ' '}
           </AppText>
         </View>
         {tag ? (

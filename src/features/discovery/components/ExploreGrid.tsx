@@ -2,7 +2,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsFocused } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -31,14 +30,6 @@ const BIG_TILE_EVERY = 8;
 const BIG_TILE_AT = 3;
 /** Komşu hücrelerin arasında kalan görsel boşluk (px). */
 const GRID_GAP = 4;
-/**
- * Aynı anda oynayan ızgara videosu üst sınırı: görünür her video hücresi
- * sessiz oynasa da oyuncu başına decode+bellek maliyeti var; ekranda tipik
- * olarak görünen hücre sayısına yakın, düşük bir tavan yeterlidir.
- */
-const MAX_AUTOPLAY_TILES = 6;
-/** Izgara önizlemesi bitince iki tur daha oynatılmaz: 2 tekrar sonra son karede durur. */
-const MAX_PREVIEW_LOOPS = 2;
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
@@ -61,7 +52,7 @@ export type ExploreGridProps = {
   listRef?: React.Ref<FlashListRef<FeedPost>>;
   /**
    * Üstte bir katman varken (tam ekran görüntüleyici, kişi overlay'i)
-   * ızgara videoları duraklatılır — görünmeyen oynatma masrafı yazılmaz.
+   * görünürlük/izlenme sayacı durur — arkada kalan hücreler sayılmaz.
    */
   playbackSuspended?: boolean;
 };
@@ -74,90 +65,15 @@ function visualMediaCount(post: FeedPost): number {
   return post.media.reduce((count, item) => count + (isVisualMedia(item) ? 1 : 0), 0);
 }
 
-/**
- * Izgara video yüzeyi — `active` iken sessiz oynar ve MAX_PREVIEW_LOOPS
- * tur sonunda son karede durur (Instagram keşfetindeki önizleme davranışı);
- * değilken duraklatılmış ilk kare gibi bekler. Kapaksız videolarda ilk
- * kareyi göstermek için de kullanılır. Yüzey ilk kare dekode edilene dek
- * görünmez tutulur: ExoPlayer'ın siyah shutter'ı yükleme boyunca komşu
- * hücreler arasında siyah çizgi/blok gibi görünürdü; posteri olan hücrede
- * posterin üstüne yumuşak geçiş sağlar.
- */
-function GridVideoFrame({
-  uri,
-  active,
-  onError,
-}: {
-  uri: string;
-  active: boolean;
-  onError?: () => void;
-}) {
-  const player = useVideoPlayer(uri, (instance) => {
-    instance.muted = true;
-    instance.bufferOptions = perf.reelBuffer;
-  });
-  const loopsDone = useRef(0);
-  const [frameReady, setFrameReady] = useState(() => player.status === 'readyToPlay');
-  useEffect(() => {
-    const sub = player.addListener('statusChange', ({ status }) => {
-      if (status === 'readyToPlay') {
-        setFrameReady(true);
-      } else if (status === 'error') {
-        onError?.();
-      }
-    });
-    return () => sub.remove();
-  }, [player, onError]);
-  useEffect(() => {
-    // Tur sayacı: bitişte kalan tur varsa başa sarar, yoksa son karede
-    // duraklatılmış kalır — oyuncu sonsuz döngü yerine kontrollü biter.
-    const sub = player.addListener('playToEnd', () => {
-      loopsDone.current += 1;
-      if (loopsDone.current < MAX_PREVIEW_LOOPS) {
-        player.replay();
-      }
-    });
-    return () => sub.remove();
-  }, [player]);
-  useEffect(() => {
-    if (active) {
-      // Sayaç dolmuşken yeniden görünürlük kazanırsa (kaydırıp dönme)
-      // önizleme temiz baştan başlar.
-      if (loopsDone.current >= MAX_PREVIEW_LOOPS) {
-        loopsDone.current = 0;
-        player.replay();
-      } else {
-        player.play();
-      }
-    } else {
-      player.pause();
-    }
-  }, [active, player]);
-  return (
-    <VideoView
-      player={player}
-      style={[
-        StyleSheet.absoluteFill,
-        { backgroundColor: 'transparent', opacity: frameReady ? 1 : 0 },
-      ]}
-      contentFit="cover"
-      nativeControls={false}
-      surfaceType="textureView"
-    />
-  );
-}
-
 const ExploreGridTile = memo(function ExploreGridTile({
   post,
   index,
   onPress,
-  autoplay = false,
   onBroken,
 }: {
   post: FeedPost;
   index: number;
   onPress: (post: FeedPost, index: number) => void;
-  autoplay?: boolean;
   onBroken?: (postId: string) => void;
 }) {
   const { theme } = useTheme();
@@ -194,26 +110,17 @@ const ExploreGridTile = memo(function ExploreGridTile({
     >
       <View style={[styles.tileInner, { backgroundColor: theme.colors.surfaceMuted }]}>
         {media.media_type === 'video' ? (
-          <>
-            {thumbUri ? (
-              <VideoThumbnail
-                posterUri={thumbUri}
-                durationMs={media.duration_ms}
-                onError={markBroken}
-                style={StyleSheet.absoluteFill}
-              />
-            ) : null}
-            {/* Görünürde sessiz oynat; kapaksız videoda duraklatılmış ilk
-                kare her durumda arka plan yerine geçer. */}
-            {autoplay || !thumbUri ? (
-              <GridVideoFrame uri={uri} active={autoplay} onError={markBroken} />
-            ) : null}
-            {!autoplay && !thumbUri ? (
-              <View style={styles.videoBadge} pointerEvents="none">
-                <Ionicons name="play" size={13} color="#FFFFFF" />
-              </View>
-            ) : null}
-          </>
+          // Instagram keşfet formülü: ızgarada video oynatılmaz — kapak
+          // karesi + oynatma rozeti durur; video yalnızca görüntüleyicide
+          // açılır. Hücre başına oyuncu yaratmak kaydırma sırasında
+          // decode/doku değişimi üretip titreme ve ısınma yapıyordu.
+          // Kapaksız videoda VideoThumbnail nötr yer tutucu gösterir.
+          <VideoThumbnail
+            posterUri={thumbUri}
+            durationMs={media.duration_ms}
+            onError={markBroken}
+            style={StyleSheet.absoluteFill}
+          />
         ) : (
           <AppImage
             source={{ uri }}
@@ -280,10 +187,8 @@ export function ExploreGrid({
 }: ExploreGridProps) {
   const { theme } = useTheme();
 
-  // Instagram tarzı sessiz otomatik oynatma: en az yarısı görünen video
-  // hücreleri oynar. Eşzamanlı oyuncu sayısı MAX_AUTOPLAY_TILES ile sınırlı;
-  // sekme odağı, uygulama durumu ve üst katmanlar (görüntüleyici, kişi
-  // overlay'i) oynatmayı durdurur — görünmeyen decode maliyeti yazılmaz.
+  // Odak + uygulama durumu yalnızca izlenme sayacını gate'ler — ızgarada
+  // oyuncu yok (Instagram formülü: statik kapak, video görüntüleyicide).
   const isFocused = useIsFocused();
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   useEffect(() => {
@@ -292,8 +197,6 @@ export function ExploreGrid({
     );
     return () => sub.remove();
   }, []);
-
-  const [autoplayIds, setAutoplayIds] = useState<ReadonlySet<string>>(EMPTY_SET);
   // Yüklenemeyen/bozuk medya taşıyan gönderiler ızgaradan düşürülür —
   // boş veya kırık hücre keşfette yer almaz.
   const [brokenIds, setBrokenIds] = useState<ReadonlySet<string>>(EMPTY_SET);
@@ -310,12 +213,12 @@ export function ExploreGrid({
   // açıkken veya odak dışındayken sayaç işlenmez.
   const viewSettings = useViewSettings();
   const viewableIdsRef = useRef<ReadonlySet<string>>(EMPTY_SET);
-  const autoplayAllowedRef = useRef(false);
+  const trackingAllowedRef = useRef(false);
 
-  const autoplayAllowed = isFocused && appActive && !playbackSuspended;
+  const trackingAllowed = isFocused && appActive && !playbackSuspended;
   useEffect(() => {
-    autoplayAllowedRef.current = autoplayAllowed;
-  }, [autoplayAllowed]);
+    trackingAllowedRef.current = trackingAllowed;
+  }, [trackingAllowed]);
 
   const viewabilityConfig = useMemo(
     () => ({ itemVisiblePercentThreshold: 50, minimumViewTime: 120 }),
@@ -324,32 +227,21 @@ export function ExploreGrid({
   const onViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken<FeedPost>[] }) => {
       const visible = new Set<string>();
-      const next = new Set<string>();
       for (const entry of viewableItems) {
-        if (!entry.isViewable || !entry.item) {
-          continue;
-        }
-        visible.add(entry.item.id);
-        if (firstVisualMedia(entry.item)?.media_type !== 'video') {
-          continue;
-        }
-        if (next.size < MAX_AUTOPLAY_TILES) {
-          next.add(entry.item.id);
+        if (entry.isViewable && entry.item) {
+          visible.add(entry.item.id);
         }
       }
       viewableIdsRef.current = visible;
-      setAutoplayIds((prev) =>
-        prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : next,
-      );
 
       // İzlenme: ekranda eşik süresi kadar kalanlar sayılır; kaydırıp
       // geçilenler sayılmaz. Timer anında ref üzerinden güncel durum okur.
-      if (visible.size === 0 || !autoplayAllowedRef.current) {
+      if (visible.size === 0 || !trackingAllowedRef.current) {
         return;
       }
       const snapshot = new Set(visible);
       setTimeout(() => {
-        if (!autoplayAllowedRef.current) {
+        if (!trackingAllowedRef.current) {
           return;
         }
         const still = [...snapshot].filter((id) => viewableIdsRef.current.has(id));
@@ -369,11 +261,10 @@ export function ExploreGrid({
         post={item}
         index={index}
         onPress={onOpenPost}
-        autoplay={autoplayAllowed && autoplayIds.has(item.id)}
         onBroken={markBroken}
       />
     ),
-    [autoplayAllowed, autoplayIds, markBroken, onOpenPost],
+    [markBroken, onOpenPost],
   );
 
   const keyExtractor = useCallback((item: FeedPost) => item.id, []);
@@ -487,17 +378,6 @@ const styles = StyleSheet.create({
     margin: GRID_GAP / 2,
     borderRadius: 6,
     overflow: 'hidden',
-  },
-  videoBadge: {
-    position: 'absolute',
-    right: 6,
-    bottom: 6,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(8,12,22,0.6)',
   },
   countBadge: {
     position: 'absolute',

@@ -200,12 +200,6 @@ export default function GarageScreen() {
           })}
         </View>
       )}
-
-      <Button
-        label="Yeni araç ekle"
-        leftIcon={<Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />}
-        onPress={() => router.navigate('/ride/garage/create' as never)}
-      />
     </Screen>
   );
 }

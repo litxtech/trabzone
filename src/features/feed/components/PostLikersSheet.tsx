@@ -3,6 +3,7 @@ import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, View } from 
 
 import { AppText, Avatar } from '@/components/ui';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 import { usePostLikers } from '../hooks/use-feed';
 import type { PostLiker } from '../services/feed-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
@@ -72,6 +73,7 @@ export function PostLikersSheet({ postId, visible, onClose }: Props) {
             {item.is_founder ? (
               <FounderBadge size={14} username={item.username ?? ''} displayName={name} />
             ) : null}
+            {item.is_supporter ? <SupporterBadge size={14} /> : null}
           </View>
           <AppText variant="caption" color="textSecondary" numberOfLines={1}>
             {item.username ? `@${item.username}` : ''}

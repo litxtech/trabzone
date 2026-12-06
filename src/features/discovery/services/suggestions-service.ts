@@ -34,6 +34,7 @@ export type SuggestedProfile = {
 
 export const suggestionsQueryKeys = {
   list: () => ['discover', 'suggestions'] as const,
+  tanis: (gender: string) => ['discover', 'tanis', gender] as const,
 };
 
 /**
@@ -45,6 +46,27 @@ export async function fetchPeopleSuggestions(
   pool = 40,
 ): Promise<Result<SuggestedProfile[]>> {
   const { data, error } = await supabase.rpc('people_suggestions', {
+    p_pool: pool,
+  });
+
+  if (error) {
+    return fail(rpcError(error));
+  }
+
+  return ok(((data as { items?: SuggestedProfile[] } | null)?.items ?? []) as SuggestedProfile[]);
+}
+
+/**
+ * Tanış sayfası adayları: people_suggestions'ın aynısı + cinsiyet filtresi
+ * (0408 tanis_candidates RPC). 'any' herkesi listeler; 'female'/'male'
+ * yalnızca o cinsiyeti belirten üyeleri getirir.
+ */
+export async function fetchTanisCandidates(
+  gender: 'female' | 'male' | 'any',
+  pool = 60,
+): Promise<Result<SuggestedProfile[]>> {
+  const { data, error } = await supabase.rpc('tanis_candidates', {
+    p_gender: gender,
     p_pool: pool,
   });
 

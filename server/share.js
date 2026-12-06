@@ -40,6 +40,7 @@ const TYPE_LABELS = {
   estate: 'Emlak',
   live: 'Anlık Gelişme',
   earthquake: 'Deprem Kaydı',
+  poll: 'Anket',
 };
 
 /** `/p/...` adresindeki tür adlarını kanonik türlere çevirir. */
@@ -67,6 +68,8 @@ const TYPE_ALIASES = {
   breaking: 'live',
   deprem: 'earthquake',
   earthquake: 'earthquake',
+  anket: 'poll',
+  poll: 'poll',
 };
 
 const SHARE_TYPE_SEGMENTS = {
@@ -78,6 +81,7 @@ const SHARE_TYPE_SEGMENTS = {
   estate: 'emlak',
   live: 'gelisme',
   earthquake: 'deprem',
+  poll: 'anket',
 };
 
 function normalizeType(value) {

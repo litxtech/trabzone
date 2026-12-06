@@ -13,6 +13,7 @@ import {
   chatQueryKeys,
   checkStoryActive,
   createGroupConversation,
+  deleteConversations,
   deleteMessage,
   editMessage,
   endCall,
@@ -26,9 +27,11 @@ import {
   localMediaPath,
   markConversationRead,
   markMessagesDelivered,
+  openViewOnceMessage,
   removeGroupMember,
   respondCall,
   sendMessage,
+  setConversationArchived,
   setConversationMuted,
   setConversationPinned,
   startCall,
@@ -42,6 +45,7 @@ import {
   type MessageMediaItem,
 } from '../services/messaging-service';
 import { removeMedia, uploadMedia, uploadVideoWithPoster } from '@/features/media/media-service';
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { appError } from '@/services/errors';
 import { supabase } from '@/services/supabase/client';
 import { postgresChannel } from '@/services/supabase/realtime';
@@ -157,13 +161,17 @@ export function useConversations() {
  */
 export function useUnreadMessageCount(): number {
   const session = useSession();
+  // Rozet yalnızca akış üst başlığında kullanılır; ekran arkasındayken
+  // 30 sn'lik yoklama boşa çalışmasın (rozet odak dönüşünde tazelenir).
+  const screenActive = useScreenActive();
   const { data } = useQuery({
     queryKey: chatQueryKeys.list,
     queryFn: () => unwrap(fetchConversations()),
     staleTime: 20_000,
-    refetchInterval: 30_000,
+    refetchInterval: screenActive ? 30_000 : false,
     enabled: Boolean(session),
-    select: (items: Conversation[]) => items.reduce((total, item) => total + item.unread_count, 0),
+    select: (items: Conversation[]) =>
+      items.reduce((total, item) => total + (item.is_archived ? 0 : item.unread_count), 0),
   });
   return data ?? 0;
 }
@@ -235,6 +243,8 @@ export type SendMessageInput = {
   uploads?: PendingMediaUpload[];
   /** Yükleme ilerlemesi (0..1). */
   onUploadProgress?: (ratio: number) => void;
+  /** Tek foto/video "bir kez açılır" modu (WhatsApp view-once). */
+  viewOnce?: boolean;
 };
 
 /** Sohbete eklenecek, henüz yüklenmemiş yerel dosya. */
@@ -447,6 +457,7 @@ export function useSendMessage(conversationId: string) {
           replyToId: input.replyToId,
           media,
           clientId,
+          viewOnce: input.viewOnce,
         }),
       );
     },
@@ -502,6 +513,9 @@ export function useSendMessage(conversationId: string) {
         reply_preview: buildReplyPreview(queryClient, conversationId, input.replyToId ?? null),
         edited_at: null,
         deleted_at: null,
+        view_once: Boolean(input.viewOnce),
+        viewed_at: null,
+        viewed_by: null,
         created_at: new Date().toISOString(),
         client_id: clientId,
         is_mine: true,
@@ -659,6 +673,25 @@ export function useEditMessage(conversationId: string) {
   });
 }
 
+/**
+ * Tek görüntülük mesajı açar: sunucu `viewed_at` yazar ve medya yollarını
+ * tek seferlik döndürür; balon "Açıldı" durumuna geçer.
+ */
+export function useViewOnceOpen(conversationId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (messageId: string) => unwrap(openViewOnceMessage(messageId)),
+    onSuccess: (data, messageId) => {
+      patchMessage(queryClient, conversationId, messageId, (message) => ({
+        ...message,
+        media: data.media,
+        viewed_at: new Date().toISOString(),
+      }));
+    },
+  });
+}
+
 export function useDeleteMessage(conversationId: string) {
   const queryClient = useQueryClient();
 
@@ -789,6 +822,64 @@ export function useLeaveConversation() {
 
   return useMutation({
     mutationFn: (conversationId: string) => unwrap(leaveConversation(conversationId)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: chatQueryKeys.list });
+    },
+  });
+}
+
+/**
+ * Tekli ya da toplu sohbet silme. İyimser olarak satırlar listeden düşer;
+ * sunucu DM'lerde üyeliği korur, gruplarda ayrılmayı da uygular.
+ */
+export function useDeleteConversations() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (conversationIds: string[]) => unwrap(deleteConversations(conversationIds)),
+    onMutate: async (conversationIds) => {
+      await queryClient.cancelQueries({ queryKey: chatQueryKeys.list });
+      const previous = queryClient.getQueryData<Conversation[]>(chatQueryKeys.list);
+      const removed = new Set(conversationIds);
+      queryClient.setQueryData<Conversation[]>(chatQueryKeys.list, (data) =>
+        data?.filter((conversation) => !removed.has(conversation.id)),
+      );
+      return { previous };
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(chatQueryKeys.list, context.previous);
+      }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: chatQueryKeys.list });
+    },
+  });
+}
+
+export function useArchiveConversation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: { conversationId: string; archived: boolean }) =>
+      unwrap(setConversationArchived(input.conversationId, input.archived)),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: chatQueryKeys.list });
+      const previous = queryClient.getQueryData<Conversation[]>(chatQueryKeys.list);
+      queryClient.setQueryData<Conversation[]>(chatQueryKeys.list, (data) =>
+        data?.map((conversation) =>
+          conversation.id === input.conversationId
+            ? { ...conversation, is_archived: input.archived }
+            : conversation,
+        ),
+      );
+      return { previous };
+    },
+    onError: (_error, _input, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(chatQueryKeys.list, context.previous);
+      }
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: chatQueryKeys.list });
     },

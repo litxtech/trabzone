@@ -17,6 +17,7 @@ import Animated, { useAnimatedScrollHandler } from 'react-native-reanimated';
 
 import { AppText } from '@/components/ui';
 import { prefetchComments } from '@/features/comments/prefetch';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import {
   animateTabBarCompact,
   resetTabBarCompact,
@@ -43,6 +44,8 @@ const AnimatedFlatList = Animated.createAnimatedComponent(
 const TAB_BAR_SCROLL_THRESHOLD = 6;
 
 export function ReelsFeedScreen() {
+  // `reels.upload` kapalıyken oluşturma butonları gizlenir; mevcut reels'ler izlenir.
+  const uploadOn = useFeature('reels.upload');
   const { theme, scheme } = useTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -215,15 +218,17 @@ export function ReelsFeedScreen() {
         >
           <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={21} color="#FFFFFF" />
         </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Reels oluştur"
-          hitSlop={8}
-          onPress={() => router.push('/compose/reel' as never)}
-          style={styles.topButton}
-        >
-          <Ionicons name="videocam-outline" size={23} color="#FFFFFF" />
-        </Pressable>
+        {uploadOn ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Reels oluştur"
+            hitSlop={8}
+            onPress={() => router.push('/compose/reel' as never)}
+            style={styles.topButton}
+          >
+            <Ionicons name="videocam-outline" size={23} color="#FFFFFF" />
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -272,10 +277,14 @@ export function ReelsFeedScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Reels oluştur"
+            disabled={!uploadOn}
             onPress={() => router.push('/compose/reel' as never)}
             style={({ pressed }) => [
               styles.createButton,
-              { backgroundColor: theme.colors.primary, opacity: pressed ? 0.8 : 1 },
+              {
+                backgroundColor: theme.colors.primary,
+                opacity: uploadOn ? (pressed ? 0.8 : 1) : 0.45,
+              },
             ]}
           >
             <Ionicons name="add" size={18} color={theme.colors.onPrimary} />

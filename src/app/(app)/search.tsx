@@ -30,6 +30,7 @@ import { useFollowingIds, useToggleFollow } from '@/features/profile/hooks/use-f
 import { useTagSearch, useTrendingTags } from '@/features/tags/hooks/use-tags';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -824,17 +825,18 @@ function PersonCard({
           {person.is_founder ? (
             <FounderBadge size={13} username={person.username} />
           ) : null}
+          {person.is_supporter ? <SupporterBadge size={13} /> : null}
         </View>
         <AppText variant="caption" color="textTertiary" numberOfLines={1} align="center">
           @{person.username}
         </AppText>
         <AppText variant="caption" color="textSecondary" numberOfLines={1} align="center">
-          {compactFollowers(person.followers_count)} takipçi
+          {compactFollowers(person.followers_count)} bağlantı
         </AppText>
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={following ? 'Takibi bırak' : 'Takip et'}
+        accessibilityLabel={following ? 'Bağlantıyı kes' : 'Bağlantı kur'}
         disabled={followBusy}
         onPress={() => onToggleFollow(person)}
         style={({ pressed }) => [
@@ -850,7 +852,7 @@ function PersonCard({
           color={following ? 'text' : '#FFFFFF'}
           style={styles.personCardFollowText}
         >
-          {following ? 'Takiptesin' : 'Takip et'}
+          {following ? 'Bağlantın' : 'Bağlantı kur'}
         </AppText>
       </Pressable>
     </Pressable>

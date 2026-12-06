@@ -29,12 +29,30 @@ import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDayLabelTr, formatShortDateTr, formatTimeTr } from '@/utils/date';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 type Row =
   | { type: 'header'; key: string; label: string }
   | { type: 'call'; key: string; item: CallHistoryItem };
 
+type CallFilter = 'all' | 'incoming' | 'outgoing' | 'missed';
+
+const FILTERS: { key: CallFilter; label: string }[] = [
+  { key: 'all', label: 'Tümü' },
+  { key: 'incoming', label: 'Gelen' },
+  { key: 'outgoing', label: 'Giden' },
+  { key: 'missed', label: 'Cevapsız' },
+];
+
 export default function CallHistoryScreen() {
+  return (
+    <FeatureGate feature="module.calls" title="Aramalar">
+      <CallHistoryScreenInner />
+    </FeatureGate>
+  );
+}
+
+function CallHistoryScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const activeCall = useActiveCall();
@@ -48,13 +66,24 @@ export default function CallHistoryScreen() {
   const [menuTarget, setMenuTarget] = useState<CallHistoryItem | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pendingCall, setPendingCall] = useState<{ conversationId: string; kind: CallKind } | null>(null);
+  const [filter, setFilter] = useState<CallFilter>('all');
 
   const items = useMemo(() => flattenCallHistory(history.data), [history.data]);
+
+  const filteredItems = useMemo(() => {
+    if (filter === 'all') {
+      return items;
+    }
+    if (filter === 'missed') {
+      return items.filter((item) => item.status === 'missed');
+    }
+    return items.filter((item) => item.direction === filter);
+  }, [filter, items]);
 
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
     let lastDay = '';
-    for (const item of items) {
+    for (const item of filteredItems) {
       const day = formatDayLabelTr(item.created_at);
       if (day !== lastDay) {
         out.push({ type: 'header', key: `day-${day}-${item.id}`, label: day });
@@ -63,7 +92,7 @@ export default function CallHistoryScreen() {
       out.push({ type: 'call', key: item.id, item });
     }
     return out;
-  }, [items]);
+  }, [filteredItems]);
 
   const openMenu = useCallback((item: CallHistoryItem) => {
     haptics.press();
@@ -199,6 +228,32 @@ export default function CallHistoryScreen() {
         </AppText>
       </Pressable>
     </View>
+  ) : filter !== 'all' ? (
+    <View style={styles.state}>
+      <View style={[styles.stateIcon, { backgroundColor: theme.colors.primarySoft }]}>
+        <Ionicons
+          name={
+            filter === 'missed'
+              ? 'call-outline'
+              : filter === 'incoming'
+                ? 'arrow-down-outline'
+                : 'arrow-up-outline'
+          }
+          size={26}
+          color={theme.colors.primaryDeep}
+        />
+      </View>
+      <AppText variant="h3" align="center">
+        {filter === 'missed'
+          ? 'Cevapsız arama yok'
+          : filter === 'incoming'
+            ? 'Gelen arama yok'
+            : 'Giden arama yok'}
+      </AppText>
+      <AppText variant="body" color="textSecondary" align="center">
+        Bu filtrede kayıt bulunmuyor.
+      </AppText>
+    </View>
   ) : (
     <View style={styles.state}>
       <View style={[styles.stateIcon, { backgroundColor: theme.colors.primarySoft }]}>
@@ -219,7 +274,9 @@ export default function CallHistoryScreen() {
       <View style={styles.headerWrap}>
         <ScreenHeader
           title="Aramalar"
-          subtitle={items.length > 0 ? `${items.length} kayıt` : 'Sesli ve görüntülü görüşmeler'}
+          subtitle={
+            filteredItems.length > 0 ? `${filteredItems.length} kayıt` : 'Sesli ve görüntülü görüşmeler'
+          }
           onBack={() => router.back()}
           right={
             <View style={styles.headerActions}>
@@ -240,6 +297,45 @@ export default function CallHistoryScreen() {
             </View>
           }
         />
+      </View>
+
+      <View
+        style={[
+          styles.segmented,
+          {
+            backgroundColor: theme.colors.surfaceMuted,
+            borderColor: theme.colors.border,
+          },
+        ]}
+      >
+        {FILTERS.map((entry) => {
+          const active = filter === entry.key;
+          return (
+            <Pressable
+              key={entry.key}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={`${entry.label} aramalar`}
+              onPress={() => {
+                haptics.selection();
+                setFilter(entry.key);
+              }}
+              style={[
+                styles.segment,
+                active
+                  ? [styles.segmentActive, { backgroundColor: theme.colors.surface }, theme.shadows.xs]
+                  : null,
+              ]}
+            >
+              <AppText
+                variant="label"
+                color={active ? 'text' : 'textSecondary'}
+              >
+                {entry.label}
+              </AppText>
+            </Pressable>
+          );
+        })}
       </View>
 
       <FlashList
@@ -343,13 +439,13 @@ export default function CallHistoryScreen() {
 function CallHistoryRow({ item, onPress }: { item: CallHistoryItem; onPress: () => void }) {
   const { theme } = useTheme();
   const name = displayName(item);
-  const isBad = item.status !== 'ended';
-  const icon = isBad
-    ? 'close-circle-outline'
-    : item.direction === 'outgoing'
-      ? 'arrow-up-outline'
-      : 'arrow-down-outline';
-  const tint = isBad
+  // iOS Recents: yalnızca sana gelen cevapsız/reddedilen aramalar kırmızı
+  // isimle işaretlenir; konuşulan ve giden aramalar normal renkte kalır.
+  const isMissed =
+    (item.status === 'missed' || item.status === 'declined') &&
+    item.direction === 'incoming';
+  const icon = item.direction === 'outgoing' ? 'arrow-up-outline' : 'arrow-down-outline';
+  const tint = isMissed
     ? theme.colors.danger
     : item.direction === 'outgoing'
       ? theme.colors.primaryDeep
@@ -371,7 +467,7 @@ function CallHistoryRow({ item, onPress }: { item: CallHistoryItem; onPress: () 
           style={[
             styles.directionBadge,
             {
-              backgroundColor: isBad ? theme.colors.dangerSoft : theme.colors.surface,
+              backgroundColor: isMissed ? theme.colors.dangerSoft : theme.colors.surface,
               borderColor: theme.colors.background,
             },
           ]}
@@ -382,7 +478,12 @@ function CallHistoryRow({ item, onPress }: { item: CallHistoryItem; onPress: () 
 
       <View style={styles.rowBody}>
         <View style={styles.nameRow}>
-          <AppText variant="bodyStrong" numberOfLines={1} style={styles.name}>
+          <AppText
+            variant="bodyStrong"
+            numberOfLines={1}
+            color={isMissed ? 'danger' : undefined}
+            style={styles.name}
+          >
             {name}
           </AppText>
           {item.kind === 'video' ? (
@@ -392,11 +493,7 @@ function CallHistoryRow({ item, onPress }: { item: CallHistoryItem; onPress: () 
             <Ionicons name="ban-outline" size={12} color={theme.colors.danger} />
           ) : null}
         </View>
-        <AppText
-          variant="caption"
-          color={isBad ? 'danger' : 'textSecondary'}
-          numberOfLines={1}
-        >
+        <AppText variant="caption" color="textSecondary" numberOfLines={1}>
           {statusLabel(item)}
         </AppText>
       </View>
@@ -426,9 +523,26 @@ function statusLabel(item: CallHistoryItem): string {
   if (item.status === 'failed') {
     return 'Arama başarısız';
   }
-  const duration = formatCallDuration(item.duration_seconds);
+  const seconds =
+    item.duration_seconds > 0
+      ? item.duration_seconds
+      : callSecondsFromTimestamps(item);
+  const duration = formatCallDuration(seconds);
   const base = item.direction === 'incoming' ? 'Gelen arama' : 'Giden arama';
   return duration ? `${base} · ${duration}` : base;
+}
+
+/** Kayıtta süre alanı boşsa başlangıç/bitiş zamanlarından hesaplanır. */
+function callSecondsFromTimestamps(item: CallHistoryItem): number {
+  if (!item.started_at || !item.ended_at) {
+    return 0;
+  }
+  const start = new Date(item.started_at).getTime();
+  const end = new Date(item.ended_at).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor((end - start) / 1000));
 }
 
 function formatRowTime(iso: string): string {
@@ -447,6 +561,23 @@ function formatRowTime(iso: string): string {
 const styles = StyleSheet.create({
   headerWrap: { paddingHorizontal: 20 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  segmented: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 6,
+    padding: 3,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  segment: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 11,
+  },
+  segmentActive: { borderRadius: 11 },
   listContent: { paddingHorizontal: 12, paddingBottom: 28 },
   dayHeader: { paddingHorizontal: 12, paddingTop: 16, paddingBottom: 6 },
   row: {

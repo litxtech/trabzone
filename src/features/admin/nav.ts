@@ -62,6 +62,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: 'Hesap durumu, doğrulama ve kullanıcı işlemleri',
       },
       {
+        key: 'bans',
+        label: 'Yaptırımlar ve Banlar',
+        href: '/admin/bans',
+        icon: 'ban-outline',
+        permissions: ['user.view'],
+        description: 'Özellik kısıtlamaları: otomatik ve manuel banlar, gerekçe ve kaldırma',
+      },
+      {
         key: 'founders',
         label: 'Kurucu Üyeler',
         href: '/admin/founders',
@@ -84,6 +92,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         icon: 'videocam-outline',
         permissions: ['content.view'],
         description: 'Video moderasyonu ve işleme durumu',
+      },
+      {
+        key: 'caps',
+        label: 'Caps Merkezi',
+        href: '/admin/caps',
+        icon: 'happy-outline',
+        permissions: ['content.view'],
+        description: 'Şablon kütüphanesi, caps moderasyonu ve istatistikler',
       },
       {
         key: 'stories',
@@ -187,6 +203,22 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: 'İlanlar, rezervasyonlar, doğrulama, güvenlik, finans ve denetim',
       },
       {
+        key: 'help',
+        label: 'Dost Zorda',
+        href: '/admin/help',
+        icon: 'heart-half-outline',
+        permissions: ['help.view'],
+        description: 'Yardım çağrıları, teklifler, çözüm teyitleri ve teşekkür duyuruları',
+      },
+      {
+        key: 'ride-verifications',
+        label: 'Doğrulamalar',
+        href: '/admin/ride?tab=verifications',
+        icon: 'shield-checkmark-outline',
+        permissions: ['ride.verify'],
+        description: 'Kimlik, ehliyet ve belge başvuruları; ön/arka belge ve selfie medyası',
+      },
+      {
         key: 'map',
         label: 'Etkileşim Haritası',
         href: '/admin/map',
@@ -233,7 +265,8 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         href: '/admin/earthquake',
         icon: 'pulse-outline',
         permissions: ['earthquake.view'],
-        description: 'AFAD/USGS kaynak sağlığı, senkron kayıtları, bölge ayarları, deprem bildirimleri ve olay incelemesi',
+        description:
+          'AFAD/USGS kaynak sağlığı, senkron kayıtları, bölge ayarları, deprem bildirimleri ve olay incelemesi',
       },
       {
         key: 'reports',
@@ -362,12 +395,28 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         description: 'Merkezi uygulama konfigürasyonu',
       },
       {
+        key: 'subscription',
+        label: 'Abonelik Yönetimi',
+        href: '/admin/subscription',
+        icon: 'diamond-outline',
+        permissions: ['settings.view'],
+        description: 'Destekçi kartı metinleri, fiyat, hak listesi ve sistem anahtarı',
+      },
+      {
         key: 'drawer-menu',
         label: 'Uygulama Menüsü',
         href: '/admin/menu',
         icon: 'menu-outline',
         permissions: ['settings.view'],
         description: 'Hamburger menü sıralama, gizleme ve bağlantı düzenleme',
+      },
+      {
+        key: 'feed-layout',
+        label: 'Akış Düzeni',
+        href: '/admin/feed-layout',
+        icon: 'layers-outline',
+        permissions: ['settings.view'],
+        description: 'Akış rayları: canlı sıralama, bölge ve görünürlük',
       },
       {
         key: 'splash',

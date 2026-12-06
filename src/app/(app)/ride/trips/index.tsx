@@ -70,6 +70,13 @@ export default function RideTripsScreen() {
         right={
           <View style={styles.headerActions}>
             <IconButton
+              name="wallet-outline"
+              accessibilityLabel="Kazançlarım"
+              variant="surface"
+              size={19}
+              onPress={() => router.navigate('/wallet' as never)}
+            />
+            <IconButton
               name="car-outline"
               accessibilityLabel="Garajım"
               variant="surface"

@@ -1,12 +1,14 @@
 import { create } from 'zustand';
 
+import type { CapsPost } from '@/features/caps/types';
 import type { FeedPost } from '@/features/feed/services/feed-service';
 import type { Reel } from '@/features/reels/services/reels-service';
 
 /** Uygulama içi paylaşım paneline taşınabilen içerik. */
 export type ShareableContent =
   | { kind: 'post'; post: FeedPost }
-  | { kind: 'reel'; reel: Reel };
+  | { kind: 'reel'; reel: Reel }
+  | { kind: 'caps'; caps: CapsPost };
 
 type InAppShareState = {
   content: ShareableContent | null;

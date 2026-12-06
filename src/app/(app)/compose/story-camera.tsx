@@ -13,6 +13,7 @@ import { localFileSize } from '@/features/media/local-file';
 import { settleCameraCapture } from '@/features/media/camera-capture';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const MAX_STORY_VIDEO_SECONDS = 60;
 const MIN_STORY_VIDEO_MS = 900;
@@ -464,6 +465,14 @@ function StoryCameraInner({ camera }: { camera: CameraModule }) {
  * kamera ekranı yerine galeriye yönlendiren sade bir durum gösterilir.
  */
 export default function StoryCameraScreen() {
+  return (
+    <FeatureGate feature="social.story_upload" title="Hikâye">
+      <StoryCameraScreenInner />
+    </FeatureGate>
+  );
+}
+
+function StoryCameraScreenInner() {
   const router = useRouter();
   const params = useLocalSearchParams<{ target?: string }>();
   const forPost = params.target === 'post';

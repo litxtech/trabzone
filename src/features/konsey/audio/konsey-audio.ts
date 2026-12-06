@@ -141,6 +141,14 @@ export class KonseyAudio {
     masterVolume: 1,
   };
   private audioElements: HTMLMediaElement[] = [];
+  /**
+   * Android ses profili: dinleme 'media' (medya ses düzeyi + normal mod);
+   * söz alıp konuşurken 'communication' (donanım AEC/NS + düşük gecikme).
+   * 'communication'da uzak sesler arama hacmiyle kısık çalıyordu ve
+   * expo-audio'nun MODE_NORMAL sıfırlaması odayı sessizliğe gömüyordu —
+   * dinleme profili medya olduğundan bu sıfırlamalar artık zararsız.
+   */
+  private audioProfile: 'media' | 'communication' = 'media';
 
   get connected(): boolean {
     return Boolean(
@@ -199,9 +207,10 @@ export class KonseyAudio {
         }
       });
 
-    // Native'de ses oturumu bağlanmadan önce yapılandırılır (communication
-    // profili: AEC + gürültü bastırma PTT konuşması için).
-    await this.prepareAudioSession();
+    // Native'de ses oturumu bağlanmadan önce yapılandırılır. Dinleme
+    // 'media' profilinde başlar: uzak sesler medya ses düzeyiyle (tam
+    // kademe) çalar; söz alınınca 'communication'a geçilir.
+    await this.setAudioProfile('media');
 
     try {
       await room.connect(serverUrl, token, { autoSubscribe: true });
@@ -230,6 +239,7 @@ export class KonseyAudio {
     this.events = {};
     this.micWanted = false;
     this.primarySpeakerId = null;
+    this.audioProfile = 'media';
     for (const element of this.audioElements) {
       element.remove();
     }
@@ -261,7 +271,6 @@ export class KonseyAudio {
       // karşı tarafa ses neredeyse gitmez. Açmadan hemen önce profili
       // yeniden uygulamak oturumu düzeltir.
       if (enabled) {
-        await this.prepareAudioSession();
         // Android'de RECORD_AUDIO iznini WebRTC kendisi istemez; izin
         // hiç verilmediyse mic "açık" görünür ama kare akmaz — ses
         // karşıya ulaşmaz. Konsey akışı izni başka yerde istemediği
@@ -270,8 +279,15 @@ export class KonseyAudio {
           this.events.onMicLive?.(false);
           return false;
         }
+        // Konuşma profili mic açılmadan ÖNCE kurulur: WebRTC capture
+        // yolu voice-communication işlemcisine (AEC/NS) bu modda geçer.
+        await this.setAudioProfile('communication');
       }
       await room.localParticipant.setMicrophoneEnabled(enabled);
+      if (!enabled) {
+        // Söz bırakıldı: dinleme medya ses düzeyine geri döner.
+        await this.setAudioProfile('media');
+      }
       const live = room.localParticipant.isMicrophoneEnabled;
       this.events.onMicLive?.(live);
       return live === enabled;
@@ -280,8 +296,14 @@ export class KonseyAudio {
     }
   }
 
-  /** Android'de konuşma profili + ses oturumu; tekrar çağrı güvenli. */
-  private async prepareAudioSession(): Promise<void> {
+  /**
+   * Android'de ses profili + oturum; tekrar çağrı güvenli. 'media'
+   * dinleme (ses düzeyi medya kademesi), 'communication' konuşma
+   * (AEC/NS + arama yönlendirmesi). Aynı profildeyken yeniden uygulanır —
+   * başka modüllerin (expo-audio) AudioManager.mode sıfırlamasına karşı
+   * oturumu düzeltir.
+   */
+  private async setAudioProfile(profile: 'media' | 'communication'): Promise<void> {
     const native = loadNative();
     if (!native) {
       return;
@@ -292,14 +314,27 @@ export class KonseyAudio {
           // Native taraf seçenekleri yalnızca `audioTypeOptions`
           // altında okur; düz serilirse preset sessizce yok sayılır.
           audioTypeOptions: {
-            ...native.AndroidAudioTypePresets.communication,
+            ...(profile === 'communication'
+              ? native.AndroidAudioTypePresets.communication
+              : native.AndroidAudioTypePresets.media),
             manageAudioFocus: false,
           },
         },
       });
       await native.AudioSession.startAudioSession();
+      this.audioProfile = profile;
     } catch {
       // Oturum açılamazsa bağlantı yine kurulur; ses takılabilir.
+    }
+  }
+
+  /**
+   * Başka bir modül (sesli mesaj kaydı vb.) Android ses modunu ezdiğinde
+   * konsey oturumunu mevcut profile geri çeker. Bağlı değilse no-op.
+   */
+  async reassertAudioProfile(): Promise<void> {
+    if (this.connected) {
+      await this.setAudioProfile(this.audioProfile);
     }
   }
 

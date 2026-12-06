@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from 'react';
 
+import { konseyAudio } from '@/features/konsey/audio/konsey-audio';
+
 import { useExpoAudioModule, type ExpoAudioModule } from './expo-audio';
 import type { VoiceTarget } from './voice-utils';
 
@@ -84,10 +86,16 @@ function VoicePlayerInner({
   });
 
   useEffect(() => {
+    // Konsey (LiveKit) ses oturumu açıkken Android'de setAudioModeAsync
+    // AudioManager.mode'u MODE_NORMAL'e çekip oda sesini kesiyor — oturum
+    // sürerken yapılandırma atlanır; oynatma yine de çalışır.
+    if (konseyAudio.connected) {
+      return;
+    }
     void setAudioModeAsync({
       playsInSilentMode: true,
       interruptionMode: 'duckOthers',
-    });
+    }).catch(() => undefined);
   }, [setAudioModeAsync]);
 
   const playTarget = useCallback(
@@ -109,7 +117,7 @@ function VoicePlayerInner({
         } else {
           finishedRef.current = false;
           if (status.didJustFinish || status.currentTime >= status.duration - 0.05) {
-            void player.seekTo(0);
+            void player.seekTo(0).catch(() => undefined);
           }
           player.play();
         }
@@ -134,7 +142,7 @@ function VoicePlayerInner({
     if (next) {
       playTarget(next);
     } else {
-      void player.seekTo(0);
+      void player.seekTo(0).catch(() => undefined);
       player.pause();
     }
   }, [playTarget, player, status.didJustFinish]);
@@ -143,7 +151,7 @@ function VoicePlayerInner({
 
   const seekTo = useCallback(
     (seconds: number) => {
-      void player.seekTo(Math.max(0, seconds));
+      void player.seekTo(Math.max(0, seconds)).catch(() => undefined);
     },
     [player],
   );

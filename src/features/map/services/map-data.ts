@@ -74,7 +74,8 @@ function parseLayers(value: unknown, fallback?: Record<MapLayerKey, boolean>): R
         key === 'rides' ||
         key === 'posts' ||
         key === 'stories' ||
-        key === 'reels');
+        key === 'reels' ||
+        key === 'checkins');
   }
   return out;
 }

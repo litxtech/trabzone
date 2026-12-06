@@ -19,7 +19,7 @@ export default function PharmacyMapScreen() {
   }, [params.lat, params.lng]);
 
   return (
-    <Screen edges={['left', 'right']} padded={false}>
+    <Screen edges={[]} padded={false}>
       <PharmacyMapView
         initialCamera={initialCamera}
         initialDistrict={params.district?.trim() || null}

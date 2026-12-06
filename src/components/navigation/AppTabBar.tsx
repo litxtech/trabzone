@@ -1,7 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useQueryClient } from '@tanstack/react-query';
 import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -13,13 +12,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { useUnreadMessageCount } from '@/features/messaging/hooks/use-chat';
 import { AccountSwitcherSheet } from '@/features/accounts/components/AccountSwitcherSheet';
 import {
   nextSwitchableAccountId,
   switchToAccount,
   useAccountStore,
 } from '@/features/accounts/account-sessions';
-import { ShareSheet } from '@/components/navigation/ShareSheet';
 import { AppText, Avatar } from '@/components/ui';
 import { requestTabScrollTop } from '@/features/navigation/tab-scroll';
 import { claimTabSwipeNav, TAB_SWIPE_VELOCITY } from '@/features/navigation/tab-swipe';
@@ -31,6 +30,7 @@ import { useKeyboard } from '@/providers/keyboard';
 import { useAuthStore } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { useRouter } from '@/utils/router';
 import { tabBarCompact, tabBarHidden } from '@/features/navigation/tab-bar-anim';
 import { TabIcon, type TabIconKind } from './tab-icons';
 
@@ -41,10 +41,10 @@ type TabConfig = {
 };
 
 /**
- * Alt menunun tek kaynagi. Mesajlar artik sekme degil; ust basliktaki mesaj
- * simgesi ve hamburger menuden acilir. Ortadaki + butonu yerinde kalir.
- * İkonlar `tab-icons`'daki Trabzone ailesinden gelir (pasif outline,
- * aktif filled — aynı geometri).
+ * Alt menunun tek kaynagi. Orta slot mesajlar butonudur (header'dan
+ * taşındı); içerik oluşturma + butonu artık başlıkta. İkonlar
+ * `tab-icons`'daki Trabzone ailesinden gelir (pasif outline, aktif filled
+ * — aynı geometri).
  */
 export const TAB_CONFIG: TabConfig[] = [
   { name: 'feed', label: 'Akış', icon: 'home' },
@@ -55,9 +55,9 @@ export const TAB_CONFIG: TabConfig[] = [
 
 export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const { theme } = useTheme();
+  const router = useRouter();
   const { isVisible: keyboardVisible } = useKeyboard();
   const reduceMotion = useReduceMotion();
-  const [shareOpen, setShareOpen] = useState(false);
   const [accountsOpen, setAccountsOpen] = useState(false);
   // Bar sürüklemesinde parmağın üstünde durduğu sekme (routes index);
   // glow vurgusu için render'a taşınır.
@@ -68,10 +68,9 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
   const lastProfileTap = useRef(0);
   const switching = useRef(false);
 
-  // Yönetici panelindeki `tab.*` / `share.*` bayrakları çubuğu canlı
+  // Yönetici panelindeki `tab.*` / `module.*` bayrakları çubuğu canlı
   // yeniden şekillendirir; bayrak yoksa özellik açık sayılır.
   const flags = useFeatureFlags().data;
-  const flagOn = (key: string) => flags?.[key] !== false;
 
   // Profil sekmesi simge yerine kullanıcının kendi avatarnı gösterir.
   const { data: profile } = useMyProfile();
@@ -128,19 +127,9 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
     [state, flags],
   );
 
-  // Hiçbir paylaşım aksiyonu açık değilse orta + düğmesi de gizlenir.
-  const shareActions = [
-    'post',
-    'activity',
-    'photo',
-    'video',
-    'reel',
-    'longvideo',
-    'story',
-    'live',
-    'listing',
-  ];
-  const shareEnabled = shareActions.some((key) => flagOn(`share.${key}`));
+  // Orta slot artık mesajlar: "+" içerik oluşturma butonu başlığa taşındı.
+  const centerOn = flags?.['module.messages'] !== false;
+  const unreadMessages = useUnreadMessageCount();
 
   const activeColor = reelsActive ? '#FFFFFF' : theme.colors.primary;
   const inactiveColor = reelsActive ? 'rgba(255,255,255,0.58)' : theme.colors.textTertiary;
@@ -179,19 +168,20 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
           if (total < 2 || width <= 0 || swipePos.current < 0) {
             return;
           }
-          const shareW = shareEnabled ? 70 : 0;
-          const tabW = (width - shareW) / total;
+          // Orta mesajlar slotu sekme genişliğindedir; sürüklemede
+          // uğranmaz — parmak üstünden geçerken hedef değişmez.
+          const tabW = width / (total + (centerOn ? 1 : 0));
           const leftCount = Math.min(2, total);
           let pos: number | null;
-          if (!shareEnabled) {
+          if (!centerOn) {
             pos = Math.min(Math.floor(event.x / tabW), total - 1);
           } else if (event.x < leftCount * tabW) {
             pos = Math.min(Math.floor(event.x / tabW), leftCount - 1);
-          } else if (event.x < leftCount * tabW + shareW) {
+          } else if (event.x < (leftCount + 1) * tabW) {
             pos = null;
           } else {
             pos = Math.min(
-              leftCount + Math.floor((event.x - leftCount * tabW - shareW) / tabW),
+              leftCount + Math.floor((event.x - (leftCount + 1) * tabW) / tabW),
               total - 1,
             );
           }
@@ -209,7 +199,7 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
         onDeactivate: (event: { canceled: boolean; translationX: number; velocityX: number }) => {
           const total = ordered.length;
           const width = rowWidth.current;
-          const tabW = total > 0 && width > 0 ? (width - (shareEnabled ? 70 : 0)) / total : 0;
+          const tabW = total > 0 && width > 0 ? width / (total + (centerOn ? 1 : 0)) : 0;
           // Kısa ama hızlı fiske: parmak sekme genişliğinin yarısını
           // geçmeden bırakılırsa hız yönünde bir sekme daha atlar.
           if (
@@ -235,7 +225,7 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
           setDragIndex(-1);
         },
       }),
-      [keyboardVisible, ordered, state.index, navigateToTab, shareEnabled],
+      [keyboardVisible, ordered, state.index, navigateToTab, centerOn],
     ),
   );
 
@@ -386,8 +376,8 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
       >
         <GestureDetector gesture={barSwipePan}>
           <Animated.View style={[styles.capsule, capsuleStyle]}>
-            {/* Zemin kendi katmanında kırpılır; satır içeriği (taşan + butonu)
-                kapsül sınırından çıkabilir. */}
+            {/* Zemin kendi katmanında kırpılır; satır içeriği kapsül sınırı
+                içinde kalır. */}
             <View
               pointerEvents="none"
               style={[StyleSheet.absoluteFill, styles.capsuleBg, { borderColor: capsuleBorder }]}
@@ -409,31 +399,47 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
             >
               {left.map(({ route, index, config }) => renderTab(route, index, config))}
 
-              {shareEnabled ? (
-                <View style={styles.shareSlot}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="İçerik oluştur"
-                    hitSlop={8}
-                    onPress={() => {
-                      haptics.press();
-                      setShareOpen(true);
-                    }}
-                    style={({ pressed }) => [
-                      styles.shareButton,
-                      { transform: [{ scale: pressed ? 0.93 : 1 }] },
-                    ]}
-                  >
-                    <LinearGradient
-                      colors={theme.gradients.primary}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 1 }}
-                      style={StyleSheet.absoluteFill}
+              {centerOn ? (
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityLabel={
+                    unreadMessages > 0 ? `Mesajlar, ${unreadMessages} okunmamış` : 'Mesajlar'
+                  }
+                  onPress={() => {
+                    haptics.selection();
+                    router.push('/messages' as never);
+                  }}
+                  style={({ pressed }) => [styles.tab, pressed ? styles.sharePressed : null]}
+                >
+                  {/* Header'dan taşınan mesajlar: sekme ikonlarıyla aynı
+                      boyda ince çizgili paper-plane; rozet ikonun üstünde. */}
+                  <View>
+                    <Ionicons
+                      name="paper-plane-outline"
+                      size={23}
+                      color={reelsActive ? 'rgba(255,255,255,0.9)' : inactiveColor}
                     />
-                    <View style={styles.shareHighlight} pointerEvents="none" />
-                    <Ionicons name="add" size={29} color={theme.colors.onPrimary} />
-                  </Pressable>
-                </View>
+                    {unreadMessages > 0 ? (
+                      <View
+                        style={[
+                          styles.tabBadge,
+                          { backgroundColor: theme.colors.danger, borderColor: capsuleBorder },
+                        ]}
+                      >
+                        <AppText variant="caption" color="#FFFFFF" allowFontScaling={false} style={styles.tabBadgeText}>
+                          {unreadMessages > 99 ? '99+' : unreadMessages}
+                        </AppText>
+                      </View>
+                    ) : null}
+                  </View>
+                  <AppText
+                    variant="caption"
+                    style={[styles.tabLabel, { color: inactiveColor }]}
+                    numberOfLines={1}
+                  >
+                    Mesajlar
+                  </AppText>
+                </Pressable>
               ) : null}
 
               {right.map(({ route, index, config }) => renderTab(route, index, config))}
@@ -442,7 +448,6 @@ export function AppTabBar({ state, emitter, navigateToTab, insets }: BottomTabBa
         </GestureDetector>
       </Animated.View>
 
-      <ShareSheet visible={shareOpen} onClose={() => setShareOpen(false)} />
       <AccountSwitcherSheet visible={accountsOpen} onClose={() => setAccountsOpen(false)} />
     </>
   );
@@ -465,8 +470,7 @@ const styles = StyleSheet.create({
     // Ölçek animasyonunun merkezi alt kenar: kompakt modda kapsül zemine
     // doğru küçülür, yerinden zıplamaz.
     transformOrigin: 'bottom',
-    // Kırpma iç katmandadır; burada görünür kalması + butonunun kapsül
-    // üstünden taşmasına ve iOS gölgesine izin verir.
+    // Kırpma iç katmandadır; burada görünür kalması iOS gölgesine izin verir.
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.16,
@@ -511,28 +515,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  shareSlot: { width: 70, alignItems: 'center', justifyContent: 'center' },
-  shareButton: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+  sharePressed: { opacity: 0.55, transform: [{ scale: 0.94 }] },
+  // Mesaj rozet: ikonun sağ üstüne oturur, kapsül sınırını aşmaz.
+  tabBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -10,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    paddingHorizontal: 3,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-    marginTop: -14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.28,
-    shadowRadius: 10,
-    elevation: 8,
   },
-  shareHighlight: {
-    position: 'absolute',
-    top: 1,
-    left: 10,
-    right: 10,
-    height: 20,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-  },
+  tabBadgeText: { fontSize: 8.5, lineHeight: 11 },
 });

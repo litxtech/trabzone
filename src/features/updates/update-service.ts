@@ -190,6 +190,33 @@ export async function adminDeleteUpdateCampaign(campaignId: string): Promise<Res
   return ok(true);
 }
 
+export type BulkNotifyResult = {
+  notified: number;
+  campaign_id: string;
+  target_version: string;
+  platform: string;
+};
+
+/**
+ * Hedef sürüme geçmemiş hesaplara toplu bildirim gönderir.
+ * Bildirim `notifications` tablosuna yazılır; push hattı cihazlara dağıtır.
+ */
+export async function adminNotifyOutdatedUsers(
+  campaignId: string,
+  title?: string,
+  body?: string,
+): Promise<Result<BulkNotifyResult>> {
+  const { data, error } = await supabase.rpc('admin_notify_outdated_users', {
+    p_campaign_id: campaignId,
+    p_title: title ?? null,
+    p_body: body ?? null,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(data as BulkNotifyResult);
+}
+
 export async function adminResetUpdateCampaignInteractions(campaignId: string): Promise<Result<boolean>> {
   const { error } = await supabase.rpc('admin_reset_update_campaign_interactions', {
     p_campaign_id: campaignId,

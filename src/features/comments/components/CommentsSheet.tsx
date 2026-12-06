@@ -38,6 +38,7 @@ import {
   useComments,
   useCommentsRealtime,
   useDeleteComment,
+  usePinComment,
   useToggleCommentLike,
   useUpdateComment,
 } from '../hooks/use-comments';
@@ -62,6 +63,8 @@ import { ThreadShareStudio } from './ThreadShareStudio';
  * Bu yüzden kart kapandıktan kısa bir süre sonra eylem çalıştırılır.
  */
 const SHEET_DISMISS_MS = 380;
+/** Açılış animasyonu (~240ms) + güvenlik payı; içerik bu süreden sonra mount edilir. */
+const SHEET_OPEN_MS = 280;
 
 type Row =
   | { kind: 'comment'; key: string; comment: CommentNode; depth: 0 | 1 }
@@ -77,6 +80,11 @@ export type CommentsSheetProps = {
   title?: string;
   /** Paylaşım bağlantısındaki anahtar; maçlarda fixture kimliği (contentId ise uid). */
   deepLinkKey?: string;
+  /**
+   * Gönderi sahibi yorumları kapattıysa ve izleyen sahip değilse true:
+   * mevcut yorumlar görünür kalır, yazma alanı kilit notuna dönüşür.
+   */
+  commentsLocked?: boolean;
 };
 
 /**
@@ -91,6 +99,7 @@ export function CommentsSheet({
   onClose,
   title = 'Yorumlar',
   deepLinkKey,
+  commentsLocked = false,
 }: CommentsSheetProps) {
   const linkKey = deepLinkKey ?? contentId;
   const [threadShareId, setThreadShareId] = useState<string | null>(null);
@@ -130,8 +139,25 @@ export function CommentsSheet({
   const addComment = useAddComment(contentType, contentId);
   const updateComment = useUpdateComment(contentType, contentId);
   const removeComment = useDeleteComment(contentType, contentId);
+  const pinComment = usePinComment(contentType, contentId);
   const toggleLike = useToggleCommentLike(contentType, contentId);
   useCommentsRealtime(contentType, contentId, visible);
+
+  // Açılış titremesini kesmek için içerik (liste + composer) açılış
+  // animasyonu bitene dek skeleton'la ertelenir: FlashList, TextInput ve
+  // sorgu sonuçları açılma karelerinde JS/layout yükü bindirip PremiumSheet'in
+  // yükseklik animasyonunu takıyordu. Instagram'ın yaptığı da budur — sheet
+  // önce boş çerçeveyle açılır, içerik animasyondan sonra gelir.
+  const [contentReady, setContentReady] = useState(false);
+  useEffect(() => {
+    if (!visible || contentReady) {
+      return;
+    }
+    // RN 0.88'de InteractionManager kaldırıldı; açılış timing'i (240ms)
+    // + bir kare payı sonrası içerik monte edilir.
+    const id = setTimeout(() => setContentReady(true), SHEET_OPEN_MS);
+    return () => clearTimeout(id);
+  }, [visible, contentReady]);
 
   useEffect(
     () => () => {
@@ -375,6 +401,23 @@ export function CommentsSheet({
   const handleMenuAction = useCallback(
     (action: CommentMenuAction, comment: CommentNode) => {
       switch (action) {
+        case 'pin':
+        case 'unpin': {
+          setMenuComment(null);
+          const pinned = action === 'unpin';
+          pinComment.mutate(
+            { commentId: comment.id, pinned },
+            {
+              onSuccess: () => {
+                haptics.success();
+                showNotice(pinned ? 'Sabitleme kaldırıldı' : 'Yorum sabitlendi');
+              },
+              onError: (error) =>
+                showNotice(error?.message || 'Sabitleme yapılamadı'),
+            },
+          );
+          return;
+        }
         case 'edit':
           setMenuComment(null);
           startEdit(comment);
@@ -451,7 +494,7 @@ export function CommentsSheet({
           return;
       }
     },
-    [blockUser, confirmDelete, contentType, contentId, linkKey, openReport, queryClient, showNotice, startEdit],
+    [blockUser, confirmDelete, contentType, contentId, linkKey, openReport, pinComment, queryClient, showNotice, startEdit],
   );
 
   const resetOverlays = useCallback(() => {
@@ -600,21 +643,37 @@ export function CommentsSheet({
     </View>
   );
 
-  const footer = (
-    <CommentComposer
-      value={text}
-      onChangeText={setDraft}
-      userId={userId}
-      replyTo={replyTo}
-      editing={Boolean(editing)}
-      submitting={addComment.isPending || updateComment.isPending}
-      onCancelReply={() => setReplyTo(null)}
-      onCancelEdit={cancelComposerMode}
-      onSubmit={submit}
-      onError={setError}
-      inputRef={inputRef}
-    />
-  );
+  // Composer de açılıştan sonra mount edilir: TextInput + avatar + medya
+  // seçici animasyon karelerinde layout/thread yükü üretmesin.
+  const footer = contentReady ? (
+    commentsLocked ? (
+      <View
+        style={[
+          styles.lockedNotice,
+          { borderTopColor: theme.colors.border, backgroundColor: theme.colors.surfaceMuted },
+        ]}
+      >
+        <Ionicons name="lock-closed-outline" size={15} color={theme.colors.textTertiary} />
+        <AppText variant="caption" color="textSecondary">
+          Gönderi sahibi yorumları kapattı
+        </AppText>
+      </View>
+    ) : (
+      <CommentComposer
+        value={text}
+        onChangeText={setDraft}
+        userId={userId}
+        replyTo={replyTo}
+        editing={Boolean(editing)}
+        submitting={addComment.isPending || updateComment.isPending}
+        onCancelReply={() => setReplyTo(null)}
+        onCancelEdit={cancelComposerMode}
+        onSubmit={submit}
+        onError={setError}
+        inputRef={inputRef}
+      />
+    )
+  ) : null;
 
   return (
     <Modal
@@ -667,7 +726,7 @@ export function CommentsSheet({
               </View>
             ) : null}
 
-            {comments.isLoading && pageItems.length === 0 ? (
+            {!contentReady || (comments.isLoading && pageItems.length === 0) ? (
               <CommentSkeleton rows={6} />
             ) : comments.isError && pageItems.length === 0 ? (
               <Pressable
@@ -813,6 +872,14 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   flex: { flex: 1 },
   body: { flex: 1, minHeight: 0 },
+  lockedNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 14,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

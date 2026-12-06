@@ -138,6 +138,27 @@ export async function deleteComment(input: {
   return ok(mediaPaths);
 }
 
+/**
+ * Yorumu gönderinin yorum listesi başına sabitler — gönderi sahibi ya
+ * da admin; gönderi başına en fazla 4 sabitli yorum (`pin_limit`).
+ */
+export async function pinComment(commentId: string): Promise<Result<null>> {
+  const { error } = await supabase.rpc('comment_pin', { p_comment_id: commentId });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(null);
+}
+
+/** Yorum sabitlemesini kaldırır — gönderi sahibi ya da admin. */
+export async function unpinComment(commentId: string): Promise<Result<null>> {
+  const { error } = await supabase.rpc('comment_unpin', { p_comment_id: commentId });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(null);
+}
+
 export async function toggleCommentLike(input: {
   contentType: CommentContentType;
   commentId: string;

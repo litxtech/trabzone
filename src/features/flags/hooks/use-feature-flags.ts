@@ -22,13 +22,9 @@ export function useFeatureFlags() {
 
   useEffect(() => {
     const channel = postgresChannel('feature-flags')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'feature_flags' },
-        () => {
-          void queryClient.invalidateQueries({ queryKey: featureFlagKeys.all });
-        },
-      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'feature_flags' }, () => {
+        void queryClient.invalidateQueries({ queryKey: featureFlagKeys.all });
+      })
       .subscribe();
     return () => {
       void channel.unsubscribe();
@@ -57,9 +53,24 @@ export function useFeature(key: string): boolean {
 
 /**
  * `is_public` uygulama ayarları. Yönetici paneli → Uygulama Ayarları
- * üzerinden değişen değerler kısa taze süreyle istemciye yansır.
+ * üzerinden değişen değerler postgres_changes ile anında istemciye
+ * yansır (app_settings realtime yayınına dahildir); yansımayan
+ * ortamlarda kısa taze süre + odak tazelemesi devreye girer.
  */
 export function usePublicSettings() {
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const channel = postgresChannel('app-settings')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_settings' }, () => {
+        void queryClient.invalidateQueries({ queryKey: featureFlagKeys.publicSettings });
+      })
+      .subscribe();
+    return () => {
+      void channel.unsubscribe();
+    };
+  }, [queryClient]);
+
   return useQuery<Record<string, unknown>, Error>({
     queryKey: featureFlagKeys.publicSettings,
     queryFn: async () => unwrap(await fetchPublicSettings()),

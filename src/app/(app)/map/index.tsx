@@ -103,6 +103,7 @@ import {
   useUnfollowRegion,
 } from '@/features/map/hooks/use-map';
 import { useMapUi } from '@/features/map/hooks/use-map-ui';
+import { useActivities } from '@/features/activity/hooks/use-activities';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { publicMediaUrl, type MediaBucket } from '@/features/media/media-service';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
@@ -127,6 +128,7 @@ import type {
 import { boundsOf, clamp, haversineMeters, zoomForBounds } from '@/features/map/utils/geo';
 import { clusterPoints } from '@/features/map/utils/cluster';
 import { formatMinutesLeft } from '@/features/map/utils/map-theme';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 type SheetKey =
   | 'layers'
@@ -143,13 +145,10 @@ type SheetKey =
 
 const DEFAULT_LAYERS = MAP_LAYER_LIST.reduce(
   (accumulator, layer) => {
-    accumulator[layer.key] =
-      layer.ready &&
-      (layer.key === 'friends' ||
-        layer.key === 'rides' ||
-        layer.key === 'posts' ||
-        layer.key === 'stories' ||
-        layer.key === 'reels');
+    // Varsayılan kapalı: tüm katmanlar (işletmeler, emlak, kişiler, gönderi,
+    // hikâye, reels vb.) Katmanlar sayfasından kullanıcı açar. Tek istisna
+    // "Ben Buradayım" check-in katmanı — otomatik görünür, dilerse kapatılır.
+    accumulator[layer.key] = layer.ready && layer.key === 'checkins';
     return accumulator;
   },
   {} as Record<MapLayerKey, boolean>,
@@ -164,6 +163,14 @@ function formatRouteDistance(meters: number): string {
 }
 
 export default function MapScreen() {
+  return (
+    <FeatureGate feature="module.map" title="Etkileşim Haritası">
+      <MapScreenInner />
+    </FeatureGate>
+  );
+}
+
+function MapScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -752,6 +759,48 @@ function MapExperience({
         : radiusForZoom(settledCamera.zoom),
     enabled: Boolean(prefs) && socialOn,
   });
+  // "Ben buradayım" check-in'leri: etkileşim haritasında avatar pinleriyle
+  // görünür. Eski tercihlerde `checkins` anahtarı yok → tanımsızsa açık say.
+  const checkinsOn = layers.checkins !== false;
+  const checkinQuery = useActivities(
+    'nearby',
+    { lat: settledCamera.lat, lng: settledCamera.lng },
+    { enabled: checkinsOn },
+  );
+  const checkinPoints = useMemo<MapPoint[]>(() => {
+    if (!checkinsOn) {
+      return [];
+    }
+    const out: MapPoint[] = [];
+    const seen = new Set<string>();
+    for (const page of checkinQuery.data?.pages ?? []) {
+      for (const entry of page.items ?? []) {
+        const { post, activity } = entry;
+        const lat = activity.place_lat;
+        const lng = activity.place_lng;
+        if (seen.has(post.id) || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+          continue;
+        }
+        seen.add(post.id);
+        out.push({
+          id: `checkin:${post.id}`,
+          kind: 'checkin' as const,
+          lat: lat as number,
+          lng: lng as number,
+          title: activity.place_name ?? activity.place_label ?? 'Check-in',
+          subtitle: post.is_mine ? 'Sen buradasın' : `@${post.author_username}`,
+          username: post.author_username,
+          avatarPath: post.author_avatar_path,
+          avatarUrl: mediaPublicUrl('avatar', post.author_avatar_path),
+          emoji: activity.items[0]?.emoji ?? '📍',
+          tone: 'success' as const,
+          expiresAt: activity.expires_at,
+          meta: { postId: post.id, authorId: post.author_id },
+        });
+      }
+    }
+    return out;
+  }, [checkinsOn, checkinQuery.data]);
   const heatQuery = useMapSocialHeat({
     camera: settledCamera,
     radiusKm: radiusForZoom(settledCamera.zoom),
@@ -766,7 +815,7 @@ function MapExperience({
   // MarkerView içindeki ağ görselleri ilk çizimde geç kalabilir; işaret
   // avatarları önceden önbelleğe alınır ki halka boş görünmesin.
   useEffect(() => {
-    const urls = [...(explore.data?.points ?? []), ...(socialExplore.data ?? [])]
+    const urls = [...(explore.data?.points ?? []), ...(socialExplore.data ?? []), ...checkinPoints]
       .map((point) => {
         if (point.kind === 'post' || point.kind === 'reel') {
           const meta = point.meta as
@@ -784,7 +833,7 @@ function MapExperience({
     if (urls.length > 0) {
       void Image.prefetch(urls).catch(() => undefined);
     }
-  }, [explore.data?.points, socialExplore.data]);
+  }, [checkinPoints, explore.data?.points, socialExplore.data]);
 
   // Hikâye işareti: yazarın hikâye grubu çekilip mevcut görüntüleyici açılır.
   const openStoryFor = useCallback((authorId: string | undefined) => {
@@ -876,17 +925,24 @@ function MapExperience({
     // Sosyal, keşif (mekân/emlak) ve tarihî katmanlar ayrı kümelenir:
     // yoğunluk limiti yalnızca sosyal+keşif noktalarını kısar; başkent
     // işaretleri listenin sonuna düşüp kesilmez.
-    const raw = [...(explore.data?.points ?? []), ...explorePoints, ...(socialExplore.data ?? [])];
-    // Canlı konum avatarları hiçbir zaman kümeye düşmez: yakınlaştırma/
-    // uzaklaştırmada avatarın kaybolup belirmesi engellenir.
-    const friends = raw.filter((point) => point.kind === 'friend');
+    const raw = [
+      ...(explore.data?.points ?? []),
+      ...explorePoints,
+      ...(socialExplore.data ?? []),
+      ...checkinPoints,
+    ];
+    // Canlı konum ve check-in avatarları hiçbir zaman kümeye düşmez:
+    // yakınlaştırma/uzaklaştırmada avatarın kaybolup belirmesi engellenir.
+    const friends = raw.filter(
+      (point) => point.kind === 'friend' || point.kind === 'checkin',
+    );
     const social = clusterPoints(
-      raw.filter((point) => point.kind !== 'friend'),
+      raw.filter((point) => point.kind !== 'friend' && point.kind !== 'checkin'),
       clusterZoom,
     ).slice(0, MAP_DENSITY_POINT_LIMIT[density]);
     const capitals = clusterPoints(capitalPoints, clusterZoom);
     return [...social, ...friends, ...capitals];
-  }, [clusterZoom, capitalPoints, density, explore.data?.points, explorePoints, socialExplore.data]);
+  }, [checkinPoints, clusterZoom, capitalPoints, density, explore.data?.points, explorePoints, socialExplore.data]);
 
   const markers = useMemo(() => {
     if (searchedPin && !points.some((point) => point.id === searchedPin.id)) {
@@ -1023,10 +1079,18 @@ function MapExperience({
         setPersonPoint(point);
         return;
       }
+      // Check-in pini → ilgili gönderi detayı (checkin.tsx ile aynı akış).
+      if (point.kind === 'checkin') {
+        const postId = point.meta?.postId as string | undefined;
+        if (postId) {
+          router.push(`/post/${postId}` as never);
+          return;
+        }
+      }
       setSelected(point);
       setPanel((current) => (current === 'compact' ? 'half' : current));
     },
-    [camera.zoom, historyQuery.data, moveCamera, openStoryFor, socialExplore.data],
+    [camera.zoom, historyQuery.data, moveCamera, openStoryFor, router, socialExplore.data],
   );
 
   const handlePatch = useCallback(
@@ -2202,6 +2266,13 @@ function MapExperience({
             setPersonPoint(point);
             return;
           }
+          if (point.kind === 'checkin') {
+            const postId = point.meta?.postId as string | undefined;
+            if (postId) {
+              router.push(`/post/${postId}` as never);
+              return;
+            }
+          }
           setSelected(point);
           setSearchedPin(null);
           // Listeden/avatar şeridinden seçimde harita da işarete gider.
@@ -2283,9 +2354,14 @@ function MapExperience({
           proximity={location.point ?? { lat: camera.lat, lng: camera.lng }}
           saved={savedQuery.data ?? []}
           onQueryChange={setExploreQuery}
-          exploreItems={exploreActive ? (exploreSearch.data?.items ?? []) : []}
+          exploreItems={exploreSearch.data?.items ?? []}
           exploreLoading={exploreSearch.isFetching}
           onExplorePick={focusExploreItem}
+          onVenuePick={(venue) => {
+            setSheet(null);
+            setExploreQuery('');
+            setPlaceDetailId(venue.id);
+          }}
         />
       ) : null}
 

@@ -76,7 +76,7 @@ export async function listActivities(input: {
 export async function searchPlaces(query: string): Promise<Result<ActivityPlaceResult[]>> {
   const { data, error } = await supabase.rpc('place_search', {
     p_query: query,
-    p_limit: 8,
+    p_limit: 12,
   });
   if (error) {
     return fail(rpcError(error));
@@ -117,6 +117,24 @@ export async function listVenuePeople(
   }
   const row = (data ?? {}) as { active_now?: number; people?: VenueActivePerson[] };
   return ok({ active_now: row.active_now ?? 0, people: row.people ?? [] });
+}
+
+/** Profil "Check-in" sekmesi: hesabın görünür check-in geçmişi (yeni→eski). */
+export async function fetchUserCheckinHistory(
+  username: string,
+  limit = 24,
+  offset = 0,
+): Promise<Result<{ items: ActivityEntry[]; total: number }>> {
+  const { data, error } = await supabase.rpc('user_checkin_history', {
+    p_username: username,
+    p_limit: limit,
+    p_offset: offset,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  const row = (data ?? {}) as { items?: ActivityEntry[]; total?: number };
+  return ok({ items: row.items ?? [], total: row.total ?? 0 });
 }
 
 export async function listMyActivities(): Promise<Result<ActivityEntry[]>> {

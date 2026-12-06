@@ -24,7 +24,7 @@ export const VIDEO_SORTS: { key: VideoSort; label: string }[] = [
   { key: 'recommended', label: 'Önerilen' },
   { key: 'new', label: 'Yeni' },
   { key: 'popular', label: 'En çok izlenen' },
-  { key: 'following', label: 'Takip ettiklerim' },
+  { key: 'following', label: 'Bağlantı kurduklarım' },
 ];
 
 export const VIDEO_BUCKET = 'videos';

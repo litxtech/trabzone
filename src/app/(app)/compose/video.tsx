@@ -41,6 +41,7 @@ import type { VideoVisibility } from '@/features/videos/types';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const VISIBILITIES: { key: VideoVisibility; label: string; hint: string }[] = [
   { key: 'public', label: 'Herkese açık', hint: 'Herkes görebilir' },
@@ -73,6 +74,14 @@ function formatDuration(ms: number | null): string {
 }
 
 export default function ComposeVideoScreen() {
+  return (
+    <FeatureGate feature="module.videos" title="Video">
+      <ComposeVideoScreenInner />
+    </FeatureGate>
+  );
+}
+
+function ComposeVideoScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ fromShare?: string }>();

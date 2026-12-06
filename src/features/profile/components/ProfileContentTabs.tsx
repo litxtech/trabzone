@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -14,6 +14,11 @@ import {
 } from 'react-native';
 
 import { AppImage, AppText, Avatar, ActionSheet } from '@/components/ui';
+import { CheckinTile } from '@/features/activity/components/CheckinsRail';
+import { useUserCheckinHistory } from '@/features/activity/hooks/use-activities';
+import type { ActivityEntry } from '@/features/activity/types';
+import { useCapsFeed } from '@/features/caps/hooks/use-caps';
+import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { MediaViewer, type ViewerMedia } from '@/features/feed/components/MediaViewer';
 import {
   useDeletePost,
@@ -33,6 +38,7 @@ import { newsCategoryPalette } from '@/features/news/category-theme';
 import { prefetchNewsDetail } from '@/features/news/prefetch';
 import { useUserReels } from '@/features/reels/hooks/use-reels';
 import { useMyTrips } from '@/features/ride/hooks/use-ride';
+import { openInAppShare } from '@/features/share/in-app/share-store';
 import type { RideReservation } from '@/features/ride/types';
 import { formatDateTime, formatMoney } from '@/features/ride/utils/format';
 import { reelUrl, type Reel } from '@/features/reels/services/reels-service';
@@ -47,7 +53,7 @@ import { haptics } from '@/utils/haptics';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 
 export type TabKey =
-  'posts' | 'media' | 'news' | 'reels' | 'friends' | 'saved' | 'listings' | 'trips' | 'archive';
+  'posts' | 'media' | 'news' | 'reels' | 'friends' | 'saved' | 'listings' | 'trips' | 'archive' | 'caps' | 'checkins';
 
 export type ProfileContentTabsProps = {
   username: string;
@@ -61,6 +67,12 @@ export type ProfileContentTabsProps = {
    * görüntüleyiciyi aynı modal içinde katman olarak açar.
    */
   onOpenViewer?: (items: ViewerMedia[], index: number) => void;
+  /**
+   * Profil sayfası dikey olarak tek ScrollView'da akar; sekmelerin kendi
+   * kaydırması yok. Sayfa sonuna her yaklaşıldığında ekran bu sayacı
+   * artırır — Check-in sekmesi açıkken bir sonraki 6'lı grup istenir.
+   */
+  bottomSignal?: number;
 };
 
 /**
@@ -73,6 +85,7 @@ export function ProfileContentTabs({
   isOwner,
   focusTab,
   onOpenViewer,
+  bottomSignal = 0,
 }: ProfileContentTabsProps) {
   const { theme } = useTheme();
   const router = useRouter();
@@ -215,7 +228,55 @@ export function ProfileContentTabs({
   const saved = useSavedPosts(isOwner && activeTab === 'saved');
   const listings = useSellerListings(userId || null, activeTab === 'listings');
   const reels = useUserReels(username, activeTab === 'reels');
+  const capsEnabled = useFeature('module.caps');
+  const capsFeed = useCapsFeed(
+    'new',
+    null,
+    '',
+    userId || undefined,
+    capsEnabled && activeTab === 'caps' && Boolean(userId),
+  );
+  const capsItems = useMemo(
+    () => capsFeed.data?.pages.flatMap((page) => page.items) ?? [],
+    [capsFeed.data],
+  );
   const friends = useFriends(userId, activeTab === 'friends' && !isNewsPublisher);
+  const checkins = useUserCheckinHistory(username, activeTab === 'checkins');
+  const checkinItems = useMemo(() => {
+    // Offset sayfalama: istekler arasında yeni check-in eklenirse aynı
+    // kayıt iki sayfada dönebilir — post.id ile tekilleştirilir.
+    const seen = new Set<string>();
+    const out: ActivityEntry[] = [];
+    for (const page of checkins.data?.pages ?? []) {
+      for (const entry of page.items) {
+        if (seen.has(entry.post.id)) {
+          continue;
+        }
+        seen.add(entry.post.id);
+        out.push(entry);
+      }
+    }
+    return out;
+  }, [checkins.data]);
+  // Sayfa sonuna her yaklaşıldığında bir sonraki 6'lı check-in grubu
+  // istenir. Sinyal yalnızca bir kez tüketilir — aksi halde sayfa
+  // tamamlanınca effect yeniden koşup tüm sayfaları zincirleme çeker.
+  const lastBottomSignal = useRef(0);
+  const { hasNextPage: moreCheckins, isFetchingNextPage: fetchingCheckins, fetchNextPage } =
+    checkins;
+  useEffect(() => {
+    if (bottomSignal <= lastBottomSignal.current) {
+      return;
+    }
+    lastBottomSignal.current = bottomSignal;
+    if (activeTab === 'checkins' && moreCheckins && !fetchingCheckins) {
+      void fetchNextPage();
+    }
+  }, [bottomSignal, activeTab, moreCheckins, fetchingCheckins, fetchNextPage]);
+  // Check-in pencereleri: raydaki dikey pencere dilinin kısaltılmış
+  // oranı (0.8), iki sütunlu ızgara — satır başına iki küçük pencere.
+  const checkinCellWidth = Math.max(96, Math.floor((grid.width - 10) / 2));
+  const checkinCellHeight = Math.round(checkinCellWidth / 0.8);
   const removeFriend = useRemoveFriend();
   const favorite = useToggleFavorite();
   const trips = useMyTrips(null, isOwner && activeTab === 'trips');
@@ -234,6 +295,9 @@ export function ProfileContentTabs({
       ? ([{ key: 'news', label: 'Haberler', icon: 'newspaper-outline' }] as const)
       : []),
     { key: 'media', label: 'Medya', icon: 'images-outline' },
+    ...(isNewsPublisher
+      ? []
+      : ([{ key: 'checkins', label: 'Check-in', icon: 'location-outline' }] as const)),
     { key: 'reels', label: 'Reels', icon: 'play-circle-outline' },
     ...(isNewsPublisher
       ? []
@@ -246,6 +310,7 @@ export function ProfileContentTabs({
         ] as const)
       : []),
     { key: 'listings', label: 'İlanlar', icon: 'pricetags-outline' },
+    ...(capsEnabled ? ([{ key: 'caps', label: 'Caps', icon: 'happy-outline' }] as const) : []),
   ];
 
   const renderPostGrid = (
@@ -651,6 +716,109 @@ export function ProfileContentTabs({
     );
   };
 
+  const renderCaps = () => {
+    if (capsFeed.isLoading) {
+      return (
+        <View style={styles.loading}>
+          <ActivityIndicator color={theme.colors.primary} />
+        </View>
+      );
+    }
+    if (capsFeed.isError) {
+      return (
+        <View style={styles.state}>
+          <Ionicons name="cloud-offline-outline" size={24} color={theme.colors.textSecondary} />
+          <AppText variant="body" color="textSecondary" align="center">
+            Caps’ler yüklenemedi.
+          </AppText>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Tekrar dene"
+            onPress={() => void capsFeed.refetch()}
+          >
+            <AppText variant="label" color="primaryDeep">
+              Tekrar dene
+            </AppText>
+          </Pressable>
+        </View>
+      );
+    }
+    if (capsItems.length === 0) {
+      return (
+        <View style={styles.state}>
+          <View style={[styles.stateIcon, { backgroundColor: theme.colors.primarySoft }]}>
+            <Ionicons name="happy-outline" size={22} color={theme.colors.primaryDeep} />
+          </View>
+          <AppText variant="bodyStrong" align="center">
+            Henüz caps yok
+          </AppText>
+          <AppText variant="body" color="textSecondary" align="center">
+            {isOwner
+              ? 'Hazır şablonlarla ilk caps’ini oluştur.'
+              : 'Bu hesap henüz caps paylaşmadı.'}
+          </AppText>
+          {isOwner ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Caps oluştur"
+              onPress={() => router.push('/caps/create' as never)}
+            >
+              <AppText variant="label" color="primaryDeep">
+                Caps oluştur
+              </AppText>
+            </Pressable>
+          ) : null}
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.reelsGrid} onLayout={grid.onLayout}>
+        {capsItems.map((caps) => {
+          const uri = publicMediaUrl('caps', caps.thumb_path || caps.image_path);
+          return (
+            <Pressable
+              key={caps.id}
+              accessibilityRole="button"
+              accessibilityLabel="Caps’i sohbete gönder"
+              onPress={() => {
+                haptics.tap();
+                openInAppShare({ kind: 'caps', caps });
+              }}
+              style={({ pressed }) => [
+                styles.reelCell,
+                { height: reelCellHeight, opacity: pressed ? 0.82 : 1 },
+              ]}
+            >
+              {uri ? (
+                <AppImage
+                  source={{ uri }}
+                  style={StyleSheet.absoluteFill}
+                  recycleKey={caps.id}
+                />
+              ) : (
+                <View style={styles.reelFallback}>
+                  <Ionicons name="happy-outline" size={22} color="#7F8CA6" />
+                </View>
+              )}
+              <View style={styles.reelShade} />
+              <View style={styles.reelMeta}>
+                <Ionicons name="heart" size={9} color="rgba(255,255,255,0.85)" />
+                <AppText
+                  variant="caption"
+                  color="rgba(255,255,255,0.9)"
+                  style={styles.reelMetaText}
+                >
+                  {formatCount(caps.like_count)}
+                </AppText>
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
+    );
+  };
+
   return (
     <View style={styles.wrapper}>
       <ScrollView
@@ -749,7 +917,71 @@ export function ProfileContentTabs({
           )
         : null}
 
+      {activeTab === 'checkins' ? (
+        checkins.isLoading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator color={theme.colors.primary} />
+          </View>
+        ) : checkins.isError ? (
+          <View style={styles.state}>
+            <Ionicons name="cloud-offline-outline" size={24} color={theme.colors.textSecondary} />
+            <AppText variant="body" color="textSecondary" align="center">
+              Check-in&apos;ler yüklenemedi.
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Tekrar dene"
+              onPress={() => void checkins.refetch()}
+            >
+              <AppText variant="label" color="primary">
+                Tekrar dene
+              </AppText>
+            </Pressable>
+          </View>
+        ) : checkinItems.length === 0 ? (
+          <View style={styles.state}>
+            <Ionicons name="location-outline" size={26} color={theme.colors.textTertiary} />
+            <AppText variant="bodyStrong">
+              {isOwner ? 'Henüz check-in yapmadın' : 'Henüz check-in yok'}
+            </AppText>
+            <AppText variant="caption" color="textSecondary" align="center">
+              {isOwner
+                ? 'Bir mekânda "Ben Buradayım" paylaştığında burada listelenir.'
+                : 'Bu hesabın görünür check-in kaydı yok.'}
+            </AppText>
+          </View>
+        ) : (
+          <View>
+            <View style={styles.checkinGrid} onLayout={grid.onLayout}>
+              {checkinItems.map((entry) => (
+                <View
+                  key={entry.post.id}
+                  style={{ width: checkinCellWidth, height: checkinCellHeight }}
+                >
+                  <CheckinTile
+                    entry={entry}
+                    fill
+                    onPress={() => {
+                      haptics.tap();
+                      prefetchPostDetail(queryClient, entry.post.id);
+                      router.push(`/post/${entry.post.id}` as never);
+                    }}
+                  />
+                </View>
+              ))}
+            </View>
+            {checkins.isFetchingNextPage ? (
+              <View style={styles.moreLoading}>
+                <ActivityIndicator size="small" color={theme.colors.textTertiary} />
+              </View>
+            ) : null}
+          </View>
+        )
+      ) : null}
+
       {activeTab === 'reels' ? renderReels() : null}
+
+      {activeTab === 'caps' ? renderCaps() : null}
 
       {activeTab === 'saved'
         ? renderPostGrid(
@@ -1098,6 +1330,14 @@ export function ProfileContentTabs({
 const styles = StyleSheet.create({
   wrapper: { marginTop: 20 },
   friendList: { marginTop: 12, gap: 8 },
+  checkinGrid: {
+    marginTop: 12,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingHorizontal: 16,
+  },
+  moreLoading: { alignItems: 'center', paddingVertical: 14 },
   friendRow: {
     flexDirection: 'row',
     alignItems: 'center',

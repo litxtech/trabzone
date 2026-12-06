@@ -5,20 +5,22 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
-  Modal,
+  BackHandler,
+  Platform,
   Pressable,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
-import ReAnimated from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 
-import { AppText, Button, ScreenHeader } from '@/components/ui';
+import { AppText, Button, IconButton, ScreenHeader } from '@/components/ui';
 import { useCreatePost } from '@/features/feed/hooks/use-feed';
 import { uploadMedia } from '@/features/media/media-service';
+import { releaseTempFile } from '@/features/media/local-file';
 import { formatAudioDuration } from '@/features/messaging/voice/voice-utils';
-import { useKeyboard, useKeyboardBottomInset } from '@/providers/keyboard';
+import { useScreenActive } from '@/hooks/use-screen-active';
+import type { PostVisibility } from '@/features/feed/services/feed-service';
 import { useSession } from '@/stores/auth-store';
 import { useReduceMotion } from '@/perf/use-reduce-motion';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -26,9 +28,50 @@ import { haptics } from '@/utils/haptics';
 import { toMessage } from '@/utils/error-message';
 
 import { useVoicePostPlayer } from './player';
-import { useVoicePostRecorder, VOICE_POST_MAX_SECONDS } from './recorder';
+import { useVoicePostRecorder, VOICE_POST_MAX_SECONDS, type VoicePostTake } from './recorder';
+import { trimVoiceTake } from './trim';
+import { VoiceTrimRange, type VoiceRange } from './VoiceTrimRange';
 
 const MAX_BODY = 4000;
+
+const MIC_IDEAS = [
+  ['Sahne senin', 'Patlat bir şarkı, platform kendine gelsin!'],
+  ['Gündem sende', 'Engin siyasi bilgini konuştur. Bugünün manşetini sen atsaydın ne derdin?'],
+  ['Bir el lazım', 'Yardıma mı ihtiyacın var? Ses ver, neye ihtiyacın olduğunu anlat.'],
+  ['Merak köşesi', 'Aklına takılanı sor. Belki cevabı bilen biri tam şu an seni dinliyordur.'],
+  ['Maç sonrası', 'Son düdük çaldı, mikrofon sende. Maçın kırılma anı neydi?'],
+  ['Gülme sırası', 'Bugün başına gelen en komik şeyi anlat. Taklitler serbest.'],
+] as const;
+
+function MicIdea() {
+  const { theme } = useTheme();
+  const [index, setIndex] = useState(0);
+  const [label, prompt] = MIC_IDEAS[index] ?? MIC_IDEAS[0];
+  return (
+    <View style={[styles.ideaCard, { backgroundColor: theme.colors.primarySoft }]}>
+      <View style={styles.ideaHeading}>
+        <Ionicons name="sparkles-outline" size={16} color={theme.colors.primary} />
+        <AppText variant="overline" color="primary">
+          {label}
+        </AppText>
+      </View>
+      <AppText variant="bodyStrong" accessibilityLiveRegion="polite">
+        {prompt}
+      </AppText>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Başka bir kayıt fikri göster"
+        onPress={() => setIndex((current) => (current + 1) % MIC_IDEAS.length)}
+        style={({ pressed }) => [styles.nextIdea, { opacity: pressed ? 0.65 : 1 }]}
+      >
+        <Ionicons name="shuffle-outline" size={15} color={theme.colors.primary} />
+        <AppText variant="label" color="primary">
+          Başka fikir
+        </AppText>
+      </Pressable>
+    </View>
+  );
+}
 
 function formatClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -70,10 +113,7 @@ function MicPulse({ color }: { color: string }) {
         return (
           <Animated.View
             key={index}
-            style={[
-              styles.pulseRing,
-              { borderColor: color, transform: [{ scale }], opacity },
-            ]}
+            style={[styles.pulseRing, { borderColor: color, transform: [{ scale }], opacity }]}
           />
         );
       })}
@@ -102,15 +142,19 @@ function LiveWaveform({ peaks, color, dim }: { peaks: number[]; color: string; d
   );
 }
 
-const PREVIEW_BARS = 48;
-
 /** Kaydedilen sesin büyük önizleme oynatıcısı; akış kartıyla aynı çaları paylaşır. */
 function PreviewVoicePlayer({
   mediaId,
   uri,
   peaks,
   durationMs,
+  range,
+  onRangeChange,
+  disabled,
 }: {
+  range: VoiceRange | null;
+  onRangeChange: (next: VoiceRange) => void;
+  disabled: boolean;
   mediaId: string;
   uri: string;
   peaks: number[];
@@ -118,7 +162,8 @@ function PreviewVoicePlayer({
 }) {
   const { theme } = useTheme();
   const voice = useVoicePostPlayer();
-  const accent = theme.colors.primary;
+  const stop = voice?.stopIfActive;
+  useEffect(() => () => stop?.(mediaId), [mediaId, stop]);
 
   const active = voice?.activeId === mediaId;
   const playing = active && Boolean(voice?.playing);
@@ -126,42 +171,19 @@ function PreviewVoicePlayer({
   const positionSec = active ? (voice?.positionSec ?? 0) : 0;
   const fileSec = durationMs / 1000;
   const totalSec = active && (voice?.durationSec ?? 0) > 0 ? voice.durationSec : fileSec;
-  const progress = totalSec > 0 ? Math.min(1, positionSec / totalSec) : 0;
-
-  const bars = useMemo(() => {
-    const source =
-      peaks.length > 0
-        ? peaks
-        : Array.from({ length: PREVIEW_BARS }, (_, i) => {
-            const t = i / PREVIEW_BARS;
-            return 0.25 + 0.55 * Math.abs(Math.sin(t * Math.PI * 3 + 0.6));
-          });
-    const out = new Array<number>(PREVIEW_BARS).fill(0);
-    const per = source.length / PREVIEW_BARS;
-    for (let i = 0; i < PREVIEW_BARS; i += 1) {
-      const idx = Math.min(source.length - 1, Math.floor(i * per));
-      out[i] = Math.min(1, Math.max(0.07, source[idx] ?? 0));
-    }
-    return out;
-  }, [peaks]);
-
-  const playedIndex = Math.floor(progress * bars.length);
-  const trackW = useRef(0);
+  const setBounds = voice?.setPreviewBounds;
+  useEffect(() => {
+    setBounds?.(range ? { id: mediaId, start: range.start / 1000, end: range.end / 1000 } : null);
+    return () => setBounds?.(null);
+  }, [mediaId, range, setBounds]);
+  const cursorMs = Math.max(
+    range?.start ?? 0,
+    Math.min(range?.end ?? durationMs, positionSec * 1000),
+  );
 
   const onToggle = useCallback(() => {
     voice?.toggle({ id: mediaId, uri });
   }, [mediaId, uri, voice]);
-
-  const onSeek = useCallback(
-    (x: number) => {
-      if (!voice || !active || totalSec <= 0) {
-        return;
-      }
-      const ratio = Math.min(1, Math.max(0, x / trackW.current));
-      voice.seekTo(ratio * totalSec);
-    },
-    [active, totalSec, voice],
-  );
 
   return (
     <View
@@ -177,10 +199,7 @@ function PreviewVoicePlayer({
         accessibilityRole="button"
         accessibilityLabel={playing ? 'Duraklat' : 'Sesi dinle'}
         onPress={onToggle}
-        style={({ pressed }) => [
-          styles.previewPlayButton,
-          { opacity: pressed ? 0.8 : 1 },
-        ]}
+        style={({ pressed }) => [styles.previewPlayButton, { opacity: pressed ? 0.8 : 1 }]}
       >
         <LinearGradient
           colors={theme.gradients.primary}
@@ -202,40 +221,31 @@ function PreviewVoicePlayer({
       </Pressable>
 
       <View style={styles.previewMiddle}>
-        <Pressable
-          accessibilityRole="adjustable"
-          accessibilityLabel="Ses içinde sar"
-          onLayout={(event) => {
-            trackW.current = event.nativeEvent.layout.width;
+        <View style={styles.previewTimeRow}>
+          <AppText variant="overline" color="primary">
+            ÖNİZLEME
+          </AppText>
+          <AppText variant="caption" color="textSecondary">
+            {playing ? 'Çalıyor' : 'Dinle'}
+          </AppText>
+        </View>
+        <VoiceTrimRange
+          duration={durationMs}
+          peaks={peaks}
+          position={cursorMs}
+          value={range}
+          onChange={onRangeChange}
+          disabled={disabled}
+          onSeek={(ms) => {
+            if (active) voice?.seekTo(ms / 1000);
           }}
-          onPress={(event) => onSeek(event.nativeEvent.locationX)}
-          style={styles.previewWaveArea}
-        >
-          <View style={styles.previewBars}>
-            {bars.map((peak, index) => {
-              const played = index < playedIndex;
-              return (
-                <View
-                  key={index}
-                  style={[
-                    styles.previewBar,
-                    {
-                      height: `${Math.round(14 + peak * 86)}%`,
-                      backgroundColor: played ? accent : theme.colors.borderStrong,
-                      opacity: played ? 1 : 0.5,
-                    },
-                  ]}
-                />
-              );
-            })}
-          </View>
-        </Pressable>
+        />
         <View style={styles.previewTimeRow}>
           <AppText variant="caption" color="textTertiary" style={styles.tabular}>
-            {formatAudioDuration(active ? positionSec : 0)}
+            {formatClock(cursorMs)}
           </AppText>
           <AppText variant="caption" color="textTertiary" style={styles.tabular}>
-            {formatAudioDuration(totalSec || fileSec)}
+            −{formatClock(Math.max(0, (range?.end ?? totalSec * 1000) - cursorMs))}
           </AppText>
         </View>
       </View>
@@ -243,16 +253,16 @@ function PreviewVoicePlayer({
   );
 }
 
-/**
- * Sesli gönderi paneli — kayıt, önizleme ve paylaşım tek sayfada.
- * Route'ta tam ekran, composer'da sheet (pageSheet Modal) olarak kullanılır;
- * kendi güvenli alanını yönettiği için ikisinde de aynı görünür.
- */
-export function VoicePostSheet({ onClose }: { onClose: () => void }) {
+/** Embedded in the existing composer; only the legacy route supplies a screen. */
+export function VoicePostSheet({
+  onClose,
+  visibility = 'public',
+}: {
+  onClose: () => void;
+  visibility?: PostVisibility;
+}) {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const { isVisible: keyboardVisible } = useKeyboard();
-  const keyboardPad = useKeyboardBottomInset();
+  const screenActive = useScreenActive();
   const session = useSession();
   const recorder = useVoicePostRecorder();
   const createPost = useCreatePost();
@@ -262,7 +272,50 @@ export function VoicePostSheet({ onClose }: { onClose: () => void }) {
   const [uploadRatio, setUploadRatio] = useState(0);
   const [uploadLabel, setUploadLabel] = useState<string | null>(null);
 
-  const take = recorder.take;
+  const [cut, setCut] = useState<VoicePostTake | null>(null);
+  const [range, setRange] = useState<VoiceRange | null>(null);
+  const [trimming, setTrimming] = useState(false);
+  const held = useRef(false);
+  const starting = useRef(false);
+  const lock = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(
+    () => () => {
+      if (cut) void releaseTempFile(cut.uri);
+    },
+    [cut],
+  );
+  const take = cut ?? recorder.take;
+  const applyTrim = async () => {
+    if (!range || !recorder.take || lock.current) return;
+    if (range.start === 0 && range.end === recorder.take.durationMs) {
+      setCut(null);
+      setRange(null);
+      return;
+    }
+    lock.current = true;
+    setTrimming(true);
+    try {
+      const next = await trimVoiceTake(recorder.take, range.start, range.end);
+      if (!alive.current) {
+        void releaseTempFile(next.uri);
+        return;
+      }
+      setCut(next);
+      setRange(null);
+    } catch (error) {
+      if (alive.current) Alert.alert('Ses kırpılamadı', toMessage(error));
+    } finally {
+      lock.current = false;
+      if (alive.current) setTrimming(false);
+    }
+  };
   const recording = recorder.phase === 'recording';
   const paused = recorder.phase === 'paused';
   const active = recording || paused;
@@ -286,6 +339,7 @@ export function VoicePostSheet({ onClose }: { onClose: () => void }) {
   );
 
   const requestBack = useCallback(() => {
+    if (lock.current) return;
     if (active) {
       Alert.alert('Kaydı iptal et', 'Devam eden ses kaydı silinecek.', [
         { text: 'Vazgeç', style: 'cancel' },
@@ -315,24 +369,76 @@ export function VoicePostSheet({ onClose }: { onClose: () => void }) {
     onClose();
   }, [active, recorder, onClose, take]);
 
-  const startRecording = useCallback(async () => {
-    haptics.tap();
-    const ok = await recorder.start();
-    if (!ok) {
-      Alert.alert(
-        'Mikrofon izni gerekli',
-        'Sesli gönderi oluşturmak için mikrofon iznini ayarlardan açmalısın.',
-      );
-    }
-  }, [recorder]);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !screenActive) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      requestBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [requestBack, screenActive]);
 
-  const finishRecording = useCallback(async () => {
+  const release = useCallback(() => {
+    held.current = false;
+    if (!starting.current)
+      void recorderRef.current.finish().catch(() => {
+        if (alive.current) Alert.alert('Kayıt tamamlanamadı', 'Tekrar basılı tutarak kaydet.');
+      });
+  }, []);
+  useEffect(() => {
+    if (!screenActive && held.current) release();
+  }, [screenActive, release]);
+
+  const startRecording = useCallback(async () => {
+    if (starting.current || held.current || !screenActive || lock.current) return;
+    held.current = true;
+    starting.current = true;
     haptics.tap();
-    await recorder.finish();
-  }, [recorder]);
+    try {
+      const ok = await recorderRef.current.start(() => held.current && alive.current);
+      if (!ok && held.current && alive.current) {
+        held.current = false;
+        Alert.alert('Kayıt başlatılamadı', 'Mikrofon erişimini kontrol edip tekrar dene.');
+      }
+      if (ok && !held.current && alive.current) await recorderRef.current.finish();
+    } finally {
+      starting.current = false;
+    }
+  }, [screenActive]);
+
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHold = useCallback(() => {
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  }, []);
+  useEffect(() => clearHold, [clearHold, screenActive]);
+  const micGesture = useMemo(
+    () =>
+      Gesture.LongPress()
+        // Claim the touch before the surrounding list can turn a slight drift into a scroll.
+        .minDuration(0)
+        .maxDistance(Number.MAX_SAFE_INTEGER)
+        .shouldCancelWhenOutside(false)
+        .enabled(screenActive)
+        .runOnJS(true)
+        // eslint-disable-next-line react-hooks/refs -- RNGH registers this touch callback; it does not execute during render.
+        .onStart(() => {
+          clearHold();
+          holdTimer.current = setTimeout(() => {
+            holdTimer.current = null;
+            if (alive.current) void startRecording();
+          }, 180);
+        })
+        // eslint-disable-next-line react-hooks/refs -- runs on touch release or native interruption.
+        .onFinalize(() => {
+          clearHold();
+          if (held.current) release();
+        }),
+    [clearHold, release, screenActive, startRecording],
+  );
 
   const publish = useCallback(async () => {
-    if (!take || publishing) {
+    if (!take || range || lock.current) {
       return;
     }
     const userId = session?.user?.id;
@@ -340,6 +446,7 @@ export function VoicePostSheet({ onClose }: { onClose: () => void }) {
       Alert.alert('Oturum gerekli', 'Paylaşmak için tekrar giriş yapmalısın.');
       return;
     }
+    lock.current = true;
     setPublishing(true);
     setUploadRatio(0);
     setUploadLabel('Ses hazırlanıyor');
@@ -359,6 +466,7 @@ export function VoicePostSheet({ onClose }: { onClose: () => void }) {
         },
       });
       if (!uploaded.ok) {
+        lock.current = false;
         setPublishing(false);
         setUploadLabel(null);
         Alert.alert('Ses yüklenemedi', uploaded.error.message);
@@ -376,11 +484,12 @@ export function VoicePostSheet({ onClose }: { onClose: () => void }) {
               waveform: take.peaks.length > 0 ? take.peaks : null,
             },
           ],
-          visibility: 'public',
+          visibility,
           city: null,
         },
         {
           onSuccess: () => {
+            lock.current = false;
             haptics.success();
             setPublishing(false);
             // Yerel taslak dosyası artık sunucuda; önbellekteki kopyayı sil.
@@ -388,83 +497,27 @@ export function VoicePostSheet({ onClose }: { onClose: () => void }) {
             onClose();
           },
           onError: (error) => {
+            lock.current = false;
             setPublishing(false);
             setUploadLabel(null);
-            Alert.alert('Paylaşım başarısız', `${toMessage(error)}\n\nKayıtın hâlâ burada; tekrar deneyebilirsin.`);
+            Alert.alert(
+              'Paylaşım başarısız',
+              `${toMessage(error)}\n\nKayıtın hâlâ burada; tekrar deneyebilirsin.`,
+            );
           },
         },
       );
     } catch (error) {
+      lock.current = false;
       setPublishing(false);
       setUploadLabel(null);
       Alert.alert('Paylaşım başarısız', toMessage(error));
     }
-  }, [caption, createPost, publishing, recorder, onClose, session, take]);
+  }, [caption, createPost, range, recorder, onClose, session, take, visibility]);
 
   const accent = theme.colors.primary;
 
-  // Alt dock: duruma göre kayıt kontrolleri / yayınla / büyük mikrofon.
-  const footerContent = active ? (
-    <View style={styles.controls}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Kaydı sil"
-        onPress={() => void recorder.discard()}
-        style={({ pressed }) => [
-          styles.controlButton,
-          styles.controlDanger,
-          { backgroundColor: theme.colors.dangerSoft, opacity: pressed ? 0.7 : 1 },
-        ]}
-      >
-        <Ionicons name="trash-outline" size={20} color={theme.colors.danger} />
-        <AppText variant="label" color={theme.colors.danger}>
-          Sil
-        </AppText>
-      </Pressable>
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={paused ? 'Kayda devam et' : 'Kaydı duraklat'}
-        onPress={recorder.togglePause}
-        style={({ pressed }) => [
-          styles.controlButton,
-          styles.controlNeutral,
-          {
-            backgroundColor: theme.colors.surfaceMuted,
-            opacity: pressed ? 0.7 : 1,
-          },
-        ]}
-      >
-        <Ionicons name={paused ? 'play' : 'pause'} size={20} color={theme.colors.text} />
-        <AppText variant="label" color="text">
-          {paused ? 'Devam' : 'Duraklat'}
-        </AppText>
-      </Pressable>
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Kaydı tamamla"
-        onPress={() => void finishRecording()}
-        style={({ pressed }) => [
-          styles.controlButton,
-          styles.controlPrimary,
-          { opacity: pressed ? 0.85 : 1 },
-        ]}
-      >
-        <LinearGradient
-          colors={theme.gradients.primary}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.controlGradient}
-        >
-          <Ionicons name="checkmark" size={20} color="#FFFFFF" />
-          <AppText variant="label" color="#FFFFFF">
-            Tamamla
-          </AppText>
-        </LinearGradient>
-      </Pressable>
-    </View>
-  ) : take ? (
+  const footerContent = take ? (
     <View style={styles.footerCol}>
       {publishing ? (
         <View style={styles.progressWrap}>
@@ -480,345 +533,211 @@ export function VoicePostSheet({ onClose }: { onClose: () => void }) {
             {uploadLabel ?? 'Yükleniyor'} %{Math.round(uploadRatio * 100)}
           </AppText>
         </View>
+      ) : range ? (
+        <Button
+          label={trimming ? 'Kırpılıyor…' : 'Kırpmayı uygula'}
+          disabled={trimming}
+          onPress={() => void applyTrim()}
+        />
       ) : (
-        <Button label="Sesli Gönderiyi Paylaş" onPress={() => void publish()} />
+        <Button label="Onayla ve paylaş" onPress={() => void publish()} />
       )}
       {publishing ? (
         <ActivityIndicator size="small" color={accent} style={styles.publishSpinner} />
       ) : null}
     </View>
-  ) : (
-    <View style={styles.micDock}>
-      <View style={styles.micWrap}>
-        <MicPulse color={accent} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Kaydı başlat"
-          onPress={() => void startRecording()}
-          disabled={publishing}
-          style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }]}
-        >
-          <LinearGradient
-            colors={theme.gradients.primary}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.micButton}
-          >
-            <Ionicons name="mic" size={52} color="#FFFFFF" />
-          </LinearGradient>
-        </Pressable>
-      </View>
-      <AppText variant="caption" color="textTertiary" align="center">
-        Başlamak için mikrofona dokun.
-      </AppText>
-    </View>
-  );
+  ) : null;
 
   return (
-    <Modal
-      visible
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={requestBack}
+    <View
+      style={[
+        styles.stage,
+        { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+      ]}
     >
-      <ReAnimated.View
-        style={[
-          styles.root,
-          { backgroundColor: theme.colors.background, paddingTop: insets.top + 4 },
-          keyboardPad,
-        ]}
-      >
-        <View style={styles.grabber} />
-        <ScreenHeader
-          title={take ? 'Sesli Gönderini Hazırla' : 'Sesli Gönderi'}
-          subtitle={active ? 'Ses kaydediliyor' : undefined}
-          onBack={requestBack}
-          right={
-            active ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Kaydı durdur ve sil"
-                onPress={() => void recorder.discard()}
-                style={({ pressed }) => [styles.headerAction, { opacity: pressed ? 0.6 : 1 }]}
-              >
-                <Ionicons name="trash-outline" size={18} color={theme.colors.danger} />
-              </Pressable>
-            ) : undefined
-          }
-        />
-
-        {active ? (
-          <View style={styles.stage}>
-            {/* Üst durum: REC + büyük süre */}
-            <View style={styles.statusRow}>
-              <View style={[styles.recDot, { backgroundColor: theme.colors.danger }]} />
-              <AppText variant="overline" color={theme.colors.danger}>
-                {paused ? 'DURAKLATILDI' : 'KAYIT'}
-              </AppText>
-              <AppText variant="h1" color="text" style={styles.timer}>
-                {formatClock(recorder.durationMs)}
-              </AppText>
-            </View>
-
-            {/* Canlı dalga biçimi */}
-            <View
-              style={[
-                styles.waveCard,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: `${accent}26`,
-                },
-              ]}
-            >
-              <LiveWaveform
-                peaks={recorder.livePeaks}
-                color={accent}
-                dim={paused}
+      <ScreenHeader title="Sesli gönderi" onBack={requestBack} />
+      {!take ? (
+        <View style={[styles.micDock, { backgroundColor: theme.colors.surfaceMuted }]}>
+          <View style={styles.meterHead}>
+            <View style={styles.meterLabel}>
+              <View
+                style={[
+                  styles.recDot,
+                  { backgroundColor: active ? theme.colors.danger : theme.colors.textTertiary },
+                ]}
               />
+              <AppText variant="overline" color={active ? 'danger' : 'textSecondary'}>
+                {active ? 'KAYITTA' : 'KAYDA HAZIR'}
+              </AppText>
             </View>
-
-            <AppText variant="caption" color="textTertiary" align="center">
-              {formatAudioDuration(recorder.durationMs / 1000)} · en fazla{' '}
-              {formatAudioDuration(VOICE_POST_MAX_SECONDS)} kayıt
+            <AppText variant="caption" color="textSecondary">
+              Sınır {formatAudioDuration(VOICE_POST_MAX_SECONDS)}
             </AppText>
           </View>
-        ) : take ? (
-          <View style={styles.stage}>
-            <View style={styles.previewPlayer}>
-              <PreviewVoicePlayer
-                mediaId={`draft-${recorder.takeId}`}
-                uri={take.uri}
-                peaks={take.peaks}
-                durationMs={take.durationMs}
-              />
-              <AppText variant="caption" color="textTertiary" align="center" style={styles.previewMeta}>
-                {formatAudioDuration(take.durationMs / 1000)}
-                {take.size ? ` · ${(take.size / (1024 * 1024)).toFixed(1)} MB` : ''}
-              </AppText>
-            </View>
-
-            <View style={styles.captionWrap}>
-              <TextInput
-                value={caption}
-                onChangeText={(text) => setCaption(text.slice(0, MAX_BODY))}
-                placeholder="Düşüncelerini anlat… (isteğe bağlı)"
-                placeholderTextColor={theme.colors.textTertiary}
-                multiline
-                maxLength={MAX_BODY}
-                style={[
-                  styles.captionInput,
-                  {
-                    color: theme.colors.text,
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
-                  },
-                ]}
-              />
-              <AppText variant="caption" color="textTertiary" align="right">
-                {caption.length}/{MAX_BODY}
-              </AppText>
-            </View>
-
-            <View style={styles.previewActions}>
-              <Pressable
+          <AppText variant="h1" align="center" style={styles.elapsed}>
+            {formatClock(active ? recorder.durationMs : 0).padStart(5, '0')}
+          </AppText>
+          <View style={[styles.waveCard, { backgroundColor: theme.colors.surface }]}>
+            <LiveWaveform
+              peaks={active ? recorder.livePeaks : []}
+              color={accent}
+              dim={!recording}
+            />
+          </View>
+          <View style={styles.micWrap}>
+            {!active ? <MicPulse color={accent} /> : null}
+            <GestureDetector gesture={micGesture} touchAction="none">
+              <View
+                accessible
                 accessibilityRole="button"
-                accessibilityLabel="Kaydı yeniden oluştur"
-                disabled={publishing}
+                accessibilityLabel="Basılı tutarak ses kaydet"
+                accessibilityHint="Bıraktığında kayıt durur ve önizleme açılır."
+                style={[
+                  styles.micButton,
+                  { backgroundColor: active ? theme.colors.danger : accent },
+                ]}
+              >
+                <Ionicons name="mic" size={30} color="#FFFFFF" />
+              </View>
+            </GestureDetector>
+          </View>
+          <AppText variant="label">
+            {active ? 'Dinlemek için bırak' : 'Kaydetmek için basılı tut'}
+          </AppText>
+        </View>
+      ) : null}
+      {take ? (
+        <>
+          <PreviewVoicePlayer
+            mediaId={`draft-${recorder.takeId}-${take.uri}`}
+            uri={take.uri}
+            peaks={take.peaks}
+            durationMs={take.durationMs}
+            range={range}
+            onRangeChange={setRange}
+            disabled={trimming || publishing}
+          />
+          {range && recorder.take ? (
+            <>
+              <AppText variant="caption" color="textSecondary">
+                Renkli bölüm kalır. Dinlerken uçları sürükle; çubukta bir noktaya dokunarak oraya
+                sar.
+              </AppText>
+              <Button
+                variant="ghost"
+                label="Kırpmadan vazgeç"
+                disabled={trimming}
+                onPress={() => setRange(null)}
+              />
+            </>
+          ) : (
+            <View style={styles.editActions}>
+              {Platform.OS !== 'web' && recorder.take && recorder.take.durationMs > 250 ? (
+                cut ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    fullWidth={false}
+                    label="Orijinale dön"
+                    disabled={publishing}
+                    onPress={() => setCut(null)}
+                  />
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    fullWidth={false}
+                    label="Sesi kırp"
+                    disabled={publishing}
+                    onPress={() => setRange({ start: 0, end: take.durationMs })}
+                  />
+                )
+              ) : null}
+              <IconButton
+                name="refresh-outline"
+                variant="soft"
+                accessibilityLabel="Yeniden kaydet"
+                disabled={publishing || trimming}
                 onPress={() => {
                   haptics.tap();
-                  void recorder.discard();
+                  // Otomatik başlamaz — taslak silinir, mikrofon ekranına
+                  // dönülür; kullanıcı yeni kaydı basılı tutarak başlatır.
+                  setCut(null);
+                  setRange(null);
+                  void recorder.clearTake();
                 }}
-                style={({ pressed }) => [
-                  styles.reRecordButton,
-                  {
-                    borderColor: theme.colors.border,
-                    opacity: pressed || publishing ? 0.6 : 1,
-                  },
-                ]}
-              >
-                <Ionicons name="refresh" size={17} color={theme.colors.textSecondary} />
-                <AppText variant="label" color="textSecondary">
-                  Yeniden Kaydet
-                </AppText>
-              </Pressable>
+              />
             </View>
-          </View>
-        ) : (
-          <View style={styles.stageIdle}>
-            {/* Canlı hero: gradient + nabız hissi veren cam mikrofon rozeti */}
-            <LinearGradient
-              colors={['#12275E', theme.colors.primaryDeep, theme.colors.primary, '#5B4BE8']}
-              locations={[0, 0.45, 0.8, 1]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.voiceHero}
-            >
-              <View style={[styles.voiceHeroOrb, styles.voiceHeroOrbA]} pointerEvents="none" />
-              <View style={[styles.voiceHeroOrb, styles.voiceHeroOrbB]} pointerEvents="none" />
-
-              <View style={styles.voiceHeroIcon}>
-                <Ionicons name="mic" size={24} color="#FFFFFF" />
-              </View>
-              <AppText variant="h2" color="#FFFFFF" align="center">
-                Sesini paylaş
-              </AppText>
-              <AppText
-                variant="body"
-                color="rgba(255,255,255,0.82)"
-                align="center"
-                style={styles.voiceHeroSub}
-              >
-                {'Düşüncelerini sesinle anlat,\nTrabzone\u2019da paylaş.'}
-              </AppText>
-              <View style={styles.voiceHeroChip}>
-                <Ionicons name="time-outline" size={13} color="rgba(255,255,255,0.9)" />
-                <AppText variant="caption" color="rgba(255,255,255,0.9)">
-                  En fazla {formatAudioDuration(VOICE_POST_MAX_SECONDS)} kayıt
-                </AppText>
-              </View>
-            </LinearGradient>
-          </View>
-        )}
-
-        <View
+          )}
+        </>
+      ) : null}
+      {!active && !take ? <MicIdea /> : null}
+      <View style={styles.captionWrap}>
+        <AppText variant="label">Açıklama (isteğe bağlı)</AppText>
+        <TextInput
+          value={caption}
+          onChangeText={setCaption}
+          editable={!publishing && !trimming}
+          accessibilityLabel="Gönderi açıklaması"
+          placeholder="Sesine birkaç kelime ekle…"
+          placeholderTextColor={theme.colors.textTertiary}
+          multiline
+          maxLength={MAX_BODY}
           style={[
-            styles.footerPad,
+            styles.captionInput,
             {
-              backgroundColor: theme.colors.background,
-              borderTopColor: theme.colors.divider,
-              paddingBottom: keyboardVisible ? 10 : insets.bottom + 10,
+              color: theme.colors.text,
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
             },
           ]}
-        >
-          {footerContent}
-        </View>
-      </ReAnimated.View>
-    </Modal>
+        />
+      </View>
+      {footerContent}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  grabber: {
-    alignSelf: 'center',
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(128,128,128,0.35)',
-    marginBottom: 4,
-  },
-  headerAction: { padding: 6 },
-  stage: {
-    flex: 1,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 24,
-    justifyContent: 'space-between',
-    gap: 16,
-  },
-  statusRow: {
+  ideaCard: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 4, borderRadius: 16, gap: 5 },
+  ideaHeading: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  nextIdea: {
+    minHeight: 44,
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    justifyContent: 'center',
+    gap: 6,
   },
-  recDot: { width: 8, height: 8, borderRadius: 4 },
-  timer: { fontVariant: ['tabular-nums'], marginLeft: 8 },
+  stage: { padding: 12, gap: 12, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth },
+  editActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   waveCard: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 8,
-    borderRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 16,
+    alignSelf: 'stretch',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
     overflow: 'hidden',
   },
+  meterHead: {
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  meterLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  recDot: { width: 8, height: 8, borderRadius: 4 },
+  elapsed: { fontSize: 38, lineHeight: 46, fontVariant: ['tabular-nums'] },
   waveRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    height: 140,
+    gap: 2,
+    height: 30,
     width: '100%',
   },
-  waveBar: { flex: 1, borderRadius: 2, minWidth: 2 },
-  controls: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  controlButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    height: 52,
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
-  controlGradient: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  controlDanger: {},
-  controlNeutral: {},
-  controlPrimary: {},
-  stageIdle: { flex: 1, paddingHorizontal: 20, paddingTop: 12, gap: 16 },
-  voiceHero: {
-    borderRadius: 26,
-    paddingVertical: 30,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-    gap: 8,
-    overflow: 'hidden',
-  },
-  voiceHeroOrb: {
-    position: 'absolute',
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-  },
-  voiceHeroOrbA: { width: 180, height: 180, top: -70, right: -50 },
-  voiceHeroOrbB: {
-    width: 120,
-    height: 120,
-    bottom: -60,
-    left: -40,
-    backgroundColor: 'rgba(124,77,255,0.18)',
-  },
-  voiceHeroIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  voiceHeroSub: { lineHeight: 21, maxWidth: 300 },
-  voiceHeroChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.3)',
-  },
-  footerPad: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-  },
+  waveBar: { flex: 1, borderRadius: 3 },
   footerCol: { gap: 8 },
-  micDock: { alignItems: 'center', gap: 8 },
+  micDock: { alignItems: 'center', gap: 10, padding: 14, borderRadius: 18 },
   micWrap: { alignItems: 'center', justifyContent: 'center' },
   pulseWrap: {
     position: 'absolute',
@@ -827,14 +746,14 @@ const styles = StyleSheet.create({
   },
   pulseRing: {
     position: 'absolute',
-    width: 128,
-    height: 128,
+    width: 64,
+    height: 64,
     borderRadius: 64,
     borderWidth: 1.5,
   },
   micButton: {
-    width: 128,
-    height: 128,
+    width: 64,
+    height: 64,
     borderRadius: 64,
     alignItems: 'center',
     justifyContent: 'center',
@@ -867,14 +786,6 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   previewMiddle: { flex: 1, gap: 8 },
-  previewWaveArea: { height: 52, justifyContent: 'center' },
-  previewBars: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    height: '100%',
-  },
-  previewBar: { flex: 1, borderRadius: 2.5, minWidth: 2 },
   previewTimeRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -891,18 +802,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 21,
     textAlignVertical: 'top',
-  },
-  previewPlayer: { alignItems: 'center', gap: 4 },
-  previewMeta: { marginTop: 2 },
-  previewActions: { alignItems: 'center' },
-  reRecordButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 44,
-    paddingHorizontal: 18,
-    borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
   },
   progressWrap: { gap: 8 },
   progressTrack: {

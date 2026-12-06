@@ -188,6 +188,10 @@ export type FeedPost = {
   /** İlçe/mahalle/şehir konum etiketi; mekân bağlantısı ayrı yerde tutulur. */
   location?: PostLocationRef | null;
   media: PostMedia[];
+  /** Gönderi sahibi yorumları kapattıysa true — sahip dışındakiler yazamaz. */
+  comments_locked?: boolean;
+  /** Admin/yetkili tarafından akışa sabitlenmiş mi? (süresi dolmamış) */
+  pinned?: boolean;
   /** Akışta yeniden paylaşım mı? */
   is_repost?: boolean;
   /** Yeniden paylaşımın kaynak gönderisi (kök gönderi); silindiyse null. */
@@ -196,6 +200,8 @@ export type FeedPost = {
 };
 
 export type FeedPage = {
+  /** 'all' filtresinin ilk sayfasında dönen sabitlenmiş gönderiler. */
+  pinned?: FeedPost[];
   items: FeedPost[];
   next_cursor: string | null;
   /** 'popular' keyset imlecinin skor bileşeni (sunucu 0403+). */
@@ -225,6 +231,8 @@ export type PostComment = {
   created_at: string;
   is_mine: boolean;
   can_delete: boolean;
+  /** Gönderi sahibi tarafından sabitlenmiş mi? */
+  pinned?: boolean;
   author_id: string;
   author_username: string;
   author_first_name: string | null;
@@ -284,7 +292,9 @@ export async function fetchFeed(params: {
 
   const page = (data ?? {}) as FeedPage;
   return ok({
-    items: page.items ?? [],
+    // Sabitlenmişler yalnızca ilk sayfada gelir ve sunucu tarafında temel
+    // listeden hariç tutulur — burada başa eklemek çakışma yaratmaz.
+    items: [...(page.pinned ?? []), ...(page.items ?? [])],
     next_cursor: page.next_cursor ?? null,
     next_score: page.next_score ?? null,
     next_id: page.next_id ?? null,
@@ -310,6 +320,8 @@ export async function createPost(input: {
   topics?: string[] | null;
   /** Konum etiketi: {kind:'district'|'neighborhood'|'city', id} — mekân için place_link_content kullanılır. */
   location?: { kind: string; id: string } | null;
+  /** true ise gönderi yorumlara kapalı paylaşılır. */
+  commentsLocked?: boolean;
 }): Promise<Result<string>> {
   const { data, error } = await supabase.rpc('feed_create_post', {
     p_body: input.body,
@@ -318,6 +330,7 @@ export async function createPost(input: {
     p_city: input.city,
     p_topics: input.topics ?? null,
     p_location: input.location ?? null,
+    p_comments_locked: input.commentsLocked ?? false,
   });
 
   if (error) {
@@ -339,6 +352,8 @@ export async function updatePost(input: {
   topics?: string[];
   /** undefined: dokunma · null/'clear': konum etiketini kaldır · {kind,id}: yaz. */
   location?: { kind: string; id: string } | 'clear';
+  /** undefined: dokunma · boolean: yorum kilidi güncellenir. */
+  commentsLocked?: boolean;
 }): Promise<Result<FeedPost>> {
   const { data, error } = await supabase.rpc('feed_update_post', {
     p_post_id: input.postId,
@@ -351,6 +366,7 @@ export async function updatePost(input: {
         : input.location === 'clear'
           ? {}
           : input.location,
+    p_comments_locked: input.commentsLocked ?? null,
   });
 
   if (error) {
@@ -365,6 +381,48 @@ export async function deletePost(postId: string): Promise<Result<null>> {
     return fail(rpcError(error));
   }
   return ok(null);
+}
+
+/**
+ * Gönderiyi 'all' akışının başına sabitler — yalnız admin/yetkili.
+ * `hours` null ise süresiz; süresi dolan pin kendiliğinden düşer.
+ */
+export async function pinFeedPost(
+  postId: string,
+  hours: number | null,
+): Promise<Result<{ pinned_until: string | null }>> {
+  const { data, error } = await supabase.rpc('feed_pin', {
+    p_post_id: postId,
+    p_hours: hours,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(data as { pinned_until: string | null });
+}
+
+/** Akış sabitlemesini kaldırır — yalnız admin/yetkili. */
+export async function unpinFeedPost(postId: string): Promise<Result<null>> {
+  const { error } = await supabase.rpc('feed_unpin', { p_post_id: postId });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(null);
+}
+
+/** Gönderinin yorum kilidini açar/kapatır — yalnızca gönderi sahibi. */
+export async function setPostCommentsLocked(
+  postId: string,
+  locked: boolean,
+): Promise<Result<FeedPost>> {
+  const { data, error } = await supabase.rpc('feed_set_comments_locked', {
+    p_post_id: postId,
+    p_locked: locked,
+  });
+  if (error) {
+    return fail(rpcError(error));
+  }
+  return ok(data as FeedPost);
 }
 
 /** Gönderiyi arşivler (true) veya arşivden çıkarır (false); yalnızca yazar. */
@@ -433,6 +491,7 @@ export type PostLiker = {
   avatar_path: string | null;
   city: string | null;
   is_verified: boolean;
+  is_supporter?: boolean;
   is_founder?: boolean;
   liked_at: string;
 };

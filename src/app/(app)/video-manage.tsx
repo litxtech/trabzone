@@ -12,12 +12,21 @@ import type { VideoCard as VideoCardType, VideoVisibility } from '@/features/vid
 import { SafetySheet } from '@/features/safety/components/SafetySheet';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 /**
  * Video sahibi yönetim paneli: düzenle (başlık/açıklama/kategori/
  * görünürlük/yorum kilidi), istatistik, yayından kaldır ve silme.
  */
 export default function VideoManageScreen() {
+  return (
+    <FeatureGate feature="module.videos" title="Video yönetimi">
+      <VideoManageScreenInner />
+    </FeatureGate>
+  );
+}
+
+function VideoManageScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const videos = useMyVideos();

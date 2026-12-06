@@ -45,6 +45,10 @@ export function listingStatusLabel(status: string | null | undefined): { label: 
       return { label: 'Reddedildi', tone: 'danger' };
     case 'expired':
       return { label: 'Süresi doldu', tone: 'warning' };
+    case 'sold':
+      return { label: 'Satıldı', tone: 'success' };
+    case 'archived':
+      return { label: 'Yayından kaldırıldı', tone: 'neutral' };
     case 'removed':
       return { label: 'Kaldırıldı', tone: 'danger' };
     default:

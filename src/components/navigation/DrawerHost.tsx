@@ -1,6 +1,6 @@
-import { usePathname } from 'expo-router';
+import { useIsFocused, usePathname } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
-import { BackHandler, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { BackHandler, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DrawerMenu } from '@/components/navigation/DrawerMenu';
 import { ProfileMenu } from '@/components/navigation/ProfileMenu';
+import { setFeedVideoSuspended } from '@/features/feed/video/feed-video-store';
 import {
   DrawerContext,
   type DrawerContextValue,
@@ -46,33 +47,37 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+// These destinations reuse the tabs screen rather than covering it.
+const TAB_PATHS = new Set(['/feed', '/discover', '/reels', '/profile']);
+
 export function DrawerHost({ children }: PropsWithChildren) {
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
+  const focused = useIsFocused();
 
   /**
-   * Kenardan kaydirarak menu acmak yalnizca akista calisir. Diger ekranlarda
-   * ayni hareket isletim sisteminin "geri" jestine aittir; burada yakalanirsa
-   * kullanici geri donemez ve hamburger beklenmedik sekilde acilir.
+   * Kenardan kaydirarak menu acmak yalnizca akis ve profil ekranlarinda
+   * calisir. Diger ekranlarda ayni hareket isletim sisteminin "geri" jestine
+   * aittir; burada yakalanirsa kullanici geri donemez ve hamburger
+   * beklenmedik sekilde acilir. Profilde 'profile' varyanti acilir.
    */
-  const edgeEnabled = pathname === '/feed';
+  const edgeVariant: DrawerVariant | null =
+    pathname === '/feed' ? 'main' : pathname === '/profile' ? 'profile' : null;
+  const edgeEnabled = edgeVariant !== null;
 
+  const [mounted, setMounted] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
+  const [variant, setVariant] = useState<DrawerVariant>('main');
   const panelWidth = Math.round(Math.min(width * PANEL_WIDTH_RATIO, PANEL_MAX_WIDTH));
   const closedX = -panelWidth;
 
   const translateX = useSharedValue(closedX);
   const startX = useSharedValue(closedX);
-
-  const [mounted, setMounted] = useState(false);
-  const [isOpen, setIsOpen] = useState(false);
-  const [variant, setVariant] = useState<DrawerVariant>('main');
-
   // Paneli kapanis animasyonu bitince sokmek icin JS zamanlayicisi kullanilir;
   // animasyon callback'ine bagimli olmak platformlar arasi tutarsiz.
   const unmountTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const cancelUnmount = useCallback(() => {
     if (unmountTimer.current) {
       clearTimeout(unmountTimer.current);
@@ -105,17 +110,35 @@ export function DrawerHost({ children }: PropsWithChildren) {
     setIsOpen(false);
     translateX.set(withTiming(closedX, CLOSE_TIMING));
     cancelUnmount();
-    unmountTimer.current = setTimeout(() => setMounted(false), CLOSE_TIMING.duration + 60);
+    unmountTimer.current = setTimeout(() => {
+      setMounted(false);
+    }, CLOSE_TIMING.duration + 60);
   }, [cancelUnmount, closedX, translateX]);
+
+  // Stack destinations cover this mounted drawer; popping only uncovers it.
+  const closeForMenu = useCallback((href?: string) => {
+    if (!href || TAB_PATHS.has(href.split(/[?#]/)[0] ?? '')) close();
+  }, [close]);
 
   const prepareDrag = useCallback(
     (next: DrawerVariant) => {
       cancelUnmount();
       setVariant(next);
       setMounted(true);
+      translateX.set(closedX);
     },
-    [cancelUnmount],
+    [cancelUnmount, closedX, translateX],
   );
+
+  // Panel mount oldugu surece (acilis/kaydirma dahil) akis videosu sessiz
+  // bekler; menu kapaninca oynatma kaldigi yerden devam eder.
+  useEffect(() => {
+    if (!mounted) {
+      return;
+    }
+    setFeedVideoSuspended(true, 'drawer');
+    return () => setFeedVideoSuspended(false, 'drawer');
+  }, [mounted]);
 
   // Rotation / split-view changes must not leave a half-open panel behind.
   // Yalnızca panelWidth (closedX) değiştiğinde sıfırlanır: kapanışta isOpen
@@ -133,15 +156,20 @@ export function DrawerHost({ children }: PropsWithChildren) {
   }, [closedX, isOpen, translateX]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (Platform.OS !== 'android' || !focused || (!isOpen && pathname !== '/feed')) {
       return;
     }
+    // Android can consume the edge swipe as system Back before the pan sees it.
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      close();
+      if (isOpen) {
+        close();
+      } else {
+        open('main');
+      }
       return true;
     });
     return () => subscription.remove();
-  }, [close, isOpen]);
+  }, [close, focused, isOpen, open, pathname]);
 
   const edgeGesture = useMemo(
     () =>
@@ -153,7 +181,7 @@ export function DrawerHost({ children }: PropsWithChildren) {
         // eslint-disable-next-line react-hooks/refs
         .onBegin(() => {
           startX.set(translateX.get());
-          runOnJS(prepareDrag)('main');
+          runOnJS(prepareDrag)(edgeVariant ?? 'main');
         })
         .onUpdate((event) => {
           translateX.set(clamp(startX.get() + event.translationX, closedX, 0));
@@ -162,12 +190,12 @@ export function DrawerHost({ children }: PropsWithChildren) {
         .onEnd((event) => {
           const shouldOpen = event.translationX > panelWidth * 0.26 || event.velocityX > 620;
           if (shouldOpen) {
-            runOnJS(openPanel)('main');
+            runOnJS(openPanel)(edgeVariant ?? 'main');
           } else {
             runOnJS(close)();
           }
         }),
-    [closedX, close, openPanel, panelWidth, prepareDrag, startX, translateX],
+    [closedX, close, edgeVariant, openPanel, panelWidth, prepareDrag, startX, translateX],
   );
 
   const panelGesture = useMemo(
@@ -265,7 +293,10 @@ export function DrawerHost({ children }: PropsWithChildren) {
         ) : null}
 
         {mounted ? (
-          <View style={StyleSheet.absoluteFill} pointerEvents={isOpen ? 'auto' : 'none'}>
+          <View
+            style={StyleSheet.absoluteFill}
+            pointerEvents={isOpen ? 'auto' : 'none'}
+          >
             <GestureDetector gesture={backdropGesture}>
               <Animated.View
                 style={[
@@ -305,9 +336,9 @@ export function DrawerHost({ children }: PropsWithChildren) {
                 ]}
               >
                 {variant === 'main' ? (
-                  <DrawerMenu onClose={close} />
+                  <DrawerMenu onClose={closeForMenu} />
                 ) : (
-                  <ProfileMenu onClose={close} />
+                  <ProfileMenu onClose={closeForMenu} />
                 )}
               </Animated.View>
             </GestureDetector>

@@ -53,7 +53,14 @@ export type PdfSectionSpec = {
 
 export type PdfDocumentSpec = {
   /** Belge türü; dosya adı ve doğrulama kodunda kullanılır. */
-  kind: 'market_receipt' | 'market_sales' | 'ride_summary' | 'ride_statement' | 'admin_report' | 'generic';
+  kind:
+    | 'market_receipt'
+    | 'market_sales'
+    | 'ride_summary'
+    | 'ride_statement'
+    | 'wallet_statement'
+    | 'admin_report'
+    | 'generic';
   title: string;
   subtitle?: string;
   badge?: { label: string; tone?: PdfTone };

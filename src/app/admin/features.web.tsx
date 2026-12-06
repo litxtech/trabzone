@@ -1,9 +1,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useMemo, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Badge, Button, TextField } from '@/components/ui';
-import { AdminPage, AdminSection, AdminToolbar, FilterChips } from '@/features/admin/components/AdminPage';
+import { AdminPage, AdminSection, AdminToolbar } from '@/features/admin/components/AdminPage';
 import { ReasonDialog } from '@/features/admin/components/ReasonDialog';
 import { StatCard, StatGrid } from '@/features/admin/components/StatCard';
 import { useAdminToast } from '@/features/admin/components/AdminToast';
@@ -17,6 +18,77 @@ import type { ApprovalRequest, FeatureFlag } from '@/features/admin/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTimeTr } from '@/utils/date';
 
+/**
+ * Bayrakların uygulamadaki konumuna göre sabit sıralı bölümleri.
+ * Anahtar öneki eşleşir; hiçbir bölüme düşmeyen anahtarlar "Diğer"e gider.
+ * Sıra uygulamanın görünüm sırasını izler: önce sekmeler, sonra + menüsü,
+ * akış bölümleri, hamburger modülleri, sosyal, para, karşılama, sistem.
+ */
+const FLAG_SECTIONS: {
+  key: string;
+  title: string;
+  subtitle: string;
+  prefixes: string[];
+}[] = [
+  {
+    key: 'tabs',
+    title: 'Alt sekme çubuğu',
+    subtitle: 'Akış · Keşfet · Reels · Profil sekmeleri ve sekmelerin kendisi.',
+    prefixes: ['tab.'],
+  },
+  {
+    key: 'share',
+    title: 'Paylaş (+) menüsü',
+    subtitle: 'Alt çubuktaki + düğmesinin paylaşım aksiyonları.',
+    prefixes: ['share.'],
+  },
+  {
+    key: 'feed',
+    title: 'Akış sekmesi bölümleri',
+    subtitle: 'Hikâye, Konsey, paylaşım alanı, anlık gelişme, canlı yayın ve anket rayları.',
+    prefixes: ['feed.'],
+  },
+  {
+    key: 'modules',
+    title: 'Menü ve modüller',
+    subtitle: 'Hamburger menü girişleri ve açtıkları modül ekranları.',
+    prefixes: ['module.', 'map.'],
+  },
+  {
+    key: 'social',
+    title: 'Sosyal özellikler',
+    subtitle: 'Gönderi, yorum, hikâye, reels yükleme, etiket ve ilan oluşturma.',
+    prefixes: ['social.', 'reels.', 'marketplace.'],
+  },
+  {
+    key: 'money',
+    title: 'Ödeme ve abonelik',
+    subtitle: 'Kartla ödeme seçeneği ve Destekçi abonelik sistemi.',
+    prefixes: ['payments.', 'subscription.'],
+  },
+  {
+    key: 'welcome',
+    title: 'Keşfet ve karşılama',
+    subtitle: 'Yeni üye karşılama kartları ve haftalık üye listeleri.',
+    prefixes: ['welcome.'],
+  },
+  {
+    key: 'system',
+    title: 'Sistem ve güvenlik',
+    subtitle: 'Kayıt, bakım duyurusu ve kampanya bildirimleri.',
+    prefixes: ['auth.', 'notifications.', 'app.'],
+  },
+];
+
+function sectionFor(flagKey: string): string {
+  for (const section of FLAG_SECTIONS) {
+    if (section.prefixes.some((prefix) => flagKey.startsWith(prefix))) {
+      return section.key;
+    }
+  }
+  return 'other';
+}
+
 export default function AdminFeaturesScreen() {
   const { theme } = useTheme();
   const toast = useAdminToast();
@@ -24,24 +96,29 @@ export default function AdminFeaturesScreen() {
   const flags = useFeatureFlags();
   const setFlag = useFeatureFlagSet();
   const decide = useApprovalDecide();
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState<string>('all');
+  // `?q=` parametresi: panel araması bayrak aramasını önceden doldurur
+  // (örn. "feed.checkins" sonucu bu sayfayı filtreli açar).
+  const params = useLocalSearchParams<{ q?: string }>();
+  const qParam = Array.isArray(params.q) ? params.q[0] : params.q;
+  const [search, setSearch] = useState(qParam ?? '');
+  useEffect(() => {
+    if (qParam) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSearch(qParam);
+    }
+  }, [qParam]);
   const [pendingFlag, setPendingFlag] = useState<FeatureFlag | null>(null);
-  const [decision, setDecision] = useState<{ approval: ApprovalRequest; approve: boolean } | null>(null);
+  const [decision, setDecision] = useState<{ approval: ApprovalRequest; approve: boolean } | null>(
+    null,
+  );
 
   const permissions = me.data?.permissions ?? [];
   const canManage = permissions.includes('feature.manage');
   const canApprove = permissions.includes('admin.manage');
 
-  const categories = useMemo(
-    () => Array.from(new Set((flags.data?.items ?? []).map((flag) => flag.category))).sort(),
-    [flags.data],
-  );
-
-  const visible = useMemo(() => {
+  const sections = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('tr-TR');
-    return (flags.data?.items ?? []).filter((flag) => {
-      if (category !== 'all' && flag.category !== category) return false;
+    const items = (flags.data?.items ?? []).filter((flag) => {
       if (!term) return true;
       return (
         flag.key.toLocaleLowerCase('tr-TR').includes(term) ||
@@ -49,7 +126,27 @@ export default function AdminFeaturesScreen() {
         (flag.description ?? '').toLocaleLowerCase('tr-TR').includes(term)
       );
     });
-  }, [flags.data, search, category]);
+    const grouped = new Map<string, FeatureFlag[]>();
+    for (const flag of items) {
+      const key = sectionFor(flag.key);
+      grouped.set(key, [...(grouped.get(key) ?? []), flag]);
+    }
+    const ordered = FLAG_SECTIONS.map((section) => ({
+      ...section,
+      items: grouped.get(section.key) ?? [],
+    })).filter((section) => section.items.length > 0);
+    const other = grouped.get('other') ?? [];
+    if (other.length > 0) {
+      ordered.push({
+        key: 'other',
+        title: 'Diğer',
+        subtitle: 'Bir bölüme atanmamış anahtarlar.',
+        prefixes: [],
+        items: other,
+      });
+    }
+    return ordered;
+  }, [flags.data, search]);
 
   const enabledCount = (flags.data?.items ?? []).filter((flag) => flag.enabled).length;
   const criticalCount = (flags.data?.items ?? []).filter((flag) => flag.critical).length;
@@ -58,18 +155,41 @@ export default function AdminFeaturesScreen() {
   return (
     <AdminPage
       title="Özellik Kontrol Merkezi"
-      subtitle="Sunucu taraflı feature flag yönetimi; kritik değişiklikler ikinci yönetici onayı gerektirir."
+      subtitle="Uygulamadaki özellikleri buradan açıp kapatırsın. Değişiklikler anında yansır; kritik anahtarlar ikinci bir yöneticinin onayını ister."
       refreshing={flags.isRefetching}
       onRefresh={() => void flags.refetch()}
-      actions={<Badge label={canManage ? 'feature.manage' : 'Salt okunur'} tone={canManage ? 'accent' : 'neutral'} />}
+      actions={
+        <Badge
+          label={canManage ? 'Düzenleme yetkisi' : 'Salt okunur'}
+          tone={canManage ? 'accent' : 'neutral'}
+        />
+      }
     >
       <StatGrid>
-        <StatCard label="Açık özellik" value={String(enabledCount)} icon="toggle-outline" tone="success" hint={`${flags.data?.items.length ?? 0} toplam anahtar`} />
-        <StatCard label="Kritik anahtar" value={String(criticalCount)} icon="lock-closed-outline" tone="danger" hint="İkinci onay gerekir" />
-        <StatCard label="Onay bekleyen" value={String(pendingCount)} icon="checkmark-done-outline" tone={pendingCount ? 'warning' : 'primary'} hint="Süper admin kararı" />
+        <StatCard
+          label="Açık özellik"
+          value={String(enabledCount)}
+          icon="toggle-outline"
+          tone="success"
+          hint={`${flags.data?.items.length ?? 0} toplam anahtar`}
+        />
+        <StatCard
+          label="Kritik anahtar"
+          value={String(criticalCount)}
+          icon="lock-closed-outline"
+          tone="danger"
+          hint="İkinci onay gerekir"
+        />
+        <StatCard
+          label="Onay bekleyen"
+          value={String(pendingCount)}
+          icon="checkmark-done-outline"
+          tone={pendingCount ? 'warning' : 'primary'}
+          hint="Süper admin kararı"
+        />
       </StatGrid>
 
-      <AdminSection title="Özellik anahtarları" subtitle="Her anahtar belgelenmiş ve denetlenebilir olmalıdır.">
+      <AdminSection title="Özellik anahtarları" subtitle="Adı veya açıklamasıyla ara.">
         <AdminToolbar>
           <View style={{ flexGrow: 1, flexBasis: 260, minWidth: 220 }}>
             <TextField
@@ -81,84 +201,95 @@ export default function AdminFeaturesScreen() {
             />
           </View>
         </AdminToolbar>
-        <FilterChips
-          options={[
-            { key: 'all', label: 'Tüm kategoriler' },
-            ...categories.map((item) => ({ key: item, label: item })),
-          ]}
-          value={category}
-          onChange={setCategory}
-        />
+      </AdminSection>
 
-        {visible.map((flag) => (
-          <View
-            key={flag.key}
-            style={[
-              styles.flagRow,
-              {
-                borderColor: flag.critical ? theme.colors.warning : theme.colors.divider,
-                backgroundColor: flag.critical ? theme.colors.warningSoft : 'transparent',
-              },
-            ]}
-          >
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <View style={styles.flagTitleRow}>
-                <AppText variant="bodyStrong" numberOfLines={1}>
-                  {flag.label}
+      {sections.map((section) => (
+        <AdminSection
+          key={section.key}
+          title={section.title}
+          subtitle={section.subtitle}
+          action={
+            <Badge
+              label={`${section.items.filter((flag) => flag.enabled).length}/${section.items.length} açık`}
+              tone="neutral"
+            />
+          }
+        >
+          {section.items.map((flag) => (
+            <View
+              key={flag.key}
+              style={[
+                styles.flagRow,
+                {
+                  borderColor: flag.critical ? theme.colors.warning : theme.colors.divider,
+                  backgroundColor: flag.critical ? theme.colors.warningSoft : 'transparent',
+                },
+              ]}
+            >
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <View style={styles.flagTitleRow}>
+                  <AppText variant="bodyStrong" numberOfLines={1}>
+                    {flag.label}
+                  </AppText>
+                  {flag.critical ? <Badge label="Kritik" tone="warning" /> : null}
+                  {flag.is_public ? <Badge label="Herkes görebilir" tone="accent" /> : null}
+                </View>
+                <AppText variant="caption" color="textTertiary" style={{ fontFamily: 'monospace' }}>
+                  {flag.key}
                 </AppText>
-                {flag.critical ? <Badge label="kritik" tone="warning" /> : null}
-                <Badge label={flag.category} tone="neutral" />
-                {flag.is_public ? <Badge label="genel" tone="accent" /> : null}
+                <AppText variant="caption" color="textSecondary" numberOfLines={2}>
+                  {flag.description ?? 'Açıklama yok.'}
+                </AppText>
+                {flag.rollout_note ? (
+                  <AppText variant="caption" color="textTertiary" numberOfLines={2}>
+                    Not: {flag.rollout_note}
+                  </AppText>
+                ) : null}
+                <AppText variant="caption" color="textTertiary">
+                  {formatDateTimeTr(flag.updated_at)} · {flag.updated_by_name ?? 'Sistem'}
+                </AppText>
               </View>
-              <AppText variant="caption" color="textTertiary" style={{ fontFamily: 'monospace' }}>
-                {flag.key}
-              </AppText>
-              <AppText variant="caption" color="textSecondary" numberOfLines={2}>
-                {flag.description ?? 'Açıklama yok.'}
-              </AppText>
-              {flag.rollout_note ? (
-                <AppText variant="caption" color="textTertiary" numberOfLines={2}>
-                  Not: {flag.rollout_note}
-                </AppText>
-              ) : null}
-              <AppText variant="caption" color="textTertiary">
-                {formatDateTimeTr(flag.updated_at)} · {flag.updated_by_name ?? 'Sistem'}
-              </AppText>
-            </View>
 
-            <View style={{ alignItems: 'flex-end', gap: 5 }}>
-              <Pressable
-                accessibilityRole="switch"
-                accessibilityState={{ checked: flag.enabled, disabled: !canManage }}
-                disabled={!canManage || setFlag.isPending}
-                onPress={() => setPendingFlag(flag)}
-                style={[
-                  styles.switchTrack,
-                  { backgroundColor: flag.enabled ? theme.colors.success : theme.colors.borderStrong },
-                ]}
-              >
-                <View
+              <View style={{ alignItems: 'flex-end', gap: 5 }}>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: flag.enabled, disabled: !canManage }}
+                  disabled={!canManage || setFlag.isPending}
+                  onPress={() => setPendingFlag(flag)}
                   style={[
-                    styles.switchThumb,
+                    styles.switchTrack,
                     {
-                      backgroundColor: '#FFFFFF',
-                      alignSelf: flag.enabled ? 'flex-end' : 'flex-start',
+                      backgroundColor: flag.enabled
+                        ? theme.colors.success
+                        : theme.colors.borderStrong,
                     },
                   ]}
-                />
-              </Pressable>
-              <AppText variant="caption" color={flag.enabled ? 'success' : 'textTertiary'}>
-                {flag.enabled ? 'Açık' : 'Kapalı'}
-              </AppText>
+                >
+                  <View
+                    style={[
+                      styles.switchThumb,
+                      {
+                        backgroundColor: '#FFFFFF',
+                        alignSelf: flag.enabled ? 'flex-end' : 'flex-start',
+                      },
+                    ]}
+                  />
+                </Pressable>
+                <AppText variant="caption" color={flag.enabled ? 'success' : 'textTertiary'}>
+                  {flag.enabled ? 'Açık' : 'Kapalı'}
+                </AppText>
+              </View>
             </View>
-          </View>
-        ))}
-      </AdminSection>
+          ))}
+        </AdminSection>
+      ))}
 
       <AdminSection
         title="Onay bekleyen değişiklikler"
-        subtitle="Kritik feature flag değişiklikleri süper admin onayı olmadan uygulanmaz."
-        action={<Badge label={`${pendingCount} bekliyor`} tone={pendingCount ? 'warning' : 'neutral'} />}
+        subtitle="Kritik anahtar değişiklikleri süper admin onayı olmadan uygulanmaz."
+        action={
+          <Badge label={`${pendingCount} bekliyor`} tone={pendingCount ? 'warning' : 'neutral'} />
+        }
       >
         {(flags.data?.pending_approvals ?? []).length === 0 ? (
           <View style={styles.emptyApprovals}>
@@ -169,10 +300,14 @@ export default function AdminFeaturesScreen() {
           </View>
         ) : (
           flags.data?.pending_approvals.map((approval) => (
-            <View key={approval.id} style={[styles.approvalRow, { borderColor: theme.colors.divider }]}>
+            <View
+              key={approval.id}
+              style={[styles.approvalRow, { borderColor: theme.colors.divider }]}
+            >
               <View style={{ flex: 1, minWidth: 0 }}>
                 <AppText variant="caption" style={{ fontWeight: '700' }}>
-                  {String(approval.payload.key ?? approval.target_id)} → {String(approval.payload.enabled) === 'true' ? 'aç' : 'kapat'}
+                  {String(approval.payload.key ?? approval.target_id)} →{' '}
+                  {String(approval.payload.enabled) === 'true' ? 'aç' : 'kapat'}
                 </AppText>
                 <AppText variant="caption" color="textSecondary" numberOfLines={2}>
                   {approval.reason}
@@ -183,8 +318,20 @@ export default function AdminFeaturesScreen() {
               </View>
               {canApprove ? (
                 <View style={{ flexDirection: 'row', gap: 5 }}>
-                  <Button label="Onayla" size="sm" variant="primary" fullWidth={false} onPress={() => setDecision({ approval, approve: true })} />
-                  <Button label="Reddet" size="sm" variant="outline" fullWidth={false} onPress={() => setDecision({ approval, approve: false })} />
+                  <Button
+                    label="Onayla"
+                    size="sm"
+                    variant="primary"
+                    fullWidth={false}
+                    onPress={() => setDecision({ approval, approve: true })}
+                  />
+                  <Button
+                    label="Reddet"
+                    size="sm"
+                    variant="outline"
+                    fullWidth={false}
+                    onPress={() => setDecision({ approval, approve: false })}
+                  />
                 </View>
               ) : (
                 <Badge label="Süper admin onayı" tone="neutral" />
@@ -242,7 +389,11 @@ export default function AdminFeaturesScreen() {
         onConfirm={async ({ reason }) => {
           if (!decision) return;
           try {
-            await decide.mutateAsync({ approvalId: decision.approval.id, approve: decision.approve, reason });
+            await decide.mutateAsync({
+              approvalId: decision.approval.id,
+              approve: decision.approve,
+              reason,
+            });
             setDecision(null);
             toast.success(decision.approve ? 'Değişiklik onaylandı.' : 'Talep reddedildi.');
             void flags.refetch();

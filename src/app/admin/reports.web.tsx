@@ -1,6 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useLocalSearchParams } from 'expo-router';
 import { useRouter } from '@/utils/router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AppText, Badge, Button } from '@/components/ui';
@@ -26,8 +27,8 @@ const QUEUES: { key: Queue; label: string }[] = [
 
 const reasonLabel = (report: AdminReport) =>
   report.is_child_safety
-    ? CHILD_REASON_MAP[report.child_reason_code ?? 'child_other']?.label ?? 'Çocuk güvenliği'
-    : REPORT_REASONS.find((item) => item.code === report.reason_code)?.label ?? 'Bildirim';
+    ? (CHILD_REASON_MAP[report.child_reason_code ?? 'child_other']?.label ?? 'Çocuk güvenliği')
+    : (REPORT_REASONS.find((item) => item.code === report.reason_code)?.label ?? 'Bildirim');
 
 const statusTone = (status: string): 'success' | 'warning' | 'danger' | 'neutral' => {
   if (['resolved', 'action_taken', 'closed'].includes(status)) return 'success';
@@ -51,7 +52,18 @@ const statusLabel = (status: string) => {
 export default function AdminReportsQueueScreen() {
   const { theme } = useTheme();
   const router = useRouter();
-  const [queue, setQueue] = useState<Queue>('new');
+  // `?queue=` parametresi: panel araması kuyruk sekmesine derin bağlanır.
+  const params = useLocalSearchParams<{ queue?: string }>();
+  const queueParam = Array.isArray(params.queue) ? params.queue[0] : params.queue;
+  const [queue, setQueue] = useState<Queue>(() =>
+    QUEUES.some((item) => item.key === queueParam) ? (queueParam as Queue) : 'new',
+  );
+  useEffect(() => {
+    if (queueParam && QUEUES.some((item) => item.key === queueParam)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setQueue(queueParam as Queue);
+    }
+  }, [queueParam]);
   const reportsQuery = useAdminReports({ queue });
 
   const reports = useMemo(() => reportsQuery.data?.items ?? [], [reportsQuery.data]);
@@ -76,7 +88,12 @@ export default function AdminReportsQueueScreen() {
             </AppText>
             {row.is_child_safety ? <Badge label="Çocuk güvenliği" tone="danger" /> : null}
           </View>
-          <AppText variant="caption" color="textTertiary" style={{ fontFamily: 'monospace' }} numberOfLines={1}>
+          <AppText
+            variant="caption"
+            color="textTertiary"
+            style={{ fontFamily: 'monospace' }}
+            numberOfLines={1}
+          >
             {row.report_no}
           </AppText>
         </View>
@@ -89,7 +106,12 @@ export default function AdminReportsQueueScreen() {
       render: (row) => (
         <View style={{ gap: 2 }}>
           <Badge label={REPORT_TARGET_LABEL[row.target_type] ?? row.target_type} tone="neutral" />
-          <AppText variant="caption" color="textTertiary" style={{ fontFamily: 'monospace' }} numberOfLines={1}>
+          <AppText
+            variant="caption"
+            color="textTertiary"
+            style={{ fontFamily: 'monospace' }}
+            numberOfLines={1}
+          >
             {row.target_id}
           </AppText>
         </View>
@@ -112,8 +134,12 @@ export default function AdminReportsQueueScreen() {
       width: 0.8,
       render: (row) => (
         <Badge
-          label={row.priority === 'critical' ? 'Kritik' : row.priority === 'high' ? 'Yüksek' : 'Normal'}
-          tone={row.priority === 'critical' ? 'danger' : row.priority === 'high' ? 'warning' : 'neutral'}
+          label={
+            row.priority === 'critical' ? 'Kritik' : row.priority === 'high' ? 'Yüksek' : 'Normal'
+          }
+          tone={
+            row.priority === 'critical' ? 'danger' : row.priority === 'high' ? 'warning' : 'neutral'
+          }
         />
       ),
     },
@@ -125,7 +151,7 @@ export default function AdminReportsQueueScreen() {
         <View style={{ gap: 2 }}>
           <Badge label={statusLabel(row.status_code)} tone={statusTone(row.status_code)} />
           <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-            {row.assigned_to ? row.assignee_name ?? 'Atanmış' : 'Atanmamış'}
+            {row.assigned_to ? (row.assignee_name ?? 'Atanmış') : 'Atanmamış'}
           </AppText>
         </View>
       ),
@@ -186,10 +212,33 @@ export default function AdminReportsQueueScreen() {
       }
     >
       <StatGrid>
-        <StatCard label="Kuyruk toplamı" value={String(reportsQuery.data?.total ?? 0)} icon="flag-outline" hint="Seçili kuyruk" />
-        <StatCard label="Kritik" value={String(stats.critical)} icon="alert-circle-outline" tone={stats.critical ? 'danger' : 'success'} hint="Öncelikli inceleme" />
-        <StatCard label="Çocuk güvenliği" value={String(stats.child)} icon="shield-half-outline" tone={stats.child ? 'danger' : 'success'} hint="30 dk / 4 sa SLA" />
-        <StatCard label="Gecikmiş" value={String(stats.overdue)} icon="time-outline" tone={stats.overdue ? 'warning' : 'success'} hint={`${stats.unassigned} atanmamış`} />
+        <StatCard
+          label="Kuyruk toplamı"
+          value={String(reportsQuery.data?.total ?? 0)}
+          icon="flag-outline"
+          hint="Seçili kuyruk"
+        />
+        <StatCard
+          label="Kritik"
+          value={String(stats.critical)}
+          icon="alert-circle-outline"
+          tone={stats.critical ? 'danger' : 'success'}
+          hint="Öncelikli inceleme"
+        />
+        <StatCard
+          label="Çocuk güvenliği"
+          value={String(stats.child)}
+          icon="shield-half-outline"
+          tone={stats.child ? 'danger' : 'success'}
+          hint="30 dk / 4 sa SLA"
+        />
+        <StatCard
+          label="Gecikmiş"
+          value={String(stats.overdue)}
+          icon="time-outline"
+          tone={stats.overdue ? 'warning' : 'success'}
+          hint={`${stats.unassigned} atanmamış`}
+        />
       </StatGrid>
 
       <AdminSection

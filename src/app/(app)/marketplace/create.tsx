@@ -44,6 +44,7 @@ import {
 } from '@/features/explore/utils/geo-match';
 import { pickMedia, type PickSource } from '@/features/media/media-picker';
 import { makeImageThumb, publicMediaUrl, uploadMedia } from '@/features/media/media-service';
+import { generateVideoPoster } from '@/features/media/video-service';
 import { MapCanvas } from '@/features/map/components/MapCanvas';
 import type { MapFocus } from '@/features/map/components/map-canvas-types';
 import { reverseGeocodeDetailed, searchPlaces } from '@/features/map/services/map-service';
@@ -72,6 +73,7 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 
 const STEPS = ['Kategori', 'Bilgiler', 'Fiyat', 'Medya', 'Konum', 'Önizleme', 'Yayınla'] as const;
 
@@ -207,21 +209,32 @@ function flattenDescendants(node: CategoryNode): CategoryNode[] {
 }
 
 export default function MarketListingCreatorScreen() {
-  const params = useLocalSearchParams<{ id?: string; draftId?: string }>();
+  return (
+    <FeatureGate feature="marketplace.listing_create" title="Yeni ilan">
+      <MarketListingCreatorScreenInner />
+    </FeatureGate>
+  );
+}
+
+function MarketListingCreatorScreenInner() {
+  const params = useLocalSearchParams<{ id?: string; draftId?: string; copy?: string }>();
   const editingId = typeof params.id === 'string' && params.id ? params.id : null;
   const draftId = typeof params.draftId === 'string' && params.draftId ? params.draftId : null;
+  const copyId = typeof params.copy === 'string' && params.copy ? params.copy : null;
   const detail = useMarketListing(editingId);
+  const copySource = useMarketListing(copyId);
 
-  if (editingId && detail.isLoading) {
+  if ((editingId && detail.isLoading) || (copyId && copySource.isLoading)) {
     return <CreatorSkeleton />;
   }
 
   return (
     <MarketListingWizard
-      key={editingId ?? draftId ?? 'new'}
+      key={editingId ?? copyId ?? draftId ?? 'new'}
       editingId={editingId}
       draftId={draftId}
-      initial={detail.data?.listing ?? null}
+      copying={Boolean(copyId)}
+      initial={detail.data?.listing ?? copySource.data?.listing ?? null}
     />
   );
 }
@@ -249,9 +262,11 @@ function MarketListingWizard({
   editingId,
   draftId,
   initial,
+  copying = false,
 }: {
   editingId: string | null;
   draftId: string | null;
+  copying?: boolean;
   initial: MarketListing | null;
 }) {
   const router = useRouter();
@@ -827,6 +842,20 @@ function MarketListingWizard({
             thumbPath = thumbUpload.data.path;
           }
         }
+      } else {
+        const poster = await generateVideoPoster(item.uri);
+        if (poster) {
+          const thumbUpload = await uploadMedia({
+            bucket: 'listing-images',
+            folder: userId,
+            uri: poster.uri,
+            mime: 'image/jpeg',
+            compressImages: false,
+          });
+          if (thumbUpload.ok) {
+            thumbPath = thumbUpload.data.path;
+          }
+        }
       }
       patchMedia({
         path: uploaded.data.path,
@@ -979,7 +1008,7 @@ function MarketListingWizard({
           />
           <View style={styles.flex}>
             <AppText variant="h3" numberOfLines={1}>
-              {editingId ? 'İlanı düzenle' : 'Yeni ilan'}
+              {editingId ? 'İlanı düzenle' : copying ? 'İlanı kopyala' : 'Yeni ilan'}
             </AppText>
             <AppText variant="caption" color="textTertiary">
               Adım {step + 1} / {STEPS.length} · {STEPS[step]}

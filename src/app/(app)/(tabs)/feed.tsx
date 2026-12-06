@@ -8,24 +8,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, View } from 'react-native';
 
 import { FeedHeader } from '@/components/navigation/FeedHeader';
-import { useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
+import { useFeatureFlags, usePublicSettings } from '@/features/flags/hooks/use-feature-flags';
 import { AppText, Screen, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { layout } from '@/theme';
 import { useTheme } from '@/theme/ThemeProvider';
 
 import { PostCard } from '@/features/feed/components/PostCard';
-import { ActivityCard } from '@/features/activity/components/ActivityCard';
-import { JoinRequestsSheet } from '@/features/activity/components/ActivitySection';
-import type { ActivityEntry } from '@/features/activity/types';
-import { LiveNewsRail } from '@/features/live-news/components/LiveNewsRail';
-import { LiveRail } from '@/features/live/components/LiveRail';
 import { SmartComposer } from '@/features/feed/components/SmartComposer';
 import { StoriesRail, type StoryAvatarTarget } from '@/features/feed/components/StoriesRail';
-import { KonseyRail } from '@/features/konsey/components/KonseyRail';
 import { StoryViewer } from '@/features/feed/components/StoryViewer';
+import { useFeedLayout } from '@/features/feed/layout';
+import { FeedRail } from '@/features/feed/rails';
 import { useTabScrollTop } from '@/features/navigation/tab-scroll';
-import { PollsSection } from '@/features/polls/components/PollsSection';
-import { SuggestedPeopleCard } from '@/features/discovery/components/SuggestedPeopleCard';
 import { fetchReels, reelQueryKeys } from '@/features/reels/services/reels-service';
 import { unwrap } from '@/utils/result';
 import { useFeed } from '@/features/feed/hooks/use-feed';
@@ -40,6 +34,7 @@ import {
   type FeedVideoState,
 } from '@/features/feed/video/feed-video-store';
 import { perf } from '@/perf';
+import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 import {
   AdPlacementSlot,
   interleaveRows,
@@ -51,11 +46,17 @@ import {
 const AD_PLACEMENT: AdPlacementKey = 'feed_home';
 const COMPOSER_HIDDEN_KEY = 'trabzone.feed.composerHidden.v1';
 /** Akış satırı: organik gönderi, reklam ya da gönderilerin arasındaki "Tanış" öneri kartı. */
-type FeedRow = AdRow<FeedPost> | { type: 'suggestions'; key: string };
-/** "Tanış" kartının akışa yerleşeceği organik sıra (0-bazlı) — 4. gönderiden sonra gelir. */
-const SUGGESTIONS_AFTER_INDEX = 3;
+type FeedRow = AdRow<FeedPost> | { type: 'rail'; key: string; rail: string; card: boolean };
 
 export default function FeedScreen() {
+  return (
+    <FeatureGate feature="tab.feed" title="Akış">
+      <FeedScreenInner />
+    </FeatureGate>
+  );
+}
+
+function FeedScreenInner() {
   const { theme } = useTheme();
   const router = useRouter();
   const flags = useFeatureFlags().data;
@@ -63,9 +64,11 @@ export default function FeedScreen() {
   const feedOn = (key: string) => flags?.[`feed.${key}`] !== false;
   const listRef = useRef<FlashListRef<FeedRow>>(null);
 
-  const [story, setStory] = useState<{ group: StoryGroup; index: number; viewers?: boolean } | null>(
-    null,
-  );
+  const [story, setStory] = useState<{
+    group: StoryGroup;
+    index: number;
+    viewers?: boolean;
+  } | null>(null);
   // Hikâye izlerken avatar'a basılıp profile geçilirse, akışa dönüşte
   // aynı grup/index'ten devam etmek için bekleyen konum.
   const resumeStoryRef = useRef<{ group: StoryGroup; index: number; viewers?: boolean } | null>(
@@ -90,7 +93,7 @@ export default function FeedScreen() {
       }),
     [],
   );
-  const [requestsEntry, setRequestsEntry] = useState<ActivityEntry | null>(null);
+
   // Smart Composer kapatilinca yerine kucuk bir "paylas" hapı gelir;
   // bos alana dokunma veya X ile kapatilir, hap ile geri acilir.
   // Son tercih AsyncStorage'da tutulur: uygulama yeniden açıldığında
@@ -168,22 +171,57 @@ export default function FeedScreen() {
   }, [posts, queryClient]);
   const adPlacement = AD_PLACEMENT;
   const ads = useAdPlacement(adPlacement, posts.length);
-  const suggestionsOn = feedOn('suggestions');
+  // `social.post_create` kapalıysa akıllı paylaşım alanı da gizlenir.
+  const postCreateOn = flags?.['social.post_create'] !== false;
+  // `app.maintenance_banner` açıkken akışın en üstünde duyuru bandı görünür;
+  // metin `app.maintenance_message` genel ayarından gelir.
+  const publicSettings = usePublicSettings().data;
+  const maintenanceBannerOn = flags?.['app.maintenance_banner'] === true;
+  const maintenanceMessage =
+    typeof publicSettings?.['app.maintenance_message'] === 'string'
+      ? (publicSettings['app.maintenance_message'] as string)
+      : 'Trabzone kısa bir bakımda. Kısa süre içinde geri döneceğiz.';
+  // Akış düzeni (`feed.layout` ayarı): yönetici paneli rayları açar/kapatır,
+  // bölge ve sıralarını canlı düzenler — katalogda olmayan ya da kapalı
+  // raylar çözümlenmez.
+  const layout = useFeedLayout();
+  // Check-in'ler gönderi kartı olarak değil, `checkins` rayı açıkken pencere
+  // rayında listelenir; ray kapalıysa gönderiler normal kart olarak kalır.
+  const checkinsRailOn = useMemo(
+    () =>
+      layout.above.some((rail) => rail.id === 'checkins') ||
+      layout.below.some((rail) => rail.id === 'checkins') ||
+      layout.inline.some((entry) => entry.rail.id === 'checkins'),
+    [layout],
+  );
+  const feedPosts = useMemo(
+    () => posts.filter((post) => !(checkinsRailOn && post.activity)),
+    [posts, checkinsRailOn],
+  );
   const rows = useMemo<FeedRow[]>(() => {
-    const merged: FeedRow[] = interleaveRows(posts, ads.positions, (post) => post.id);
-    if (!suggestionsOn || posts.length === 0) {
+    const merged: FeedRow[] = interleaveRows(feedPosts, ads.positions, (post) => post.id);
+    if (feedPosts.length === 0) {
       return merged;
     }
-    // "Tanış" kartı gönderilerin arasında durur; liste kısaysa sona düşer.
-    const afterIndex = merged.findIndex(
-      (row) => row.type === 'item' && row.index === SUGGESTIONS_AFTER_INDEX,
-    );
-    merged.splice(afterIndex >= 0 ? afterIndex + 1 : merged.length, 0, {
-      type: 'suggestions',
-      key: 'suggestions',
-    });
+    // Gönderi arası raylar: her biri ayarlanan organik sıradan sonra kurulur;
+    // aynı sıraya denk gelen raylar order alanıyla alt alta dizilir.
+    const offsets = new Map<number, number>();
+    for (const entry of layout.inline) {
+      const target = merged.findIndex(
+        (row) => row.type === 'item' && row.index === entry.after - 1,
+      );
+      const base = target >= 0 ? target : merged.length - 1;
+      const count = offsets.get(base) ?? 0;
+      merged.splice(base + 1 + count, 0, {
+        type: 'rail',
+        rail: entry.rail.id,
+        key: `rail-${entry.rail.id}`,
+        card: entry.rail.id === 'suggestions',
+      });
+      offsets.set(base, count + 1);
+    }
     return merged;
-  }, [ads.positions, posts, suggestionsOn]);
+  }, [ads.positions, feedPosts, layout.inline]);
 
   // Tek videolu gönderilerin akıştaki sırası: görünürlük değişiminde en üstteki
   // videoyu `active`, komşularını `warm` (ön yükleme) olarak işaretlemek için.
@@ -260,32 +298,67 @@ export default function FeedScreen() {
       if (visible.length > 0) {
         void trackContentViews(visible);
       }
-
-      // Akıllı video oynatma: en üstteki görünür video `active` (tek sesli
-      // oynatıcı), bir önceki ve bir sonraki video `warm` (tamponlanır,
-      // duraklatılmış kalır); gerisi `hidden` (poster, oynatıcı yok).
-      const order = videoOrderRef.current;
-      if (order.length > 0) {
-        const viewableIds = new Set(visible.map((entry) => entry.id));
-        const activeIndex = order.findIndex((id) => viewableIds.has(id));
-        const entries = order.map((id, index) => ({
-          id,
-          state: (activeIndex >= 0
-            ? index === activeIndex
-              ? 'active'
-              : index === activeIndex - 1 || index === activeIndex + 1
-                ? 'warm'
-                : 'hidden'
-            : 'hidden') as FeedVideoState,
-        }));
-        // Son durum saklanır: ekran odağı kaybedip geri aldığında (ör. profil
-        // ziyareti) viewability yeniden tetiklenmediği için buradan geri
-        // yüklenir; aksi halde video arkadan oynamaya devam ediyordu.
-        videoStatesRef.current = entries;
-        setFeedVideoStates(entries);
-      }
     },
     [],
+  );
+
+  // Akıllı video oynatma: en üstteki görünür video `active` (tek sesli
+  // oynatıcı), bir önceki ve bir sonraki video `warm` (tamponlanır,
+  // duraklatılmış kalır); gerisi `hidden` (poster, oynatıcı yok).
+  // İzlenme takibinden ayrı bir çiftte çalışır: `minimumViewTime` olmadan
+  // kaydırma anında geçiş yapar — yoksa üstteki video eşik süresi boyunca
+  // sesli oynamaya devam ediyordu ("ses geç kesiliyor" sorunu).
+  const onVideoViewableChanged = useCallback(
+    ({ viewableItems }: { viewableItems: ViewToken<FeedRow>[] }) => {
+      const order = videoOrderRef.current;
+      if (order.length === 0) {
+        return;
+      }
+      const viewableIds = new Set(
+        viewableItems
+          .filter((entry) => entry.isViewable && entry.item?.type === 'item')
+          .map((entry) => (entry.item as Extract<AdRow<FeedPost>, { type: 'item' }>).item.id),
+      );
+      const activeIndex = order.findIndex((id) => viewableIds.has(id));
+      const entries = order.map((id, index) => ({
+        id,
+        state: (activeIndex >= 0
+          ? index === activeIndex
+            ? 'active'
+            : index === activeIndex - 1 || index === activeIndex + 1
+              ? 'warm'
+              : 'hidden'
+          : 'hidden') as FeedVideoState,
+      }));
+      // Son durum saklanır: ekran odağı kaybedip geri aldığında (ör. profil
+      // ziyareti) viewability yeniden tetiklenmediği için buradan geri
+      // yüklenir; aksi halde video arkadan oynamaya devam ediyordu.
+      videoStatesRef.current = entries;
+      setFeedVideoStates(entries);
+    },
+    [],
+  );
+
+  const viewabilityPairs = useMemo(
+    () => [
+      // İzlenme kaydı: eşik süresi + oran admin ayarından.
+      { viewabilityConfig, onViewableItemsChanged },
+      // Video ses/oynatma geçişi: anlık — bekleme yok.
+      {
+        viewabilityConfig: {
+          itemVisiblePercentThreshold: Math.round(
+            Math.min(Math.max(viewSettings.min_visible_ratio, 0.1), 1) * 100,
+          ),
+        },
+        onViewableItemsChanged: onVideoViewableChanged,
+      },
+    ],
+    [
+      onViewableItemsChanged,
+      onVideoViewableChanged,
+      viewSettings.min_visible_ratio,
+      viewabilityConfig,
+    ],
   );
 
   // Akış ekranı kapanınca video durumlarını temizle; kartlar zaten sökülür
@@ -320,37 +393,38 @@ export default function FeedScreen() {
 
   // Görüntüleyenler listesinden bir profile gidince geri dönüşte liste
   // aynı hikâyede açık kalsın; `resumeStoryRef` focus etkisinde geri açar.
-  const openViewersProfile = useCallback(
-    (group: StoryGroup, index: number, action: () => void) => {
-      resumeStoryRef.current = { group, index, viewers: true };
-      setStory(null);
-      action();
-    },
-    [],
-  );
+  const openViewersProfile = useCallback((group: StoryGroup, index: number, action: () => void) => {
+    resumeStoryRef.current = { group, index, viewers: true };
+    setStory(null);
+    action();
+  }, []);
 
   const renderRow = useCallback(
     ({ item }: { item: FeedRow }) =>
       item.type === 'item' ? (
         <View style={styles.cardWrap}>
-          {item.item.activity ? (
-            <ActivityCard
-              entry={{ post: item.item, activity: item.item.activity }}
-              onOpenRequests={setRequestsEntry}
-              fullWidth
-            />
-          ) : (
-            <PostCard post={item.item} />
-          )}
+          <PostCard post={item.item} />
           <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
         </View>
-      ) : item.type === 'suggestions' ? (
-        <View style={styles.cardWrap}>
-          {/* Önerilen kişiler: gönderilerin arasında duran "Tanış" kartı —
-              ortak arkadaş avatarları + sayısı; liste karıştırılarak
-              her gösterimde farklı 10 kişi gelir. */}
-          <SuggestedPeopleCard />
-          <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
+      ) : item.type === 'rail' ? (
+        <View>
+          {/* Gönderi arası ray: `feed.layout` ayarının inline bölümü —
+              hangi rayın kaçıncı gönderiden sonra geleceği yöneticiden
+              canlı düzenlenir. Kart görünümü isteyenler (örn. Tanış)
+              cardWrap içinde çizilir. */}
+          {item.card ? (
+            <View style={styles.cardWrap}>
+              <FeedRail id={item.rail} />
+              <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
+            </View>
+          ) : (
+            <>
+              <FeedRail id={item.rail} />
+              <View style={styles.cardWrap}>
+                <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
+              </View>
+            </>
+          )}
         </View>
       ) : (
         <View style={styles.cardWrap}>
@@ -368,6 +442,20 @@ export default function FeedScreen() {
 
   const header = (
     <View>
+      {maintenanceBannerOn ? (
+        <View
+          style={[
+            styles.maintenanceBanner,
+            { backgroundColor: theme.colors.warningSoft, borderColor: theme.colors.warning },
+          ]}
+        >
+          <Ionicons name="construct-outline" size={15} color={theme.colors.warning} />
+          <AppText variant="caption" color="text" style={{ flex: 1 }}>
+            {maintenanceMessage}
+          </AppText>
+        </View>
+      ) : null}
+
       {feedOn('stories') ? (
         <View style={styles.storiesWrap}>
           <StoriesRail
@@ -378,14 +466,17 @@ export default function FeedScreen() {
         </View>
       ) : null}
 
-      {/* KONSEY: hikayelerin hemen altinda tek canli topluluk alani.
-          Katilmadan konuşanlari gorursun; ses yalnizca Katil'a basinca baglanir. */}
-      {feedOn('konsey') ? <KonseyRail /> : null}
+      {/* Composer üstü raylar: `feed.layout` ayarının 'above' bölgesi —
+          varsayılan Konsey; yönetici panelinden sıra ve görünürlük canlı
+          değiştirilebilir. */}
+      {layout.above.map((rail) => (
+        <FeedRail key={rail.id} id={rail.id} />
+      ))}
 
       {/* Smart Composer: hikayelerin hemen altında, Anlık Gelişmeler'in
           üstünde. Input'a dokununca liste başa kayar ki klavye kartı
           örtmesin. Kapatılınca küçük açma hapı kalır. */}
-      {feedOn('composer') && composerHidden !== null ? (
+      {feedOn('composer') && postCreateOn && composerHidden !== null ? (
         // Arkadaki kapatma katmani listenin tamamen arkasında kalır; bu sarmalayıcı
         // dokunuş claim etmez ki kart üstünden başlayan kaydırmalar çalışsın.
         <View style={styles.composerWrap}>
@@ -397,7 +488,8 @@ export default function FeedScreen() {
               style={({ pressed }) => [
                 styles.composerReopen,
                 {
-                  backgroundColor: theme.colors.glass,
+                  backgroundColor:
+                    theme.scheme === 'dark' ? theme.colors.background : theme.colors.glass,
                   borderColor: theme.colors.glassBorder,
                   opacity: pressed ? 0.7 : 1,
                 },
@@ -414,11 +506,12 @@ export default function FeedScreen() {
         </View>
       ) : null}
 
-      {feedOn('live_news') ? <LiveNewsRail /> : null}
-
-      {feedOn('live') ? <LiveRail /> : null}
-
-      {feedOn('polls') ? <PollsSection /> : null}
+      {/* Composer altı raylar: `feed.layout` ayarının 'below' bölgesi —
+          check-in, anlık gelişme, canlı yayın, anket vb. pencere rayları
+          yönetici sırasıyla dizilir. */}
+      {layout.below.map((rail) => (
+        <FeedRail key={rail.id} id={rail.id} />
+      ))}
     </View>
   );
 
@@ -474,7 +567,7 @@ export default function FeedScreen() {
         {/* Composer acikken listenin bos alanlarina dokunmak karti kapatir.
           Arkada durur: kartlarin ve kontrollerin kendi dokunuslari once
           onlara gider, yalnizca bosluklar buraya duser. */}
-        {feedOn('composer') && composerHidden === false ? (
+        {feedOn('composer') && postCreateOn && composerHidden === false ? (
           <Pressable
             accessibilityLabel="Paylaşım alanını kapat"
             onPress={() => {
@@ -519,8 +612,7 @@ export default function FeedScreen() {
             // biraz daha fazla icerik hazir tutulur (FlashList varsayilani 250px).
             // Android'de daha dusuk tutulur: `src/perf` tek karar noktasidir.
             drawDistance={perf.listDrawDistance}
-            viewabilityConfig={viewabilityConfig}
-            onViewableItemsChanged={onViewableItemsChanged}
+            viewabilityConfigCallbackPairs={viewabilityPairs}
             onEndReachedThreshold={0.6}
             onEndReached={() => {
               if (feed.hasNextPage && !feed.isFetchingNextPage) {
@@ -551,10 +643,8 @@ export default function FeedScreen() {
             }
           />
         )}
-
       </View>
 
-      <JoinRequestsSheet entry={requestsEntry} onClose={() => setRequestsEntry(null)} />
       <StoryViewer
         key={story ? `${story.group.author_id}-${story.index}` : 'closed'}
         group={story?.group ?? null}
@@ -576,6 +666,17 @@ const styles = StyleSheet.create({
   list: { width: '100%', maxWidth: 680, alignSelf: 'center' },
   // Hikayeler basligin hemen altindan baslar; arada bos bir bant yok.
   storiesWrap: { paddingHorizontal: 20, paddingTop: 0, paddingBottom: 10 },
+  maintenanceBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 20,
+    marginBottom: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   composerWrap: { paddingHorizontal: 20, paddingBottom: 12 },
   composerReopen: {
     flexDirection: 'row',

@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Crypto from 'expo-crypto';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams } from 'expo-router';
@@ -32,6 +33,7 @@ import { formatViewCount } from '@/features/views/format';
 import { useContentViewCount, useContentViewRegistration } from '@/features/views/use-content-views';
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
 import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat';
+import { sendMessage } from '@/features/messaging/services/messaging-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useIsAdmin } from '@/features/profile/hooks/use-my-profile';
 import { useCanModerate } from '@/features/moderation/hooks/use-moderation';
@@ -153,8 +155,30 @@ export default function RealEstateDetailScreen() {
       Alert.alert('Kendi ilanın', 'Kendi ilanına mesaj gönderemezsin. İlanı düzenleyebilirsin.');
       return;
     }
+    const place = [data.district, data.neighborhood].filter(Boolean).join(', ') || 'Trabzon';
+    const share = {
+      type: 'listing',
+      id: data.id,
+      title: data.title,
+      subtitle: `${formatPrice(data.price_cents, data.currency, data.price_period)} · ${place}`,
+      kind_label: 'Emlak İlanı',
+      image_url: viewerMedia[0]?.uri ?? null,
+      author_name: ownerName(data),
+      author_username: data.owner.username ?? null,
+      ratio: 4 / 3,
+    };
     startChat.mutate(data.owner.id, {
-      onSuccess: ({ id }) => router.push(`/chat/${id}` as never),
+      onSuccess: ({ id }) => {
+        // Sohbet açılmadan önce ilan bağlamını paylaşım kartı olarak düş —
+        // ilan sahibi mesajın hangi ilan için yazıldığını görür.
+        void sendMessage({
+          conversationId: id,
+          kind: 'share',
+          mediaMeta: { share },
+          clientId: Crypto.randomUUID(),
+        });
+        router.push(`/chat/${id}` as never);
+      },
       onError: (error) => Alert.alert('Sohbet açılamadı', error.message),
     });
   };
@@ -277,6 +301,9 @@ export default function RealEstateDetailScreen() {
             >
               {data.media.map((item, index) => {
                 const uri = publicMediaUrl('real-estate-media', item.storage_path);
+                const thumbUri = item.thumb_path
+                  ? publicMediaUrl('real-estate-media', item.thumb_path)
+                  : null;
                 return (
                   <Pressable
                     key={item.id}
@@ -297,9 +324,21 @@ export default function RealEstateDetailScreen() {
                     {uri ? (
                       item.kind === 'video' ? (
                         <View style={styles.videoTile}>
-                          <LinearGradient
-                            colors={['#101B3B', '#1B2B57']}
-                            style={StyleSheet.absoluteFill}
+                          {thumbUri ? (
+                            <View style={StyleSheet.absoluteFill}>
+                              <MapImage uri={thumbUri} />
+                            </View>
+                          ) : (
+                            <LinearGradient
+                              colors={['#101B3B', '#1B2B57']}
+                              style={StyleSheet.absoluteFill}
+                            />
+                          )}
+                          <View
+                            style={[
+                              StyleSheet.absoluteFill,
+                              { backgroundColor: 'rgba(5, 10, 24, 0.28)' },
+                            ]}
                           />
                           <Ionicons name="play-circle" size={54} color="rgba(255,255,255,0.9)" />
                           <AppText variant="caption" color="#FFFFFF">
@@ -478,6 +517,15 @@ export default function RealEstateDetailScreen() {
                   }
                 />
               ) : null}
+              <IconButton
+                name="copy-outline"
+                accessibilityLabel="İlanı kopyala"
+                size={17}
+                variant="soft"
+                onPress={() =>
+                  router.push(`/marketplace/real-estate/create?copy=${data.id}` as never)
+                }
+              />
               <IconButton
                 name="trash-outline"
                 accessibilityLabel="İlanı sil"
