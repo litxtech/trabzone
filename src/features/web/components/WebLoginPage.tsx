@@ -18,7 +18,11 @@ import {
 import { fetchPendingAcceptances } from '@/features/legal/services/legal-service';
 import { PolicyLinks } from '@/features/legal/components/RegistrationPolicies';
 import { fetchMyProfile } from '@/features/profile/services/profile-service';
-import { signInWithPassword, signOut } from '@/services/supabase/auth';
+import {
+  resolveLoginEmail,
+  signInWithPassword,
+  signOut,
+} from '@/services/supabase/auth';
 import { useAuthStatus, useSession } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useRouter } from '@/utils/router';
@@ -47,7 +51,7 @@ export function WebLoginPage() {
     }
   }, [authStatus, next, router]);
 
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -69,6 +73,19 @@ export function WebLoginPage() {
     setSubmitting(true);
     let signedIn = false;
     try {
+      // '@' içermeyen giriş kullanıcı adıdır: sunucu kullanıcı adını
+      // e-postaya çözer (şifre doğrulandıktan sonra döner).
+      const trimmedIdentifier = identifier.trim();
+      let email = trimmedIdentifier;
+      if (!trimmedIdentifier.includes('@')) {
+        const resolved = await resolveLoginEmail(trimmedIdentifier, password);
+        if (!resolved.ok) {
+          setSubmitting(false);
+          setError(resolved.error.message);
+          return;
+        }
+        email = resolved.data;
+      }
       const result = await signInWithPassword(email, password);
       if (!result.ok) {
         setSubmitting(false);
@@ -134,7 +151,7 @@ export function WebLoginPage() {
   // hesapta tek dokunuş doğrudan uygulamaya geçirir (oturum koruma).
   const pickAccount = (account: SavedAccount) => {
     setError(null);
-    setEmail(account.email);
+    setIdentifier(account.email);
     setPassword('');
     setAutofilled(true);
     if (authStatus === 'authenticated' && session?.user?.id === account.id) {
@@ -194,17 +211,17 @@ export function WebLoginPage() {
 
       <View style={styles.form}>
         <TextField
-          label="E-posta"
-          value={email}
+          label="E-posta veya kullanıcı adı"
+          value={identifier}
           onChangeText={(value) => {
-            setEmail(value);
+            setIdentifier(value);
             setAutofilled(false);
           }}
-          placeholder="ornek@eposta.com"
-          keyboardType="email-address"
+          placeholder="ornek@eposta.com veya kullaniciadi"
           autoCapitalize="none"
-          autoComplete="email"
-          leftIcon="mail-outline"
+          autoCorrect={false}
+          autoComplete="username"
+          leftIcon="person-outline"
           editable={!submitting}
         />
         <View>
@@ -247,7 +264,7 @@ export function WebLoginPage() {
           label={submitting ? 'Giriş yapılıyor…' : 'Giriş Yap'}
           size="lg"
           loading={submitting}
-          disabled={!email.trim() || !password}
+          disabled={!identifier.trim() || !password}
           onPress={() => void submit()}
         />
       </View>

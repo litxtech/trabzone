@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-list';
 import { useRouter } from '@/utils/router';
-import { useIsFocused } from 'expo-router';
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, View } from 'react-native';
@@ -255,8 +255,10 @@ function FeedScreenInner() {
   // Ekran odağı kaybedince (profil, başka sekme, pushed ekran) akış
   // videolarının tamamı `hidden`'a çekilir ve ses kesilir; geri dönünce
   // son görünürlük durumu aynen geri yüklenir.
-  const isFocused = useIsFocused();
+  const isFocused = useScreenActive();
+  const feedActive = useRef(isFocused);
   useEffect(() => {
+    feedActive.current = isFocused;
     if (!isFocused) {
       setFeedVideoStates([]);
       return;
@@ -288,6 +290,7 @@ function FeedScreenInner() {
 
   const onViewableItemsChanged = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken<FeedRow>[] }) => {
+      if (!feedActive.current) return;
       const visible = viewableItems
         .filter((entry) => entry.isViewable && entry.item?.type === 'item')
         .map((entry) => ({
@@ -311,30 +314,22 @@ function FeedScreenInner() {
   const onVideoViewableChanged = useCallback(
     ({ viewableItems }: { viewableItems: ViewToken<FeedRow>[] }) => {
       const order = videoOrderRef.current;
-      if (order.length === 0) {
-        return;
-      }
       const viewableIds = new Set(
         viewableItems
           .filter((entry) => entry.isViewable && entry.item?.type === 'item')
           .map((entry) => (entry.item as Extract<AdRow<FeedPost>, { type: 'item' }>).item.id),
       );
       const activeIndex = order.findIndex((id) => viewableIds.has(id));
-      const entries = order.map((id, index) => ({
+      const start = Math.max(0, activeIndex - 1);
+      const entries = (activeIndex < 0 ? [] : order.slice(start, activeIndex + 2)).map((id, i) => ({
         id,
-        state: (activeIndex >= 0
-          ? index === activeIndex
-            ? 'active'
-            : index === activeIndex - 1 || index === activeIndex + 1
-              ? 'warm'
-              : 'hidden'
-          : 'hidden') as FeedVideoState,
+        state: (i + start === activeIndex ? 'active' : 'warm') as FeedVideoState,
       }));
       // Son durum saklanır: ekran odağı kaybedip geri aldığında (ör. profil
       // ziyareti) viewability yeniden tetiklenmediği için buradan geri
       // yüklenir; aksi halde video arkadan oynamaya devam ediyordu.
       videoStatesRef.current = entries;
-      setFeedVideoStates(entries);
+      if (feedActive.current) setFeedVideoStates(entries);
     },
     [],
   );

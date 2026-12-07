@@ -1,18 +1,18 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { FlashList } from '@shopify/flash-list';
 import { useMemo, useState } from 'react';
 import {
-  FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppImage, AppText, Avatar, IconButton, Screen } from '@/components/ui';
 import { CapsCard } from '@/features/caps/components/CapsCard';
+import { CapsPreviewSheet } from '@/features/caps/components/CapsPreviewSheet';
 import { CAPS_SORTS } from '@/features/caps/constants';
 import {
   useCapsCategories,
@@ -22,7 +22,6 @@ import {
 import { useVisibleIds } from '@/features/caps/hooks/use-visible-ids';
 import type { CapsPost, CapsSort, CapsTopUsedPost } from '@/features/caps/types';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
-import { openInAppShare } from '@/features/share/in-app/share-store';
 import { publicMediaUrl } from '@/features/media/media-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -35,7 +34,6 @@ const GRID_GAP = 8;
 export default function CapsHubScreen() {
   const { theme } = useTheme();
   const router = useRouter();
-  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const enabled = useFeature('module.caps');
 
@@ -43,6 +41,7 @@ export default function CapsHubScreen() {
   const [category, setCategory] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
+  const [preview, setPreview] = useState<CapsPost | null>(null);
 
   const categories = useCapsCategories(enabled);
   const feed = useCapsFeed(sort, category, query);
@@ -53,13 +52,11 @@ export default function CapsHubScreen() {
     [feed.data],
   );
 
-  const cardWidth = (width - 32 - GRID_GAP * 3) / 4;
-
-  // Caps gönderi değil — mesaj içeriği. Dokunma detay yerine
-  // "sohbete gönder" seçicisini açar.
+  // Dokunma hızlı önizleme panelini açar — sahip ve "Caps'ime ekle"
+  // orada görünür; detay sayfasına gidilmez.
   const openPost = (post: CapsPost) => {
     haptics.tap();
-    openInAppShare({ kind: 'caps', caps: post });
+    setPreview(post);
   };
 
   if (!enabled) {
@@ -246,11 +243,13 @@ export default function CapsHubScreen() {
         })}
       </ScrollView>
 
-      <FlatList
+      <FlashList
         data={items}
         keyExtractor={(post) => post.id}
+        masonry
+        optimizeItemArrangement={false}
         numColumns={4}
-        columnWrapperStyle={{ gap: GRID_GAP }}
+        extraData={visible}
         contentContainerStyle={styles.grid}
         onEndReached={() => {
           if (feed.hasNextPage && !feed.isFetchingNextPage) {
@@ -263,11 +262,19 @@ export default function CapsHubScreen() {
         refreshing={feed.isRefetching}
         onRefresh={() => void feed.refetch()}
         renderItem={({ item }) => (
-          <CapsCard post={item} width={cardWidth} onPress={openPost} compact active={visible.has(item.id)} />
+          <View style={styles.gridCell}>
+            <CapsCard
+              post={item}
+              width="100%"
+              onPress={openPost}
+              compact
+              active={visible.has(item.id)}
+            />
+          </View>
         )}
         ListHeaderComponent={
           (topUsed.data?.length ?? 0) > 0 ? (
-            <TopUsedStrip items={topUsed.data ?? []} onOpen={openPost} />
+            <TopUsedStrip items={topUsed.data ?? []} />
           ) : undefined
         }
         ListEmptyComponent={
@@ -359,18 +366,17 @@ export default function CapsHubScreen() {
           </AppText>
         </Pressable>
       </View>
+
+      <CapsPreviewSheet post={preview} onClose={() => setPreview(null)} />
     </Screen>
   );
 }
 
-/** Sevilen Capslar — kaç farklı kişinin kullandığına göre sıralı yatay şerit. */
-function TopUsedStrip({
-  items,
-  onOpen,
-}: {
-  items: CapsTopUsedPost[];
-  onOpen: (post: CapsPost) => void;
-}) {
+/**
+ * Sevilen Capslar — kaç farklı kişinin kullandığına göre sıralı yatay şerit.
+ * Kartlar salt gösterimdir: dokunma hiçbir şey açmaz (kullanıcı kararı).
+ */
+function TopUsedStrip({ items }: { items: CapsTopUsedPost[] }) {
   const { theme } = useTheme();
   return (
     <View style={styles.topUsed}>
@@ -391,25 +397,24 @@ function TopUsedStrip({
           const name =
             [post.author_first_name, post.author_last_name].filter(Boolean).join(' ') ||
             post.author_username;
+          // Kartlar kendi oranını korur — panorama video caps'ler 3:4'e
+          // zorlanıp yanlış orantıda görünmez.
+          const aspect =
+            post.width && post.height
+              ? Math.min(2.4, Math.max(0.72, post.width / post.height))
+              : 3 / 4;
           return (
-            <Pressable
+            <View
               key={post.id}
-              onPress={() => {
-                haptics.tap();
-                onOpen(post);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={name}
-              style={({ pressed }) => [
+              style={[
                 styles.topUsedCard,
                 {
                   backgroundColor: theme.colors.surface,
                   borderColor: theme.colors.border,
-                  opacity: pressed ? 0.88 : 1,
                 },
               ]}
             >
-              <View style={styles.topUsedImgWrap}>
+              <View style={[styles.topUsedImgWrap, { aspectRatio: aspect }]}>
                 {uri ? (
                   <AppImage
                     source={{ uri }}
@@ -446,7 +451,7 @@ function TopUsedStrip({
                   {post.use_count} kişi kullandı
                 </AppText>
               </View>
-            </Pressable>
+            </View>
           );
         })}
       </ScrollView>
@@ -530,7 +535,8 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     borderRadius: 22,
   },
-  grid: { paddingHorizontal: 16, paddingBottom: 110, gap: GRID_GAP },
+  grid: { paddingHorizontal: 16 - GRID_GAP / 2, paddingBottom: 110 },
+  gridCell: { paddingHorizontal: GRID_GAP / 2, paddingBottom: GRID_GAP },
   fabBar: {
     position: 'absolute',
     left: 0,
@@ -557,14 +563,14 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 2,
   },
-  topUsedRow: { gap: 8, paddingVertical: 2 },
+  topUsedRow: { alignItems: 'flex-start', gap: 8, paddingVertical: 2 },
   topUsedCard: {
     width: 112,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
-  topUsedImgWrap: { width: '100%', aspectRatio: 3 / 4, backgroundColor: '#000' },
+  topUsedImgWrap: { width: '100%', backgroundColor: '#000' },
   topUsedImg: { width: '100%', height: '100%' },
   lovedChip: {
     position: 'absolute',

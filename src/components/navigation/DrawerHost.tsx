@@ -27,6 +27,8 @@ import { haptics } from '@/utils/haptics';
 const PANEL_MAX_WIDTH = 380;
 const PANEL_WIDTH_RATIO = 0.84;
 const EDGE_WIDTH = 22;
+/** Uygulama açıldıktan bu kadar sonra menüler arka planda bir kez kurulur. */
+const PREWARM_DELAY_MS = 1200;
 
 /**
  * X uygulamasindaki gibi: hizli, kisa ve hafif yayli bir acilis. 200 ms
@@ -68,6 +70,19 @@ export function DrawerHost({ children }: PropsWithChildren) {
   const edgeEnabled = edgeVariant !== null;
 
   const [mounted, setMounted] = useState(false);
+  // Menü ağacı (onlarca satır + sorgular) açılış animasyonu sırasında
+  // kurulursa panel kaymanın ortasında belirir ve titrer. Bu yüzden menüler
+  // açılıştan kısa süre sonra ekran dışında bir kez kurulur ve kurulu kalır;
+  // açılış yalnızca UI thread'inde yürüyen bir kaydırmadır.
+  const [warm, setWarm] = useState(false);
+  const warmRef = useRef(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      warmRef.current = true;
+      setWarm(true);
+    }, PREWARM_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const [isOpen, setIsOpen] = useState(false);
   const [variant, setVariant] = useState<DrawerVariant>('main');
   const panelWidth = Math.round(Math.min(width * PANEL_WIDTH_RATIO, PANEL_MAX_WIDTH));
@@ -93,7 +108,19 @@ export function DrawerHost({ children }: PropsWithChildren) {
       setVariant(next);
       setMounted(true);
       setIsOpen(true);
-      translateX.set(withTiming(0, OPEN_TIMING));
+      if (warmRef.current) {
+        translateX.set(withTiming(0, OPEN_TIMING));
+        return;
+      }
+      // Ön kurulumdan önce açıldıysa: önce menü kurulsun, kayma sonraki
+      // karelerde başlasın (kurulumla aynı anda başlarsa panel sıçrar).
+      warmRef.current = true;
+      setWarm(true);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          translateX.set(withTiming(0, OPEN_TIMING));
+        });
+      });
     },
     [cancelUnmount, translateX],
   );
@@ -125,6 +152,8 @@ export function DrawerHost({ children }: PropsWithChildren) {
       cancelUnmount();
       setVariant(next);
       setMounted(true);
+      warmRef.current = true;
+      setWarm(true);
       translateX.set(closedX);
     },
     [cancelUnmount, closedX, translateX],
@@ -273,8 +302,11 @@ export function DrawerHost({ children }: PropsWithChildren) {
           style={[styles.content, contentStyle]}
           // Panelle birlikte kayan tum uygulama agacinin her karede yeniden
           // cizilmesini onler; kaydirma GPU dokusunda yurur (orta takilma).
-          shouldRasterizeIOS
-          renderToHardwareTextureAndroid
+          // Yalnizca menu acik/hareket halindeyken: surekli acik kalirsa akis
+          // kaydirilirken her karede tum ekran yeniden dokuya cizilir ve
+          // liste titrer.
+          shouldRasterizeIOS={mounted}
+          renderToHardwareTextureAndroid={mounted}
           pointerEvents={isOpen ? 'none' : 'auto'}
           accessibilityElementsHidden={isOpen}
           importantForAccessibility={isOpen ? 'no-hide-descendants' : 'auto'}
@@ -292,10 +324,12 @@ export function DrawerHost({ children }: PropsWithChildren) {
           </GestureDetector>
         ) : null}
 
-        {mounted ? (
+        {mounted || warm ? (
           <View
             style={StyleSheet.absoluteFill}
             pointerEvents={isOpen ? 'auto' : 'none'}
+            accessibilityElementsHidden={!isOpen}
+            importantForAccessibility={isOpen ? 'auto' : 'no-hide-descendants'}
           >
             <GestureDetector gesture={backdropGesture}>
               <Animated.View
@@ -335,11 +369,13 @@ export function DrawerHost({ children }: PropsWithChildren) {
                   panelStyle,
                 ]}
               >
-                {variant === 'main' ? (
+                {/* İki menü de kurulu kalır; yalnızca etkin olan görünür. */}
+                <View style={variant === 'main' ? styles.menu : styles.menuHidden}>
                   <DrawerMenu onClose={closeForMenu} />
-                ) : (
+                </View>
+                <View style={variant === 'main' ? styles.menuHidden : styles.menu}>
                   <ProfileMenu onClose={closeForMenu} />
-                )}
+                </View>
               </Animated.View>
             </GestureDetector>
           </View>
@@ -352,6 +388,8 @@ export function DrawerHost({ children }: PropsWithChildren) {
 const styles = StyleSheet.create({
   root: { flex: 1, overflow: 'hidden' },
   content: { flex: 1 },
+  menu: { flex: 1 },
+  menuHidden: { display: 'none' },
   edge: {
     position: 'absolute',
     left: 0,

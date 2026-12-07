@@ -106,6 +106,34 @@ export function KeyboardProvider({ children }: PropsWithChildren) {
     };
   }, [height, reduceMotion]);
 
+  // Web'de sanal klavye Keyboard event'i üretmez; mobil tarayıcılar
+  // visualViewport'u küçültür. innerHeight - vv.height farkı klavye
+  // payıdır — altındaki giriş alanları (sohbet yazma kutusu vb.) üstte kalır.
+  // Tarayıcı araç çubuğu dalgalanması ~100px'in altında kaldığı için eşik
+  // ona göre seçildi.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) {
+      return;
+    }
+    const update = () => {
+      const covered = Math.max(window.innerHeight - vv.height - vv.offsetTop, 0);
+      const next = covered > 140 ? covered : 0;
+      height.set(next);
+      setIsVisible(next > 0);
+    };
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    update();
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+    };
+  }, [height]);
+
   const value = useMemo<KeyboardContextValue>(() => ({ height, isVisible }), [height, isVisible]);
 
   return <KeyboardContext.Provider value={value}>{children}</KeyboardContext.Provider>;

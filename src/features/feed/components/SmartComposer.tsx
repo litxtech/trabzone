@@ -25,6 +25,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText, Avatar } from '@/components/ui';
+import { useAiEditorAccess } from '@/features/ai-editor/hooks';
 import { TagSuggest } from '@/features/tags/components/TagSuggest';
 import { MediaViewer, type ViewerMedia } from './MediaViewer';
 import { useComposerTextActions } from './use-composer-text-actions';
@@ -168,6 +169,9 @@ export function SmartComposer({
   const { width: windowWidth } = useWindowDimensions();
   const { data: profile } = useMyProfile();
   const { data: safetyState } = useSafetyState();
+  // AI Haber Editörü simgesi yalnızca yetkili hesaplara görünür.
+  const { data: aiEditorAccess } = useAiEditorAccess();
+  const aiIconVisible = aiEditorAccess?.composer_icon === true;
 
   const restricted = safetyState?.is_child_protected ?? false;
   const visibility: PostVisibility = restricted ? 'followers' : 'public';
@@ -728,6 +732,25 @@ export function SmartComposer({
             style={[styles.controlsDivider, { backgroundColor: theme.colors.divider }]}
           />
           <View style={styles.controlsRow}>
+            {/* En başta Ben Buradayım: check-in sayfasına kısayol; yeşil
+                BURADA rozetinin tonuyla öne çıkar. */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Ben Buradayım — konumunu paylaş"
+              onPress={() => {
+                haptics.tap();
+                router.push('/checkin' as never);
+              }}
+              disabled={busy}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.controlButton,
+                { backgroundColor: theme.colors.successSoft },
+                { opacity: pressed || busy ? 0.55 : 1 },
+              ]}
+            >
+              <Ionicons name="location" size={19} color={theme.colors.success} />
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Galeriden medya ekle"
@@ -787,6 +810,25 @@ export function SmartComposer({
             >
               <Ionicons name="mic-outline" size={20} color={theme.colors.primaryDeep} />
             </Pressable>
+            {aiIconVisible ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="AI Haber Editörü"
+                onPress={() => {
+                  haptics.tap();
+                  router.push('/ai-editor' as never);
+                }}
+                disabled={busy}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.controlButton,
+                  { backgroundColor: theme.colors.primarySoft },
+                  { opacity: pressed || busy ? 0.55 : 1 },
+                ]}
+              >
+                <Ionicons name="sparkles" size={19} color={theme.colors.primaryDeep} />
+              </Pressable>
+            ) : null}
 
             <View style={styles.flex} />
 

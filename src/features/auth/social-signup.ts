@@ -91,17 +91,21 @@ function candidates(base: string): string[] {
 /**
  * Sosyal giriş sonrası yönlendirme.
  *
- * Sağlayıcıdan gelen bilgiler (ad, soyad, e-posta) yeterliyse profil kayıt
- * ekranı gösterilmeden sunucuda tamamlanır ve kayıt onayları
- * (`oauth_register`) yazılır; kullanıcı doğrudan ana sayfaya düşer. Bilgi
- * eksikse ya da ad çakışmaları çözülemezse profil tamamlama ekranı açılır.
+ * Profil tamamlama ekranı kaldırıldı: sağlayıcıdan gelen ya da profildeki
+ * mevcut bilgilerle kayıt sunucuda tamamlanır ve kullanıcı doğrudan akışa
+ * girer. Eksik isteğe bağlı alanlar (doğum, cinsiyet, şehir, şifre) sonradan
+ * profil ayarlarından doldurulur. Kayıt onayları (`oauth_register`) ilk
+ * tamamlamada yazılır.
  */
 export async function finishSocialSignUp(input: {
   prefetch?: SignUpPrefetch;
   queryClient?: QueryClient;
+  /** Kayıt onaylarını yazma; e-posta akışı onayı kayıt formunda zaten alır. */
+  recordConsents?: boolean;
 }): Promise<SignUpDestination> {
   const profileResult = input.prefetch?.profile ?? (await fetchMyProfile());
   const profile = profileResult.ok ? profileResult.data : null;
+  const recordConsents = input.recordConsents ?? true;
 
   if (profile?.onboarding_completed) {
     const pendingResult = input.prefetch?.pending;
@@ -111,47 +115,53 @@ export async function finishSocialSignUp(input: {
     return '/feed';
   }
 
-  // Yalnızca sağlayıcının oluşturduğu boş profil otomatik tamamlanır. Kullanıcı
-  // daha önce bir kullanıcı adı seçmişse üzerine yazılmaz.
-  const placeholderUsername = !profile?.username || profile.username.startsWith('u_');
-  if (!placeholderUsername) {
-    return '/complete-profile';
-  }
-
   const metadata = await getSignUpMetadata();
-  if (!metadata.firstName || !metadata.lastName) {
-    return '/complete-profile';
-  }
 
+  // İsimler: sağlayıcı → profildeki gerçek değer → yer tutucu.
+  const profileFirst =
+    profile?.first_name && profile.first_name !== 'Trabzone' ? profile.first_name : null;
+  const profileLast =
+    profile?.last_name && profile.last_name !== 'Üyesi' ? profile.last_name : null;
+  const firstName = metadata.firstName ?? profileFirst ?? 'Trabzone';
+  const lastName = metadata.lastName ?? profileLast ?? 'Üyesi';
+
+  // Gerçek bir kullanıcı adı varsa korunur. Yer tutucu (`u_`) ad varsa
+  // sağlayıcı bilgisinden adaylar denenir; son çare mevcut adla tamamlanır
+  // (onboarding_completed'in false kalması akış görünürlüğünü bozardı).
+  const hasRealUsername = Boolean(profile?.username) && !profile?.username?.startsWith('u_');
   const base = usernameBase(metadata);
-  if (!base) {
-    return '/complete-profile';
-  }
+  const tries = hasRealUsername
+    ? [profile!.username]
+    : [...(base ? candidates(base) : []), profile?.username ?? ''].filter(Boolean);
 
-  for (const candidate of candidates(base)) {
+  for (const candidate of tries) {
     const completed = await completeRegistration({
       username: candidate,
-      firstName: metadata.firstName,
-      lastName: metadata.lastName,
+      firstName,
+      lastName,
     });
     if (completed.ok) {
-      // Kayıt ekranındaki onayla aynı kapsam: yayındaki tüm belgeler için tek
-      // seferde kabul yazılır. Hata olursa sözleşme kapısı yine devreye girer.
-      await recordRegistrationConsents({
-        source: 'oauth_register',
-        userAgent:
-          Platform.OS === 'web' && typeof navigator !== 'undefined'
-            ? navigator.userAgent
-            : null,
-      }).catch(() => undefined);
+      if (recordConsents) {
+        // Kayıt ekranındaki onayla aynı kapsam: yayındaki tüm belgeler için
+        // tek seferde kabul yazılır. Hata olursa sözleşme kapısı devreye girer.
+        await recordRegistrationConsents({
+          source: 'oauth_register',
+          userAgent:
+            Platform.OS === 'web' && typeof navigator !== 'undefined'
+              ? navigator.userAgent
+              : null,
+        }).catch(() => undefined);
+      }
       await input.queryClient?.invalidateQueries({ queryKey: profileQueryKeys.me });
       return '/feed';
     }
-    // Ad alınmışsa sıradaki aday denenir; diğer hatalarda form gösterilir.
-    if (!/alınmış/i.test(completed.error.message)) {
-      return '/complete-profile';
+    // Ad alınmışsa sıradaki aday denenir; gerçek ad için tek deneme yeterli.
+    if (hasRealUsername || !/alınmış/i.test(completed.error.message)) {
+      break;
     }
   }
 
-  return '/complete-profile';
+  // Kayıt yine de tamamlanamadıysa kullanıcı bloklanmaz: akışa girer,
+  // kullanıcı adını ve eksik alanları profil ayarlarından doldurur.
+  return '/feed';
 }

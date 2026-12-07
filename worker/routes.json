@@ -186,6 +186,10 @@
       "destination": "/api/sitemap?type=pharmacy"
     },
     {
+      "source": "/sitemap-social.xml",
+      "destination": "/api/sitemap?type=social"
+    },
+    {
       "source": "/eczaneler/harita",
       "destination": "/index.html"
     },
@@ -324,6 +328,14 @@
     {
       "source": "/gumushane",
       "destination": "/api/hub?city=gumushane"
+    },
+    {
+      "source": "/post/:id",
+      "destination": "/api/social?kind=post&id=:id"
+    },
+    {
+      "source": "/reel/:id",
+      "destination": "/api/social?kind=reel&id=:id"
     },
     {
       "source": "/marketplace/real-estate/create",

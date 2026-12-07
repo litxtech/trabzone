@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -71,7 +72,7 @@ type FieldErrors = Partial<
   Record<'firstName' | 'lastName' | 'bio' | 'website' | 'birthDate', string>
 >;
 
-const BIO_LIMIT = 300;
+const BIO_LIMIT = 200;
 
 const GENDER_OPTIONS: { value: ProfileGender; label: string }[] = [
   { value: 'female', label: 'Kadın' },
@@ -495,6 +496,22 @@ export default function EditProfileScreen() {
       <View style={styles.section}>
         <AppText variant="h3">Kimlik</AppText>
         <Card style={styles.card}>
+          {profile?.public_id ? (
+            <Pressable
+              style={styles.publicIdRow}
+              onPress={() => {
+                void Clipboard.setStringAsync(profile.public_id as string);
+                haptics.tap();
+              }}
+              accessibilityLabel="Trabzone kimliğini kopyala"
+            >
+              <Ionicons name="id-card-outline" size={15} color={theme.colors.textSecondary} />
+              <AppText variant="caption" color="textSecondary" style={{ flex: 1 }}>
+                Trabzone ID · {profile.public_id}
+              </AppText>
+              <Ionicons name="copy-outline" size={13} color={theme.colors.textSecondary} />
+            </Pressable>
+          ) : null}
           <TextField
             label="Ad"
             value={value.firstName}
@@ -930,6 +947,7 @@ const styles = StyleSheet.create({
   avatarHint: { flex: 1, paddingBottom: 6, gap: 1 },
   section: { gap: 8, marginTop: 20 },
   card: { gap: 12 },
+  publicIdRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 },
   bioField: { marginBottom: 2 },
   lockedRow: {
     flexDirection: 'row',

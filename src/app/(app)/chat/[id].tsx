@@ -69,6 +69,7 @@ import { shareContent } from '@/features/share/share-action';
 import { shareMetaFor, sharePayload } from '@/features/share/in-app/share-meta';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { useBlockUser } from '@/features/profile/hooks/use-profile-mutations';
+import { TrbLinkedText } from '@/features/profile/components/TrbLinkedText';
 import { pickMedia } from '@/features/media/media-picker';
 import { releaseTempFile } from '@/features/media/local-file';
 import { signedMessageUrls } from '@/features/media/media-service';
@@ -117,6 +118,7 @@ import {
   type PendingMediaUpload,
 } from '@/features/messaging/hooks/use-chat';
 import { ScreenCaptureGuard } from '@/features/messaging/components/ScreenCaptureGuard';
+import { replyPreview } from '@/features/messaging/reply-preview';
 import {
   isLocalMediaPath,
   notifyChatScreenshot,
@@ -134,21 +136,50 @@ import { FounderBadge } from '@/features/founder/FounderBadge';
 import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 
 import { useKeyboard } from '@/providers/keyboard';
+import { useScreenActive } from '@/hooks/use-screen-active';
 import { useSession } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDayLabelTr, formatTimeTr } from '@/utils/date';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
 
-type ReplyTarget = {
-  id: string;
-  name: string;
-  body: string;
-  hasMedia: boolean;
-  /** Görsel/video yanıtında yanıt çubuğunda gösterilen küçük önizleme. */
-  thumbUri?: string | null;
-  mediaKind?: 'image' | 'video' | null;
-} | null;
+function isCapsVideoMessage(message: ChatMessage) {
+  if (message.kind !== 'share' || message.deleted_at) return false;
+  const share = message.media_meta?.share as ShareMessagePayload | undefined;
+  return share?.type === 'caps' && share.media_type === 'video' && Boolean(share.media_url);
+}
+
+function replyMediaUri(path: string | null | undefined, signed?: Record<string, string>) {
+  if (!path) return null;
+  return isLocalMediaPath(path) ? path.slice('local:'.length) : signed?.[path] ?? null;
+}
+
+function ReplyMediaTile({ uri, video, source }: { uri: string | null; video: boolean; source?: string | null }) {
+  const poster = useQuery({
+    queryKey: ['chat', 'reply-poster', source],
+    queryFn: async () => source ? (cachedVideoPoster(source) ?? (await generateVideoPoster(source))?.uri ?? null) : null,
+    enabled: video && !uri && Boolean(source),
+    staleTime: Infinity,
+  });
+  const image = uri ?? (video ? poster.data : null);
+  return (
+    <View style={styles.replyTile}>
+      {image ? <AppImage source={{ uri: image }} recycleKey={image} contentFit="cover" style={StyleSheet.absoluteFill} /> : null}
+      {video || !image ? (
+        <View style={styles.replyTileIcon}>
+          <Ionicons name={video ? 'play' : 'image-outline'} size={13} color="#fff" />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function replyVideoSource(message: ChatMessage | undefined, signed?: Record<string, string>) {
+  if (!message || message.view_once || message.deleted_at) return null;
+  const first = message.media[0];
+  if ((first?.media_type ?? message.kind) !== 'video') return null;
+  return first?.local_uri ?? replyMediaUri(first?.storage_path ?? message.media_path, signed);
+}
 
 type PendingAttachment = {
   id: string;
@@ -181,6 +212,7 @@ const REPLY_SWIPE_DAMP = 0.55;
 const REPLY_SWIPE_SHIFT_MAX = 44;
 
 export default function ChatScreen() {
+  const screenActive = useScreenActive();
   const { theme } = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ id: string }>();
@@ -218,7 +250,7 @@ export default function ChatScreen() {
   );
 
   const [draft, setDraft] = useState('');
-  const [reply, setReply] = useState<ReplyTarget>(null);
+  const [replyId, setReply] = useState<string | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
   const [menuMessage, setMenuMessage] = useState<ChatMessage | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -242,14 +274,28 @@ export default function ChatScreen() {
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** iOS tek çekimde birden çok screenshot event'i üretebilir; yakındaki
+   *  tekrarları RPC'ye hiç göndermeden eler (sunucuda da advisory lock var). */
+  const lastScreenshotAtRef = useRef(0);
   /** Aynı anda birden çok medya gönderimi olabilir; ilerleme çubuğu sayaçla yönetilir. */
   const uploadCountRef = useRef(0);
 
   const typing = useTypingIndicator(conversationId, myId, draft.length > 0);
   const voiceRecorder = useVoiceRecorder();
+  // Kayıt örneği her render'da yeni nesne olarak döner; jest callback'leri
+  // doğrudan ona bağlanırsa her ekran yenilemesinde (ses ölçeri ~sık güncellenir)
+  // jest yapılandırması yeniden kurulur ve süren bas-konuş hareketi yarıda
+  // kesilebilirdi. Güncel örnek ref üzerinden okunur.
+  const voiceRecorderRef = useRef(voiceRecorder);
+  useEffect(() => {
+    voiceRecorderRef.current = voiceRecorder;
+  });
 
   const messages = useMemo(() => flattenMessages(messagesQuery.data), [messagesQuery.data]);
   const reversed = useMemo(() => [...messages].reverse(), [messages]);
+  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  const reply = replyId ? byId.get(replyId) : undefined;
+  const composerPreview = reply ? replyPreview(reply) : null;
 
   const mediaPaths = useMemo(
     () =>
@@ -269,6 +315,10 @@ export default function ChatScreen() {
         const thumb = (message.media_meta as { thumb_path?: unknown } | null)?.thumb_path;
         if (typeof thumb === 'string' && thumb) {
           paths.push(thumb);
+        }
+        const replyThumb = message.reply_preview?.thumb_path;
+        if (typeof replyThumb === 'string' && replyThumb && !isLocalMediaPath(replyThumb)) {
+          paths.push(replyThumb);
         }
         return paths;
       }),
@@ -430,43 +480,11 @@ export default function ChatScreen() {
     (message: ChatMessage) => {
       setEditing(null);
 
-      // Görsel/video yanıtında yanıt çubuğunda küçük önizleme gösterilir:
-      // önce cihazdaki dosya (optimistic), sonra video kapağı / görsel yolu.
-      let thumbUri: string | null = null;
-      let mediaKind: 'image' | 'video' | null = null;
-      const item = message.media[0];
-      if (item && (item.media_type === 'image' || item.media_type === 'video')) {
-        mediaKind = item.media_type;
-        if (item.local_uri) {
-          thumbUri = item.local_uri;
-        } else {
-          const path = item.thumbnail_path ?? item.storage_path;
-          thumbUri = isLocalMediaPath(path)
-            ? path.slice('local:'.length)
-            : (signedMedia.data?.[path] ?? null);
-        }
-      } else if (message.media_path && (message.kind === 'image' || message.kind === 'video')) {
-        mediaKind = message.kind;
-        const metaThumb = (message.media_meta as { thumb_path?: unknown } | null)?.thumb_path;
-        const path = typeof metaThumb === 'string' && metaThumb ? metaThumb : message.media_path;
-        thumbUri = isLocalMediaPath(path)
-          ? path.slice('local:'.length)
-          : (signedMedia.data?.[path] ?? null);
-      }
-
-      setReply({
-        id: message.id,
-        name: message.is_mine ? 'Kendine' : (message.sender_first_name ?? message.sender_username),
-        body: message.deleted_at
-          ? 'Bu mesaj silindi'
-          : (message.body ?? (message.media.length > 0 ? 'Medya' : 'Mesaj')),
-        hasMedia: message.media.length > 0 || Boolean(message.media_path),
-        thumbUri,
-        mediaKind,
-      });
+      setReply(message.id);
       inputRef.current?.focus();
+      requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: 0, animated: true }));
     },
-    [signedMedia.data],
+    [],
   );
 
   /**
@@ -549,13 +567,14 @@ export default function ChatScreen() {
   const micHintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const beginVoiceRecording = useCallback(() => {
-    if (voiceRecorder.busy || voiceRecorder.isRecording || voiceDraft) {
+    const recorder = voiceRecorderRef.current;
+    if (recorder.busy || recorder.isRecording || voiceDraft) {
       return;
     }
     voiceCancelledRef.current = false;
     setVoiceHolding(true);
     haptics.tap();
-    void voiceRecorder.start().then((ok) => {
+    void recorder.start().then((ok) => {
       if (!ok) {
         setVoiceHolding(false);
         Alert.alert(
@@ -564,7 +583,7 @@ export default function ChatScreen() {
         );
       }
     });
-  }, [voiceRecorder, voiceDraft]);
+  }, [voiceDraft]);
 
   const cancelVoiceRecording = useCallback(() => {
     if (voiceCancelledRef.current) {
@@ -573,8 +592,8 @@ export default function ChatScreen() {
     voiceCancelledRef.current = true;
     setVoiceHolding(false);
     haptics.tap();
-    void voiceRecorder.cancel();
-  }, [voiceRecorder]);
+    void voiceRecorderRef.current.cancel();
+  }, []);
 
   const sendVoiceDraft = useCallback(
     (recording: VoiceRecordingResult) => {
@@ -636,7 +655,7 @@ export default function ChatScreen() {
   // Kaydı durdurur; yeterince uzunsa direkt göndermek yerine önizleme
   // taslağı olarak saklar.
   const finishVoiceRecording = useCallback(async () => {
-    const recording = await voiceRecorder.stop();
+    const recording = await voiceRecorderRef.current.stop();
     if (recording && recording.durationMs < MIN_VOICE_DURATION_MS) {
       // Çok kısa kayıt "kazara dokunuş" sayılır — basılı tut ipucu gösterilir.
       if (micHintTimer.current) {
@@ -644,14 +663,14 @@ export default function ChatScreen() {
       }
       setMicHint(true);
       micHintTimer.current = setTimeout(() => setMicHint(false), 1800);
-      void voiceRecorder.cancel();
+      void voiceRecorderRef.current.cancel();
       return;
     }
     if (!recording) {
       return;
     }
     setVoiceDraft(recording);
-  }, [voiceRecorder]);
+  }, []);
 
   const endVoiceRecording = useCallback(() => {
     setVoiceHolding(false);
@@ -662,6 +681,12 @@ export default function ChatScreen() {
     void finishVoiceRecording();
   }, [finishVoiceRecording]);
 
+  // Giriş boşken gönder yerine mikrofon görünür (WhatsApp akışı). Ses
+  // taslağı varken de mikrofon gizlenir: sağda gönder düğmesi çıkar.
+  // Jest tanımından önce hesaplanır: mikrofon jesti `.enabled()` ile bu
+  // bayrağa bağlanır.
+  const voiceMicVisible = !draft.trim() && !editing && pending.length === 0 && !voiceDraft;
+
   // Mikrofon düğmesi: dokununca kayıt başlar, sola kaydırınca iptal,
   // bırakınca önizleme açılır. shouldCancelWhenOutside(false) — parmak
   // düğmeden çıksa bile sürükleme devam eder (iptal kaydırması düğmeyi
@@ -671,6 +696,7 @@ export default function ChatScreen() {
   const micGesture = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(voiceMicVisible)
         .minDistance(0)
         .shouldCancelWhenOutside(false)
         // SharedValue'lar ref gibi davranir; bu callback'ler render sirasinda
@@ -711,6 +737,7 @@ export default function ChatScreen() {
       endVoiceRecording,
       voiceActive,
       voiceDone,
+      voiceMicVisible,
       voiceSlideX,
     ],
   );
@@ -828,6 +855,60 @@ export default function ChatScreen() {
     setReply(null);
     sendMessage.mutate({ kind: 'text', body, replyToId: replyId });
   }, [draft, editing, editMessage, pending.length, reply?.id, sendMessage, uploadPending]);
+
+  /**
+   * Gönder eylemi tek kapıdan geçer. Web'de buton `onPressIn`'e de bağlıdır:
+   * dokunuş başlar başlamaz eylem ateşlenir, böylece input'un blur olup
+   * klavyenin kapanmasıyla composer kaysa bile ilk tıklama boşa gitmez.
+   * Aynı dokunuşun `onPress` tekrarı zaman damgasıyla elenir — ilk ateşleme
+   * taslağı zaten temizleyip butonu devre dışı bıraktığı için gerçek bir
+   * ikinci gönderim bu pencereye hiç denk gelmez.
+   */
+  const lastSendFireRef = useRef(0);
+  const fireSend = useCallback(() => {
+    const now = Date.now();
+    if (now - lastSendFireRef.current < 600) {
+      return;
+    }
+    lastSendFireRef.current = now;
+    if (voiceDraft) {
+      sendVoiceDraft(voiceDraft);
+    } else {
+      submit();
+    }
+  }, [voiceDraft, sendVoiceDraft, submit]);
+
+  // Web'de composer içindeki butonlara (gönder, ataç, caps...) dokunulunca
+  // tarayıcı input'u blur eder: klavye kapanır, composer aşağı kayar ve
+  // dokunuşun klik ayağı hedefi ıskalar — ilk tıklama yutulur. Odak kayması
+  // engellenirse klavye açık kalır ve composer yerinde durur. Input'un
+  // kendisine dokunulduğunda engelleme yapılmaz ki alan odaklanabilsin.
+  const composerRowRef = useRef<ComponentRef<typeof View> | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      return;
+    }
+    const node = composerRowRef.current as unknown as {
+      addEventListener?: (type: string, listener: (e: Event) => void, opts?: unknown) => void;
+      removeEventListener?: (type: string, listener: (e: Event) => void) => void;
+    } | null;
+    if (!node || typeof node.addEventListener !== 'function') {
+      return;
+    }
+    const guard = (event: Event) => {
+      const target = event.target as { tagName?: string } | null;
+      if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) {
+        return;
+      }
+      event.preventDefault();
+    };
+    node.addEventListener('mousedown', guard);
+    node.addEventListener('touchstart', guard, { passive: false });
+    return () => {
+      node.removeEventListener?.('mousedown', guard);
+      node.removeEventListener?.('touchstart', guard);
+    };
+  }, []);
 
   /** Seçilen/çekilen varlıkları bekleme listesine ekler (üst sınır 10). */
   const appendPicked = useCallback(
@@ -954,6 +1035,11 @@ export default function ChatScreen() {
    * ve görüntüleyici kapatılır.
    */
   const handleRoomScreenshot = useCallback(() => {
+    const now = Date.now();
+    if (now - lastScreenshotAtRef.current < 2500) {
+      return;
+    }
+    lastScreenshotAtRef.current = now;
     const secureMessageId = viewer?.secure ? (viewer.messageId ?? null) : null;
     if (secureMessageId) {
       setViewer(null);
@@ -1190,6 +1276,7 @@ export default function ChatScreen() {
   const { visible, onViewableItemsChanged, viewabilityConfig } = useVisibleIds<ChatMessage>({
     threshold: 70,
     minimumViewTime: 0,
+    include: isCapsVideoMessage,
   });
 
   const renderMessage = useCallback(
@@ -1293,37 +1380,84 @@ export default function ChatScreen() {
         ? { meta: bubbleFootColor, tick: bubbleTickColor }
         : undefined;
 
-      const renderReplyQuote = (light: boolean) =>
-        item.reply_preview ? (
+      const renderReplyQuote = (light: boolean) => {
+        const original = item.reply_to_id ? byId.get(item.reply_to_id) : undefined;
+        const preview = original && !item.reply_preview?.deleted_at ? replyPreview(original) : item.reply_preview;
+        if (!preview) {
+          return null;
+        }
+        // Medya önizlemesi: sunucu yalnızca görsel/video küçük resim yolu
+        // gönderir (tek görüntülük ve silinmiş mesajlarda asla gelmez).
+        const mediaType = preview.media_type ?? null;
+        const isAudio = mediaType === 'audio' || preview.kind === 'audio';
+        const isVisual = mediaType === 'image' || mediaType === 'video'
+          || (!mediaType && (preview.kind === 'image' || preview.kind === 'video'));
+        const rawThumb = isVisual && typeof preview.thumb_path === 'string' && preview.thumb_path
+          ? preview.thumb_path
+          : null;
+        const thumbUri = replyMediaUri(rawThumb, signedMedia.data);
+        const showTile = !preview.deleted_at && (mediaType === 'image' || mediaType === 'video');
+        const label = preview.deleted_at
+          ? 'Bu mesaj silindi'
+          : preview.kind === 'share'
+            ? (preview.body ?? 'Paylaşım')
+            : (preview.body
+                ?? (isAudio
+                  ? 'Sesli mesaj'
+                  : mediaType === 'video' || preview.kind === 'video'
+                    ? 'Video'
+                    : mediaType === 'image' || preview.kind === 'image'
+                      ? 'Fotoğraf'
+                      : preview.has_media ? 'Medya' : 'Mesaj'));
+        const isVideo = mediaType === 'video' || preview.kind === 'video';
+        const kindIcon = isAudio
+          ? 'mic'
+          : isVideo
+            ? 'videocam'
+            : 'image';
+        const showMediaChip = !preview.deleted_at && !thumbUri
+          && (isAudio || isVisual || Boolean(preview.has_media));
+        const accentColor = light ? '#FFFFFF' : theme.colors.primary;
+        const chipBg = light ? 'rgba(255,255,255,0.22)' : 'rgba(65,105,245,0.12)';
+        const chipIconColor = light ? '#FFFFFF' : theme.colors.primary;
+        return (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Yanıtlanan mesaja git"
-            onPress={() => (item.reply_preview ? jumpToMessage(item.reply_preview.id) : undefined)}
+            onPress={() => jumpToMessage(preview.id)}
             style={[
               styles.replyQuote,
-              { backgroundColor: light ? 'rgba(255,255,255,0.16)' : theme.colors.surfaceMuted },
+              { backgroundColor: light ? 'rgba(255,255,255,0.14)' : theme.colors.surfaceMuted },
             ]}
           >
-            <AppText
-              variant="caption"
-              color={light ? 'rgba(255,255,255,0.9)' : 'primaryDeep'}
-              numberOfLines={1}
-            >
-              @{item.reply_preview.sender_username}
-            </AppText>
-            <AppText
-              variant="caption"
-              color={light ? 'rgba(255,255,255,0.75)' : 'textSecondary'}
-              numberOfLines={2}
-            >
-              {item.reply_preview.deleted_at
-                ? 'Bu mesaj silindi'
-                : item.reply_preview.kind === 'share'
-                  ? (item.reply_preview.body ?? 'Paylaşım')
-                  : (item.reply_preview.body ?? (item.reply_preview.has_media ? 'Medya' : 'Mesaj'))}
-            </AppText>
+            <View style={[styles.replyQuoteAccent, { backgroundColor: accentColor }]} />
+            <View style={styles.replyQuoteText}>
+              <AppText
+                variant="caption"
+                color={light ? 'rgba(255,255,255,0.95)' : 'primaryDeep'}
+                numberOfLines={1}
+                style={{ fontWeight: '700' }}
+              >
+                @{preview.sender_username}
+              </AppText>
+              <AppText
+                variant="caption"
+                color={light ? 'rgba(255,255,255,0.78)' : 'textSecondary'}
+                numberOfLines={2}
+              >
+                {label}
+              </AppText>
+            </View>
+            {showTile ? (
+              <ReplyMediaTile uri={thumbUri} video={isVideo} source={!rawThumb ? replyVideoSource(original, signedMedia.data) : null} />
+            ) : showMediaChip ? (
+              <View style={[styles.replyQuoteChip, { backgroundColor: chipBg }]}>
+                <Ionicons name={kindIcon} size={17} color={chipIconColor} />
+              </View>
+            ) : null}
           </Pressable>
-        ) : null;
+        );
+      };
 
       // Caps paylaşımı düz medya gibi düşer: sunucunun share mesajlarına
       // eklediği 'Bir içerik paylaştı' otomatik metni gösterilmez; yalnızca
@@ -1437,7 +1571,7 @@ export default function ChatScreen() {
                     {item.kind === 'share' ? (
                       <ShareMessageCard
                         message={item}
-                        active={visible.has(item.id)}
+                        active={screenActive && visible.has(item.id)}
                         onLongPress={() => openMessageMenu(item)}
                       />
                     ) : (
@@ -1457,9 +1591,12 @@ export default function ChatScreen() {
                   </View>
                   {captionBody ? (
                     <View style={[styles.bubble, styles.captionBubble, bubbleTint]}>
-                      <AppText variant="body" color={bubbleTextColor} style={styles.bubbleText}>
-                        {captionBody}
-                      </AppText>
+                      <TrbLinkedText
+                        text={captionBody}
+                        color={bubbleTextColor}
+                        style={styles.bubbleText}
+                        linkColor={item.is_mine ? '#FFFFFF' : theme.colors.primaryDeep}
+                      />
                       {renderFoot(item.is_mine, themedFoot)}
                     </View>
                   ) : null}
@@ -1510,9 +1647,12 @@ export default function ChatScreen() {
                           onLongPress={() => openMessageMenu(item)}
                         />
                       ) : item.body ? (
-                        <AppText variant="body" color={bubbleTextColor} style={styles.bubbleText}>
-                          {item.body}
-                        </AppText>
+                        <TrbLinkedText
+                          text={item.body}
+                          color={bubbleTextColor}
+                          style={styles.bubbleText}
+                          linkColor={item.is_mine ? '#FFFFFF' : theme.colors.primaryDeep}
+                        />
                       ) : null}
                     </>
                   )}
@@ -1528,6 +1668,7 @@ export default function ChatScreen() {
     },
     [
       beginReply,
+      byId,
       conversation.isGroup,
       highlightId,
       jumpToMessage,
@@ -1540,6 +1681,7 @@ export default function ChatScreen() {
       sendMessage,
       signedMedia.data,
       visible,
+      screenActive,
       openFileMessage,
       theme.colors,
       chatTheme,
@@ -1547,10 +1689,6 @@ export default function ChatScreen() {
       router,
     ],
   );
-
-  // Giriş boşken gönder yerine mikrofon görünür (WhatsApp akışı). Ses
-  // taslağı varken de mikrofon gizlenir: sağda gönder düğmesi çıkar.
-  const voiceMicVisible = !draft.trim() && !editing && pending.length === 0 && !voiceDraft;
 
   // Uzun basma menüsü: caps paylaşımıysa seçenek kartının üstünde oynayan
   // önizleme gösterilir; video caps CapsVideo ile, görsel caps kapakla.
@@ -1583,7 +1721,7 @@ export default function ChatScreen() {
                 },
               ]}
             >
-              {menuCapsShare.media_type === 'video' && menuCapsShare.media_url ? (
+              {screenActive && menuOpen && menuCapsShare.media_type === 'video' && menuCapsShare.media_url ? (
                 <CapsVideo
                   uri={menuCapsShare.media_url}
                   posterUri={menuCapsShare.image_url}
@@ -1718,32 +1856,24 @@ export default function ChatScreen() {
               </Pressable>
             ) : null}
 
-            {reply ? (
+            {reply && composerPreview ? (
               <View style={[styles.replyBar, { backgroundColor: theme.colors.surfaceMuted }]}>
-                {reply.thumbUri ? (
-                  <View style={styles.replyThumbWrap}>
-                    <AppImage source={{ uri: reply.thumbUri }} style={styles.replyThumb} />
-                    {reply.mediaKind === 'video' ? (
-                      <View style={styles.replyThumbPlay}>
-                        <Ionicons name="play" size={11} color="#FFFFFF" />
-                      </View>
-                    ) : null}
-                  </View>
+                {composerPreview.media_type === 'image' || composerPreview.media_type === 'video' ? (
+                  <ReplyMediaTile
+                    uri={replyMediaUri(composerPreview.thumb_path, signedMedia.data)}
+                    video={composerPreview.media_type === 'video'}
+                    source={!composerPreview.thumb_path ? replyVideoSource(reply, signedMedia.data) : null}
+                  />
                 ) : null}
                 <View style={styles.replyText}>
                   <AppText variant="caption" color="primaryDeep">
-                    {reply.name} kişisine yanıt
+                    {reply.is_mine ? 'Kendine yanıt' : `${reply.sender_first_name ?? reply.sender_username} kişisine yanıt`}
                   </AppText>
                   <View style={styles.replyPreviewRow}>
-                    {reply.hasMedia && !reply.thumbUri ? (
-                      <Ionicons
-                        name={reply.mediaKind === 'video' ? 'videocam-outline' : 'image-outline'}
-                        size={12}
-                        color={theme.colors.textSecondary}
-                      />
-                    ) : null}
                     <AppText variant="caption" color="textSecondary" numberOfLines={1}>
-                      {reply.body}
+                      {reply.deleted_at ? 'Bu mesaj silindi' : composerPreview.body ||
+                        (composerPreview.media_type === 'video' ? 'Video' : composerPreview.media_type === 'image'
+                          ? 'Fotoğraf' : composerPreview.has_media ? 'Medya' : 'Mesaj')}
                     </AppText>
                   </View>
                 </View>
@@ -1798,7 +1928,7 @@ export default function ChatScreen() {
               ) : null}
             </View>
 
-            <View style={styles.composer}>
+            <View ref={composerRowRef} style={styles.composer}>
               {voiceDraft ? (
                 <View
                   style={[
@@ -1948,13 +2078,13 @@ export default function ChatScreen() {
                         : 'Mesajı gönder'
                   }
                   disabled={!voiceDraft && !draft.trim() && !editing && pending.length === 0}
-                  onPress={() => {
-                    if (voiceDraft) {
-                      sendVoiceDraft(voiceDraft);
-                    } else {
-                      submit();
-                    }
-                  }}
+                  onPress={fireSend}
+                  // Eylem dokunuş başlar başlamaz ateşlenir: klavye açılışı,
+                  // yanıt çubuğu veya caps paneli kaynaklı composer kayması
+                  // basışı release'te iptal edebiliyor ve ilk tıklama
+                  // yutuluyordu. Aynı dokunuşun `onPress` tekrarı 600 ms'lik
+                  // damga penceresiyle elenir.
+                  onPressIn={fireSend}
                   style={({ pressed }) => [
                     styles.send,
                     {
@@ -1981,34 +2111,49 @@ export default function ChatScreen() {
                     />
                   )}
                 </Pressable>
-                {voiceMicVisible ? (
-                  <GestureDetector gesture={micGesture}>
-                    <Animated.View
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        voiceHolding || voiceRecorder.isRecording
-                          ? 'Bırak önizle, sola kaydır iptal'
-                          : 'Sesli mesaj için basılı tut'
-                      }
-                      style={[
-                        StyleSheet.absoluteFill,
-                        styles.send,
-                        voiceHolding || voiceRecorder.isRecording
-                          ? {
-                              backgroundColor: chatTheme?.composer.send ?? theme.colors.primary,
-                            }
-                          : {
-                              backgroundColor:
-                                chatTheme?.composer.input ?? theme.colors.inputBackground,
-                              borderColor: chatTheme
-                                ? (chatTheme.composer.border ?? 'transparent')
-                                : theme.colors.border,
-                              borderWidth: StyleSheet.hairlineWidth,
-                              opacity: voiceRecorder.busy ? 0.6 : 1,
-                            },
-                        micHoldStyle,
-                      ]}
-                    >
+                {/* Mikrofon katmanı send ile aynı yuvada ama her zaman
+                  monte kalır: metin girilince yalnızca jesti kapanır ve
+                  görünmez olur. Sökmek/takmak RNGH jest yöneticisini async
+                  ayırdığı için, son harf yazılır yazılmaz gönder'e basan
+                  dokunuş eski katmana düşüp ilk basışı yutuyordu. */}
+                <GestureDetector gesture={micGesture}>
+                  <Animated.View
+                    pointerEvents={voiceMicVisible ? 'auto' : 'none'}
+                    accessibilityElementsHidden={!voiceMicVisible}
+                    importantForAccessibility={voiceMicVisible ? 'auto' : 'no-hide-descendants'}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      voiceHolding || voiceRecorder.isRecording
+                        ? 'Bırak önizle, sola kaydır iptal'
+                        : 'Sesli mesaj için basılı tut'
+                    }
+                    style={[
+                      StyleSheet.absoluteFill,
+                      styles.send,
+                      voiceHolding || voiceRecorder.isRecording
+                        ? {
+                            backgroundColor: chatTheme?.composer.send ?? theme.colors.primary,
+                          }
+                        : {
+                            backgroundColor:
+                              chatTheme?.composer.input ?? theme.colors.inputBackground,
+                            borderColor: chatTheme
+                              ? (chatTheme.composer.border ?? 'transparent')
+                              : theme.colors.border,
+                            borderWidth: StyleSheet.hairlineWidth,
+                          },
+                      {
+                        opacity: !voiceMicVisible
+                          ? 0
+                          : voiceHolding || voiceRecorder.isRecording
+                            ? 1
+                            : voiceRecorder.busy
+                              ? 0.6
+                              : 1,
+                      },
+                      micHoldStyle,
+                    ]}
+                  >
                       {voiceHolding || voiceRecorder.isRecording ? (
                         <Ionicons
                           name="mic"
@@ -2029,7 +2174,6 @@ export default function ChatScreen() {
                       )}
                     </Animated.View>
                   </GestureDetector>
-                ) : null}
               </View>
             </View>
           </View>
@@ -2425,14 +2569,7 @@ export default function ChatScreen() {
               if (capsId) {
                 haptics.tap();
                 capsRepost.mutate(capsId, {
-                  onSuccess: (created) =>
-                    Alert.alert("Caps'lerine eklendi", 'Caps, Caps’lerim listene düştü.', [
-                      { text: 'Tamam' },
-                      {
-                        text: 'Görüntüle',
-                        onPress: () => router.push('/caps/mine' as never),
-                      },
-                    ]),
+                  onSuccess: () => router.push('/caps'),
                   onError: (error) => Alert.alert('Eklenemedi', toMessage(error)),
                 });
               }
@@ -2839,9 +2976,7 @@ function ShareMessageCard({
       share.type !== 'caps')
   ) {
     return message.body ? (
-      <AppText variant="body" style={styles.bubbleText}>
-        {message.body}
-      </AppText>
+      <TrbLinkedText text={message.body} style={styles.bubbleText} />
     ) : null;
   }
 
@@ -2904,7 +3039,7 @@ function ShareMessageCard({
           : open
       }
       onPressIn={warm}
-      onLongPress={share.media_type === 'video' && share.media_url ? undefined : onLongPress}
+      onLongPress={active && share.type === 'caps' && share.media_type === 'video' && share.media_url ? undefined : onLongPress}
       delayLongPress={350}
       style={({ pressed }) => [styles.shareWrap, { opacity: pressed ? 0.85 : 1 }]}
     >
@@ -2914,7 +3049,7 @@ function ShareMessageCard({
           { width: mediaW, height: mediaH, backgroundColor: theme.colors.surfaceMuted },
         ]}
       >
-        {share.type === 'caps' && share.media_type === 'video' && share.media_url ? (
+        {active && share.type === 'caps' && share.media_type === 'video' && share.media_url ? (
           <CapsVideo
             uri={share.media_url}
             posterUri={share.image_url}
@@ -3102,9 +3237,12 @@ function StoryReplyBubble({
       </Pressable>
 
       {message.body ? (
-        <AppText variant="body" color={textColor} style={styles.bubbleText}>
-          {message.body}
-        </AppText>
+        <TrbLinkedText
+          text={message.body}
+          color={textColor}
+          style={styles.bubbleText}
+          linkColor={message.is_mine ? '#FFFFFF' : theme.colors.primaryDeep}
+        />
       ) : null}
     </View>
   );
@@ -3528,7 +3666,41 @@ const styles = StyleSheet.create({
   bubbleFoot: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end' },
   retryRow: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end' },
   replyPreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  replyQuote: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 6, gap: 1 },
+  replyQuote: {
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    overflow: 'hidden',
+    minWidth: 200,
+  },
+  replyQuoteAccent: { width: 3.5 },
+  replyQuoteText: { flex: 1, gap: 2, paddingHorizontal: 10, paddingVertical: 7 },
+  replyTile: {
+    width: 52,
+    height: 42,
+    borderRadius: 8,
+    overflow: 'hidden',
+    alignSelf: 'center',
+    marginHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#384456',
+  },
+  replyTileIcon: {
+    width: 22, height: 22, borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.32)',
+  },
+  replyQuoteChip: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'center',
+    marginRight: 8,
+  },
   mediaBubble: { maxWidth: '78%', gap: 4 },
   mediaBubbleMine: { alignItems: 'flex-end' },
   mediaBubbleOther: { alignItems: 'flex-start' },
@@ -3665,24 +3837,6 @@ const styles = StyleSheet.create({
   },
   uploadFill: { height: 2.5, borderRadius: 2 },
   replyBar: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 8, borderRadius: 12 },
-  replyThumbWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  replyThumb: { width: 34, height: 34 },
-  replyThumbPlay: {
-    position: 'absolute',
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   replyText: { flex: 1, gap: 1 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
   recordOverlay: {

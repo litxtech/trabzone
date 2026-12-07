@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
@@ -18,8 +19,9 @@ import {
 } from '@/features/marketplace/components/MarketMediaViewer';
 import { useDrawer } from '@/features/navigation/drawer-context';
 import { ProfileContentTabs } from '@/features/profile/components/ProfileContentTabs';
+import { onProfilePreviewScroll } from '@/features/media/components/VideoGridPreview';
 import { openUrl } from '@/features/in-app-browser/open-url';
-import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
+import { useUnseenFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useFriendCount } from '@/features/profile/hooks/use-profile-view';
 import { useMyProfile } from '@/features/profile/hooks/use-my-profile';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
@@ -63,8 +65,8 @@ function ProfileScreenInner() {
     void refreshSubscription();
   }, [refreshSubscription, sessionUserId]);
 
-  const pendingRequests = useIncomingFriendRequestCount();
   const friendCount = useFriendCount(profile?.id ?? null, Boolean(profile));
+  const unseenRequests = useUnseenFriendRequestCount();
   // Kapak ve profil fotoğrafı dokununca tam ekran görüntüleyicide açılır.
   const [viewer, setViewer] = useState<{ items: MarketMediaViewerItem[]; index: number } | null>(
     null,
@@ -87,6 +89,7 @@ function ProfileScreenInner() {
   const tabsBottomAt = useRef(0);
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      onProfilePreviewScroll();
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
       const now = Date.now();
       if (
@@ -297,6 +300,16 @@ function ProfileScreenInner() {
               ) : null}
               <Meta icon="calendar-outline" label={formatJoined(profile.created_at)} />
               {profile.is_staff ? <Meta icon="shield-checkmark-outline" label="Yetkili" /> : null}
+              {profile.public_id ? (
+                <Meta
+                  icon="pricetag-outline"
+                  label={profile.public_id}
+                  onPress={() => {
+                    void Clipboard.setStringAsync(profile.public_id);
+                    haptics.tap();
+                  }}
+                />
+              ) : null}
             </View>
 
             {profile.website ? (
@@ -347,38 +360,17 @@ function ProfileScreenInner() {
             ) : null}
           </View>
 
-          {pendingRequests > 0 ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${pendingRequests} bekleyen bağlantı isteği`}
-              onPress={() => router.push('/settings/friends')}
-              style={({ pressed }) => [
-                styles.requestBanner,
-                {
-                  backgroundColor: theme.colors.primarySoft,
-                  borderColor: theme.colors.primary,
-                  opacity: pressed ? 0.8 : 1,
-                },
-              ]}
-            >
-              <Ionicons name="person-add-outline" size={17} color={theme.colors.primaryDeep} />
-              <AppText variant="label" color="primaryDeep" style={styles.requestText}>
-                {pendingRequests} bekleyen bağlantı isteği
-              </AppText>
-              <Ionicons name="chevron-forward" size={16} color={theme.colors.primaryDeep} />
-            </Pressable>
-          ) : null}
-
           <View style={[styles.statsRow, { borderColor: theme.colors.divider }]}>
             <Stat value={profile.posts_count} label="Gönderi" />
             <View style={[styles.statDivider, { backgroundColor: theme.colors.divider }]} />
             <Stat
               value={friendCount.data ?? 0}
               label="Bağlantı"
+              alert={unseenRequests}
               onPress={() => {
                 haptics.tap();
                 router.push(
-                  `/connections?userId=${profile.id}&username=${encodeURIComponent(profile.username)}&owner=1` as never,
+                  `/connections?userId=${profile.id}&username=${encodeURIComponent(profile.username)}&owner=1${unseenRequests > 0 ? '&tab=requests' : ''}` as never,
                 );
               }}
             />
@@ -410,24 +402,39 @@ function ProfileScreenInner() {
 function Stat({
   value,
   label,
+  alert = 0,
   onPress,
 }: {
   value: number;
   label: string;
+  alert?: number;
   onPress?: () => void;
 }) {
+  const { theme } = useTheme();
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : 'text'}
-      accessibilityLabel={`${label}: ${value}`}
+      accessibilityLabel={
+        alert > 0 ? `${label}: ${value}, ${alert} yeni istek` : `${label}: ${value}`
+      }
       disabled={!onPress}
       onPress={onPress}
       style={({ pressed }) => [styles.stat, { opacity: pressed && onPress ? 0.6 : 1 }]}
     >
       <AppText variant="h3">{value.toLocaleString('tr-TR')}</AppText>
-      <AppText variant="caption" color="textTertiary">
-        {label}
-      </AppText>
+      <View style={styles.statLabelRow}>
+        <AppText variant="caption" color="textTertiary">
+          {label}
+        </AppText>
+        {alert > 0 ? (
+          <View
+            style={[
+              styles.statAlertDot,
+              { backgroundColor: theme.colors.danger },
+            ]}
+          />
+        ) : null}
+      </View>
     </Pressable>
   );
 }
@@ -435,19 +442,29 @@ function Stat({
 function Meta({
   icon,
   label,
+  onPress,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
+  onPress?: () => void;
 }) {
   const { theme } = useTheme();
-  return (
-    <View style={styles.meta}>
+  const body = (
+    <>
       <Ionicons name={icon} size={14} color={theme.colors.textTertiary} />
       <AppText variant="caption" color="textSecondary">
         {label}
       </AppText>
-    </View>
+    </>
   );
+  if (onPress) {
+    return (
+      <Pressable style={styles.meta} onPress={onPress} accessibilityRole="button">
+        {body}
+      </Pressable>
+    );
+  }
+  return <View style={styles.meta}>{body}</View>;
 }
 
 function formatJoined(iso: string): string {
@@ -546,18 +563,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   stat: { flex: 1, alignItems: 'center', gap: 2 },
+  statLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  statAlertDot: { width: 7, height: 7, borderRadius: 4 },
   statDivider: { width: StyleSheet.hairlineWidth, height: 30 },
-  requestBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginTop: 14,
-  },
-  requestText: { flex: 1 },
   sectionHead: { marginTop: 22, marginBottom: 10 },
   emptyCard: { alignItems: 'center', gap: 8, paddingVertical: 26, borderWidth: 0 },
   emptyIcon: {

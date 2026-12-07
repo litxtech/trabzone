@@ -478,6 +478,12 @@ function CmsEditor({
   );
 }
 
+const ANNOUNCEMENT_LEVEL_LABELS: Record<string, string> = {
+  critical: 'Kritik',
+  warning: 'Uyarı',
+  info: 'Bilgi',
+};
+
 function AnnouncementsPanel({ canManage }: { canManage: boolean }) {
   const { theme } = useTheme();
   const toast = useAdminToast();
@@ -560,7 +566,7 @@ function AnnouncementsPanel({ canManage }: { canManage: boolean }) {
                   </AppText>
                   {item.live ? <Badge label="Yayında" tone="success" /> : null}
                   <Badge
-                    label={item.level}
+                    label={ANNOUNCEMENT_LEVEL_LABELS[item.level] ?? item.level}
                     tone={
                       item.level === 'critical'
                         ? 'danger'

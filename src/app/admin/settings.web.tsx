@@ -11,10 +11,20 @@ import {
   FilterChips,
 } from '@/features/admin/components/AdminPage';
 import { useAdminToast } from '@/features/admin/components/AdminToast';
-import { useAdminMe, useSettingSet, useSettings } from '@/features/admin/hooks/use-admin';
+import {
+  useAdminMe,
+  useAiKeySet,
+  useAiKeyStatus,
+  useSettingSet,
+  useSettings,
+} from '@/features/admin/hooks/use-admin';
 import type { AppSetting } from '@/features/admin/types';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatDateTimeTr } from '@/utils/date';
+
+// Secret ayarlar generic listede gösterilmez/düzenlenmez — kendi maskeli
+// kartları vardır (örn. DeepSeek anahtarı).
+const SECRET_SETTING_KEYS = new Set(['ai.deepseek_api_key']);
 
 const GROUP_LABELS: Record<string, string> = {
   app: 'Uygulama',
@@ -51,6 +61,7 @@ const GROUP_LABELS: Record<string, string> = {
   news: 'Haberler',
   campaign: 'Bildirim kampanyaları',
   campaigns: 'Bildirim kampanyaları',
+  ai: 'Yapay Zekâ',
   moderation: 'Moderasyon',
   reports: 'Şikâyetler',
   demo: 'Demo',
@@ -85,6 +96,7 @@ export default function AdminSettingsScreen() {
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('tr-TR');
     return (settings.data ?? []).filter((item) => {
+      if (SECRET_SETTING_KEYS.has(item.key)) return false;
       const matchesGroup = group === 'all' || item.key.startsWith(`${group}.`);
       if (!matchesGroup) return false;
       if (!term) return true;
@@ -138,6 +150,8 @@ export default function AdminSettingsScreen() {
           onChange={setGroup}
         />
       </AdminSection>
+
+      <AiKeyCard canManage={canManage} />
 
       {settings.isError ? (
         <View style={[styles.errorCard, { backgroundColor: theme.colors.dangerSoft }]}>
@@ -434,6 +448,148 @@ function SettingEditor({
         </View>
       </View>
     </Modal>
+  );
+}
+
+/**
+ * DeepSeek API anahtarı — secret olarak yönetilir. Tam anahtar hiçbir yerde
+ * gösterilmez; yalnızca maskeli son hâli ve güncelleme zamanı görünür.
+ * Değişiklik admin_ai_key_set ile yazılır; edge function'lar 60 sn içinde
+ * yeni anahtarı kullanmaya başlar.
+ */
+function AiKeyCard({ canManage }: { canManage: boolean }) {
+  const { theme } = useTheme();
+  const toast = useAdminToast();
+  const status = useAiKeyStatus();
+  const setMutation = useAiKeySet();
+  const [open, setOpen] = useState(false);
+  const [key, setKey] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const data = status.data;
+
+  const submit = async () => {
+    const trimmed = key.trim();
+    if (trimmed.length < 10) {
+      setError('Anahtar en az 10 karakter olmalı.');
+      return;
+    }
+    if (reason.trim().length < 3) {
+      setError('Gerekçe en az 3 karakter olmalı.');
+      return;
+    }
+    try {
+      await setMutation.mutateAsync({ key: trimmed, reason: reason.trim() });
+      toast.success('DeepSeek anahtarı güncellendi — AI servisleri yeni anahtarı kullanıyor.');
+      setOpen(false);
+      setKey('');
+      setReason('');
+      setError(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Anahtar güncellenemedi.');
+    }
+  };
+
+  return (
+    <AdminSection
+      title="Yapay Zekâ"
+      subtitle="AI haber, blog ve sürüm notlarını üreten DeepSeek anahtarı. Değişiklik anında edge function'lara yansır."
+    >
+      <View style={[styles.settingRow, { borderColor: theme.colors.divider }]}>
+        <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            <AppText variant="bodyStrong">DeepSeek API anahtarı</AppText>
+            <Badge label="Yalnızca yönetim" tone="accent" />
+          </View>
+          <AppText variant="caption" color="textTertiary">
+            {data?.is_set
+              ? `${data.masked ?? ''} · ${data.updated_at ? formatDateTimeTr(data.updated_at) : ''}`
+              : 'Henüz tanımlı değil — AI özellikleri env yedeğine düşer.'}
+          </AppText>
+        </View>
+        {canManage ? (
+          <Button
+            label={data?.is_set ? 'Değiştir' : 'Tanımla'}
+            size="sm"
+            variant="secondary"
+            fullWidth={false}
+            onPress={() => setOpen(true)}
+          />
+        ) : null}
+      </View>
+
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <View style={styles.modalRoot}>
+          <Pressable
+            accessibilityLabel="Kapat"
+            style={[StyleSheet.absoluteFill, { backgroundColor: theme.colors.overlay }]}
+            onPress={() => setOpen(false)}
+          />
+          <View
+            style={[
+              styles.panel,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.border },
+            ]}
+          >
+            <View style={[styles.panelHead, { borderColor: theme.colors.divider }]}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="h3">DeepSeek API anahtarı</AppText>
+                <AppText variant="caption" color="textTertiary">
+                  Tam anahtar gösterilmez; yalnızca maskeli hâli kayıtlı kalır.
+                </AppText>
+              </View>
+              <IconButton
+                accessibilityLabel="Kapat"
+                name="close"
+                size={18}
+                onPress={() => setOpen(false)}
+              />
+            </View>
+            <View style={{ padding: 14, gap: 10 }}>
+              <TextField
+                label="Yeni API anahtarı"
+                value={key}
+                onChangeText={setKey}
+                placeholder="sk-…"
+                secure
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <TextField
+                label="İşlem gerekçesi"
+                value={reason}
+                onChangeText={setReason}
+                placeholder="Neden değiştiriliyor?"
+                maxLength={400}
+                hint="Denetim kaydına maskeli olarak yazılır."
+              />
+              {error ? (
+                <AppText variant="caption" color="danger">
+                  {error}
+                </AppText>
+              ) : null}
+              <View style={styles.formActions}>
+                <Button
+                  label="Vazgeç"
+                  size="sm"
+                  variant="secondary"
+                  fullWidth={false}
+                  onPress={() => setOpen(false)}
+                />
+                <Button
+                  label="Kaydet"
+                  size="sm"
+                  fullWidth={false}
+                  loading={setMutation.isPending}
+                  onPress={() => void submit()}
+                />
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </AdminSection>
   );
 }
 

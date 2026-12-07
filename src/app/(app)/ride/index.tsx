@@ -33,7 +33,6 @@ import {
   StatusPill,
 } from '@/features/ride/components/RideBits';
 import { RideMapPreview } from '@/features/ride/components/RideMapPreview';
-import { SHOW_SAMPLE_RIDE_CARDS, sampleRideOffers } from '@/features/ride/data/sample-offers';
 import { RideOfferCard } from '@/features/ride/components/RideOfferCard';
 import { RideRequestCard } from '@/features/ride/components/RideRequestCard';
 import { RideHeader } from '@/features/ride/components/RideHeader';
@@ -165,13 +164,11 @@ export default function RideLobbyScreen() {
 
   const liveOffers = useMemo(() => {
     const items = offersFeed.data?.items ?? [];
-    const filtered = items.filter(
+    return items.filter(
       (item) =>
         (item.status === 'published' || item.status === 'full') &&
         new Date(item.depart_at).getTime() > now - 5 * 60_000,
     );
-    // TEST: örnek kartlar — test bitince kaldır (bkz. data/sample-offers.ts)
-    return SHOW_SAMPLE_RIDE_CARDS ? [...filtered, ...sampleRideOffers()] : filtered;
   }, [offersFeed.data, now]);
 
   const liveRequests = useMemo(() => {

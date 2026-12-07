@@ -15,7 +15,6 @@ import {
   useRecordAcceptance,
 } from '@/features/legal/hooks/use-legal';
 import type { PendingAcceptance } from '@/features/legal/types';
-import { fetchMyProfile } from '@/features/profile/services/profile-service';
 import { errorMessage } from '@/services/errors';
 import { useRouter } from '@/utils/router';
 
@@ -93,11 +92,6 @@ function LegalConsentScreen() {
         return;
       }
 
-      const profile = await fetchMyProfile();
-      if (profile.ok && !profile.data?.onboarding_completed) {
-        router.replace('/complete-profile');
-        return;
-      }
       router.replace('/feed');
     } catch (cause) {
       setError(

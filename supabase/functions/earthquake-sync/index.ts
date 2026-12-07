@@ -466,7 +466,7 @@ Deno.serve(async (req: Request) => {
   const action = typeof body.action === 'string' ? body.action : 'tick';
 
   if (action === 'health') {
-    return json(200, { ok: true, has_service_key: serviceHeaders().apikey.length > 0 });
+    return json(200, { ok: true });
   }
 
   const started = Date.now();

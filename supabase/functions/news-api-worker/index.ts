@@ -17,6 +17,7 @@ import {
   polishNewsText,
   stripSourceCredits,
 } from '../_shared/news-style.ts';
+import { deepseekApiKey, deepseekKeyConfigured } from '../_shared/deepseek-key.ts';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -1687,7 +1688,7 @@ type AiResult = {
 };
 
 async function classifyWithAi(item: Normalized, allowedCategories: string[]): Promise<AiResult | null> {
-  const key = env('DEEPSEEK_API_KEY');
+  const key = await deepseekApiKey();
   if (!key) return null;
 
   const base = (env('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com').replace(/\/+$/, '');
@@ -1883,7 +1884,7 @@ type EditorialWriterState = { enabled: boolean; remaining: number };
 
 /** AI yazımı açık mı ve günlük bütçeden kaç metin kaldı? */
 async function loadEditorialWriter(): Promise<EditorialWriterState> {
-  if (!env('DEEPSEEK_API_KEY')) return { enabled: false, remaining: 0 };
+  if (!(await deepseekKeyConfigured())) return { enabled: false, remaining: 0 };
   const [settingRows, usedResult] = await Promise.all([
     selectRows<Json>('news_api_settings', 'id=eq.true&select=ai_enabled,ai_daily_budget&limit=1'),
     svc<number>('news_editorial_writes_today'),
@@ -1902,7 +1903,7 @@ async function callWriterModel(
   prompt: string,
   maxTokens: number,
 ): Promise<Json | null> {
-  const key = env('DEEPSEEK_API_KEY');
+  const key = await deepseekApiKey();
   if (!key) return null;
   const base = (env('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com').replace(/\/+$/, '');
   const model = env('DEEPSEEK_WRITER_MODEL') || env('DEEPSEEK_CLASSIFIER_MODEL') || 'deepseek-chat';
@@ -1944,7 +1945,7 @@ async function writeEditorialDraft(
     reason?: string;
   },
 ): Promise<EditorialDraft | null> {
-  if (!env('DEEPSEEK_API_KEY')) return null;
+  if (!(await deepseekKeyConfigured())) return null;
 
   const feedText = [item.summary ?? '', item.body ?? '']
     .filter((value) => value && value.trim().length > 0)
@@ -2731,7 +2732,7 @@ async function runConnection(config: ConnectionConfig, trigger: string): Promise
         publishedMs <= Date.now() + 24 * 3_600_000 &&
         Date.now() - publishedMs <= Math.max(filters.date_window_hours || 72, 1) * 3_600_000;
 
-      if (config.ai_classification && env('DEEPSEEK_API_KEY')) {
+      if (config.ai_classification && (await deepseekApiKey())) {
         const ai = await classifyWithAi(normalized, allowedCategories);
         if (ai) {
           stats.ai_calls += 1;
@@ -3181,7 +3182,7 @@ Deno.serve(async (req: Request) => {
     return json(200, {
       ok: true,
       service_key: serviceKey().length > 0,
-      deepseek_key: env('DEEPSEEK_API_KEY').length > 0,
+      deepseek_key: await deepseekKeyConfigured(),
       supabase_url: supabaseUrl(),
     });
   }

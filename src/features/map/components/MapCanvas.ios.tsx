@@ -90,6 +90,12 @@ function iconSourceFor(point: MapPoint): IconSource | null {
     const url = thumb ?? avatar;
     return url ? { url, variant: 'post' } : null;
   }
+  // Check-in yığını (aynı mekânda birden çok kişi): ilk avatar + kişi
+  // sayısı rozeti — tek pin, üst üste binme yok.
+  const group = (point.meta?.group as unknown[] | undefined) ?? [];
+  if (point.kind === 'checkin' && group.length > 1 && avatar) {
+    return { url: avatar, variant: 'avatar', badge: String(group.length) };
+  }
   return avatar ? { url: avatar, variant: 'avatar' } : null;
 }
 

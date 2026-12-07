@@ -25,7 +25,13 @@ export type NotificationKind =
   | 'community_post'
   | 'konsey_join'
   | 'konsey_hot'
-  | 'help';
+  | 'help'
+  | 'activity_join_request'
+  | 'activity_join_accept'
+  | 'activity_join_decline'
+  | 'activity_join_cancel'
+  | 'caps_saved'
+  | 'announcement';
 
 export type AppNotification = {
   id: string;

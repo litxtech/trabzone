@@ -18,7 +18,7 @@ import { useKonseySession } from '../konsey-store';
 import { konseyTalkDown, konseyTalkUp } from '../session/konsey-session';
 import type { KonseyFloorStatus } from '../types';
 import { KonseyEqualizer } from './KonseyEqualizer';
-import { LucideMic } from './LucideMic';
+import { LucideMic, StudioMic } from './LucideMic';
 
 /** Mikrofon gerçekten yayın yaparken pill çevresinde akan ses dalgası.
     İki halka yarım faz kaymalı: dalga kesintisiz görünür. Animasyonlar
@@ -90,13 +90,18 @@ function labelOf(floor: KonseyFloorStatus, micLive: boolean, canPublish: boolean
  *
  * `width` varsayılanı 220 px (avatar şeridi altı); `'100%'` geçilirse
  * kapsayıcısını doldurur (tam ekran dock'u).
+ *
+ * `iconOnly` feed şeridindeki kompakt mod: etiket ve ekolayzır gizlenir,
+ * dairesel mikrofon düğmesi kalır (sağ kenara yaslanır).
  */
 export function KonseyTalkButton({
   width = 220,
   height = 56,
+  iconOnly = false,
 }: {
   width?: DimensionValue;
   height?: number;
+  iconOnly?: boolean;
 }) {
   const { theme } = useTheme();
   const floor = useKonseySession((state) => state.floor);
@@ -148,6 +153,9 @@ export function KonseyTalkButton({
     : active || queued || pending
       ? theme.colors.onPrimary
       : theme.colors.primaryDeep;
+  const iconColor = !iconOnly || !canPublish ? contentColor
+    : queued ? theme.colors.warning
+    : active || pending ? theme.colors.primary : theme.colors.primaryDeep;
 
   const label =
     status === 'joining'
@@ -171,12 +179,17 @@ export function KonseyTalkButton({
   }));
 
   return (
-    <View style={{ width, alignItems: 'center' }}>
+    <View style={{ width: iconOnly ? height : width, alignItems: 'center' }}>
       <View style={styles.pillWrap}>
-        {active ? (
+        {active && !iconOnly ? (
           <>
             <WavePill width="100%" height={height} color={waveColor} />
-            <WavePill width="100%" height={height} color={waveColor} delay={700} />
+            <WavePill
+              width="100%"
+              height={height}
+              color={waveColor}
+              delay={700}
+            />
           </>
         ) : null}
         <Pressable
@@ -184,6 +197,9 @@ export function KonseyTalkButton({
           accessibilityLabel={labelOf(floor, micLive, canPublish)}
           accessibilityState={{ disabled, busy: queued }}
           disabled={disabled}
+          android_ripple={iconOnly ? { color: theme.colors.primarySoft, borderless: true } : undefined}
+          hitSlop={16}
+          pressRetentionOffset={{ top: 120, bottom: 80, left: 160, right: 160 }}
           onPressIn={() => {
             holdingRef.current = true;
             setHolding(true);
@@ -198,16 +214,17 @@ export function KonseyTalkButton({
           }}
           style={({ pressed }) => [
             styles.button,
+            iconOnly && styles.compactButton,
             {
               height,
-              borderRadius: height / 2,
-              backgroundColor: fill,
-              borderColor: border,
-              transform: [{ scale: pressed && !active ? 0.97 : 1 }],
+              borderRadius: iconOnly ? 18 : height / 2,
+              backgroundColor: iconOnly ? 'transparent' : fill,
+              borderColor: iconOnly ? 'transparent' : border,
+              transform: [{ scale: !iconOnly && pressed && !active ? 0.97 : 1 }],
               opacity: disabled ? 0.55 : 1,
             },
             // Hafif, modern derinlik: pasifte ince gölge, canlıda mavi parlama.
-            {
+            !iconOnly && {
               shadowColor: active ? theme.colors.primary : theme.colors.shadow,
               shadowOpacity: active ? 0.45 : 0.14,
               shadowRadius: active ? 12 : 8,
@@ -216,18 +233,28 @@ export function KonseyTalkButton({
             },
           ]}
         >
-          <Animated.View style={iconStyle}>
-            <LucideMic size={21} color={contentColor} off={!canPublish} />
+          <Animated.View style={iconOnly && holding ? styles.micDepressed : iconStyle}>
+            {iconOnly && canPublish && active ? (
+              <KonseyEqualizer color={iconColor} height={25} barWidth={4} />
+            ) : iconOnly && canPublish ? (
+              <StudioMic color={iconColor} />
+            ) : (
+              <LucideMic size={iconOnly ? 25 : 21} color={iconColor} off={!canPublish} />
+            )}
           </Animated.View>
-          <AppText
-            variant="label"
-            color={contentColor}
-            numberOfLines={1}
-            style={styles.label}
-          >
-            {label}
-          </AppText>
-          {active ? <KonseyEqualizer color={theme.colors.onPrimary} /> : null}
+          {iconOnly ? null : (
+            <>
+              <AppText
+                variant="label"
+                color={contentColor}
+                numberOfLines={1}
+                style={styles.label}
+              >
+                {label}
+              </AppText>
+              {active ? <KonseyEqualizer color={theme.colors.onPrimary} /> : null}
+            </>
+          )}
         </Pressable>
       </View>
     </View>
@@ -235,6 +262,8 @@ export function KonseyTalkButton({
 }
 
 const styles = StyleSheet.create({
+  compactButton: { paddingHorizontal: 0, borderWidth: 0, overflow: 'hidden' },
+  micDepressed: { transform: [{ scale: 0.88 }, { translateY: 1 }] },
   pillWrap: { alignSelf: 'stretch' },
   button: {
     alignSelf: 'stretch',

@@ -29,6 +29,8 @@ import {
   useAdminUser,
   useAdminUserAction,
   useAdminUserSessions,
+  usePublicIdReport,
+  useUserPublicId,
   useAdminUsers,
 } from '@/features/admin/hooks/use-admin';
 import type {
@@ -151,6 +153,7 @@ export default function AdminUsersScreen() {
   );
 
   const users = useAdminUsers(filters);
+  const idReport = usePublicIdReport();
   const online = useAdminOnlineUsers(50);
 
   const apply = (updater: () => void) => {
@@ -181,6 +184,7 @@ export default function AdminUsersScreen() {
             </View>
             <AppText variant="caption" color="textTertiary" numberOfLines={1}>
               @{row.username}
+              {row.public_id ? ` · ${row.public_id}` : ''}
             </AppText>
           </View>
         </View>
@@ -268,7 +272,17 @@ export default function AdminUsersScreen() {
       subtitle="Hesap durumu, doğrulama, içerik hacmi ve şikâyet geçmişini tek yerden yönetin."
       refreshing={users.isRefetching}
       onRefresh={() => void users.refetch()}
-      actions={<Badge label={`${users.data?.total ?? 0} kullanıcı`} tone="neutral" />}
+      actions={
+        <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+          {idReport.data ? (
+            <Badge
+              label={`TRB ID: ${idReport.data.assigned}/${idReport.data.total_users}${idReport.data.missing ? ` · ${idReport.data.missing} eksik` : ''}${idReport.data.duplicates ? ` · ${idReport.data.duplicates} çakışma` : ''}`}
+              tone={idReport.data.missing || idReport.data.duplicates ? 'danger' : 'success'}
+            />
+          ) : null}
+          <Badge label={`${users.data?.total ?? 0} kullanıcı`} tone="neutral" />
+        </View>
+      }
     >
       <AdminSection
         title="Arama ve filtreler"
@@ -809,6 +823,7 @@ function UserDetailBody({
   const { theme } = useTheme();
   const profile = detail.profile;
   const sessions = useAdminUserSessions(profile.id);
+  const publicId = useUserPublicId(profile.id);
   const [tab, setTab] = useState<'general' | 'sessions'>('general');
 
   return (
@@ -831,7 +846,8 @@ function UserDetailBody({
             ) : null}
           </View>
           <AppText variant="caption" color="textSecondary">
-            @{profile.username} · {profile.email ?? 'e-posta yok'}
+            @{profile.username}
+            {publicId.data ? ` · ${publicId.data}` : ''} · {profile.email ?? 'e-posta yok'}
           </AppText>
           <View style={{ flexDirection: 'row', gap: 5, flexWrap: 'wrap' }}>
             <Badge

@@ -3,7 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useRouter } from '@/utils/router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -40,6 +40,8 @@ import {
   prepareVideoForUpload,
 } from '@/features/media/video-service';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
+import { consumeComposerPrefill } from '@/features/ai-editor/compose-handoff';
+import { useAiEditorAccess } from '@/features/ai-editor/hooks';
 import { usePost, useUpdatePost } from '@/features/feed/hooks/use-feed';
 import { enqueueShare } from '@/features/share-center/share-runner';
 import { useShareCenter } from '@/features/share-center/share-store';
@@ -281,6 +283,11 @@ function ComposePostForm({
 
   const { data: profile } = useMyProfile();
   const updatePost = useUpdatePost();
+  // AI Haber Editörü simgesi yalnızca yetkili hesaplara görünür.
+  const { data: aiEditorAccess } = useAiEditorAccess();
+  const aiIconVisible = !editingId && aiEditorAccess?.composer_icon === true;
+  /** AI editöründen gelen taslağın makale kimliği; yayınlanınca işaretlenir. */
+  const aiArticleIdRef = useRef<string | null>(null);
 
   /**
    * Paylaşım ekranından çıkış niyeti.
@@ -394,6 +401,24 @@ function ComposePostForm({
       active = false;
     };
   }, [draftKey, editingId, initialAssets.length]);
+
+  // AI Haber Editörü'nden gelen taslak: yerel taslak yüklendikten sonra
+  // bir kez uygulanır; metin ve makale bağı burada yakalanır. Zamanlayıcı
+  // içinde çalışır çünkü taslak geri yüklemesi de state günceller.
+  useEffect(() => {
+    if (editingId || !draftHydrated) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      const prefill = consumeComposerPrefill();
+      if (!prefill?.text) {
+        return;
+      }
+      setBody(prefill.text.slice(0, MAX_BODY));
+      aiArticleIdRef.current = prefill.articleId;
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [draftHydrated, editingId]);
 
   const persistDraft = useCallback(async () => {
     if (!draftKey) {
@@ -677,6 +702,7 @@ function ComposePostForm({
         mapPin,
         topics: topics.length > 0 ? topics : null,
         commentsLocked,
+        aiArticleId: aiArticleIdRef.current,
       },
       title: trimmed.split('\n')[0]?.slice(0, 80) ?? '',
       thumbnailUri: assets[0]?.thumbnailUri ?? assets[0]?.uri ?? null,
@@ -694,6 +720,7 @@ function ComposePostForm({
     setAssets([]);
     setBody('');
     setTopics([]);
+    aiArticleIdRef.current = null;
     setExit({ back: true });
   }, [
     assets,
@@ -958,9 +985,30 @@ function ComposePostForm({
           textActions.setSelection({ start: nextCaret, end: nextCaret });
         }}
       />
-      <AppText variant="caption" color="textTertiary" align="right">
-        {body.length}/{MAX_BODY}
-      </AppText>
+      <View style={styles.counterRow}>
+        {aiIconVisible ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="AI Haber Editörü"
+            onPress={() => {
+              haptics.tap();
+              router.push('/ai-editor' as never);
+            }}
+            style={({ pressed }) => [
+              styles.aiIconButton,
+              {
+                backgroundColor: theme.colors.primarySoft,
+                opacity: pressed ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Ionicons name="sparkles" size={14} color={theme.colors.primaryDeep} />
+          </Pressable>
+        ) : null}
+        <AppText variant="caption" color="textTertiary" align="right" style={styles.flex1}>
+          {body.length}/{MAX_BODY}
+        </AppText>
+      </View>
 
       {editingId ? (
         existingMedia.length > 0 ? (
@@ -1323,6 +1371,21 @@ function VideoPrepBadge({ ratio, size }: { ratio: number; size: number | null })
 
 const styles = StyleSheet.create({
   loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  counterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 4,
+  },
+  aiIconButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  flex1: { flex: 1 },
   cancel: {
     minWidth: 44,
     minHeight: 44,

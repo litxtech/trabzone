@@ -1,5 +1,7 @@
+import { useCallback } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { useSession } from '@/stores/auth-store';
 import {
   cancelFriendRequest,
   fetchFriendRequests,
@@ -8,6 +10,7 @@ import {
   sendFriendRequest,
   type FriendRequestItem,
 } from '../services/social-service';
+import { useFriendRequestsSeenStore } from '../store/friend-requests-seen-store';
 
 export const friendRequestKeys = {
   list: ['friend-requests'] as const,
@@ -27,10 +30,37 @@ export function useFriendRequests() {
   });
 }
 
-/** Drawer/settings rozetleri icin: yalnizca gelen bekleyen istek sayisi. */
-export function useIncomingFriendRequestCount() {
+/**
+ * Rozet icin: son "istekler" sayfasi ziyafetinden sonra gelen, henuz
+ * gorulmemis istek sayisi. Sayfayi acmak rozeti sondurur; istekler
+ * islenmese bile sayfa bir kez gorulmustur.
+ */
+export function useUnseenFriendRequestCount() {
   const { data } = useFriendRequests();
-  return data?.filter((item) => item.direction === 'in').length ?? 0;
+  const userId = useSession()?.user?.id ?? null;
+  const seenAt = useFriendRequestsSeenStore((state) =>
+    userId ? state.seenAtByUser[userId] : undefined,
+  );
+  if (!data || !userId) {
+    return 0;
+  }
+  const seenMs = seenAt ? new Date(seenAt).getTime() : 0;
+  return data.filter(
+    (item) =>
+      item.direction === 'in' &&
+      new Date(item.created_at).getTime() > seenMs,
+  ).length;
+}
+
+/** Istekler sayfasi acildiginda cagrilir: gorunen istekler "goruldu" sayilir. */
+export function useMarkFriendRequestsSeen() {
+  const userId = useSession()?.user?.id ?? null;
+  const markSeen = useFriendRequestsSeenStore((state) => state.markSeen);
+  return useCallback(() => {
+    if (userId) {
+      markSeen(userId);
+    }
+  }, [markSeen, userId]);
 }
 
 function useInvalidateProfileQueries() {

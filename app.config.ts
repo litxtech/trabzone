@@ -179,7 +179,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       "Trabzon'un sosyal keşif, marketplace, emlak, araç ve harita platformu.",
   },
   plugins: [
-    'expo-router',
+    [
+      'expo-router',
+      {
+        // Android development build'de tüm route modülleri açılışta
+        // senkron doğrulanıp yükleniyordu; async routes yalnızca dev
+        // modunda devreye girer, production/native bundle etkilenmez.
+        asyncRoutes: { android: 'development' },
+      },
+    ],
     // Görsel işlem hattı: disk önbelleği ve animated/cross-fade desteği için
     // config plugin gerekli (expo-image 58.0.18+).
     'expo-image',
@@ -226,7 +234,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         enableBackgroundRemoteNotifications: false,
         // Özel bildirim sesleri: deprem uyarıları bu dosyayı çalar.
         // Android'de res/raw, iOS'ta uygulama paketine kopyalanır.
-        sounds: ['./assets/sounds/earthquake_alert.wav'],
+        sounds: ['./assets/sounds/earthquake_alert.wav', './assets/sounds/ezan_v2.wav'],
       },
     ],
     [

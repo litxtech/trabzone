@@ -153,90 +153,6 @@ async function userRpc(name, args, accessToken) {
   return payload;
 }
 
-function bearerToken(req) {
-  const header = req?.headers?.authorization || req?.headers?.Authorization;
-  if (typeof header !== 'string') return null;
-  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-  return match ? match[1].trim() : null;
-}
-
-/**
- * İstek sahibinin yönetici olduğunu doğrular.
- *
- * Zamanlanmış senkron için `x-sync-secret` başlığı `LITEAPI_SYNC_SECRET` ile
- * eşleşirse yönetici JWT'si aranmaz. Bu başlık yalnızca sunucu tarafında
- * (cron/CLI) kullanılmalıdır.
- */
-async function verifyAdmin(req) {
-  const syncSecret = (process.env.LITEAPI_SYNC_SECRET || '').trim();
-  const providedSecret = req?.headers?.['x-sync-secret'];
-  if (syncSecret && typeof providedSecret === 'string' && providedSecret === syncSecret) {
-    return { ok: true, userId: null, via: 'sync_secret' };
-  }
-
-  const token = bearerToken(req);
-  if (!token) {
-    return { ok: false, reason: 'auth_required' };
-  }
-
-  const { url, anonKey } = anonConfig();
-  if (!url || !anonKey) {
-    return { ok: false, reason: 'supabase_not_configured' };
-  }
-
-  let userResponse;
-  try {
-    userResponse = await fetch(`${url}/auth/v1/user`, {
-      headers: {
-        apikey: anonKey,
-        Authorization: `Bearer ${token}`,
-      },
-    });
-  } catch {
-    return { ok: false, reason: 'auth_unreachable' };
-  }
-
-  if (!userResponse.ok) {
-    return { ok: false, reason: 'auth_invalid' };
-  }
-
-  const user = await readJson(userResponse);
-  const userId = user && typeof user.id === 'string' ? user.id : null;
-  if (!userId) {
-    return { ok: false, reason: 'auth_invalid' };
-  }
-
-  try {
-    const isAdmin = await userRpc('is_admin', {}, token);
-    if (isAdmin === true) {
-      return { ok: true, userId, via: 'jwt' };
-    }
-  } catch {
-    // Yetki kontrolü başarısızsa istek reddedilir.
-  }
-  return { ok: false, reason: 'not_admin' };
-}
-
-/** Giriş yapmış kullanıcıyı doğrular (yönetici şartı yok). */
-async function verifyUser(req) {
-  const token = bearerToken(req);
-  if (!token) return { ok: false, reason: 'auth_required' };
-  const { url, anonKey } = anonConfig();
-  if (!url || !anonKey) return { ok: false, reason: 'supabase_not_configured' };
-  let response;
-  try {
-    response = await fetch(`${url}/auth/v1/user`, {
-      headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
-    });
-  } catch {
-    return { ok: false, reason: 'auth_unreachable' };
-  }
-  if (!response.ok) return { ok: false, reason: 'auth_invalid' };
-  const user = await readJson(response);
-  if (!user || typeof user.id !== 'string') return { ok: false, reason: 'auth_invalid' };
-  return { ok: true, userId: user.id, email: user.email ?? null, token };
-}
-
 module.exports = {
   serviceConfig,
   anonConfig,
@@ -244,7 +160,4 @@ module.exports = {
   serviceRpc,
   serviceSelect,
   userRpc,
-  verifyAdmin,
-  verifyUser,
-  bearerToken,
 };

@@ -655,6 +655,62 @@ function Marker({
   if (point.kind === 'checkin') {
     const ringColor = toneColor(theme, 'success');
     const surface = themeDark ? '#0B1220' : '#FFFFFF';
+    const group = (point.meta?.group as unknown[] | undefined) ?? [];
+    if (group.length > 1) {
+      // Yığın pini: aynı mekândaki kişilerin avatarları yan yana kayan
+      // kartta gösterilir; sağ altta toplam kişi rozeti.
+      const stackAvatars = (point.meta?.groupAvatars as string[] | undefined) ?? [];
+      return (
+        <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 1 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${point.title}, ${group.length} kişi`}
+            onPress={onPress}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            style={styles.pinWrap}
+          >
+            <LivePulse color={ringColor} size={58} style={styles.checkinPulseGroup} />
+            <View
+              style={[
+                styles.checkinStack,
+                { borderColor: ringColor, backgroundColor: surface },
+              ]}
+            >
+              {stackAvatars.length > 0 ? (
+                stackAvatars.map((url, index) => (
+                  <Image
+                    key={url}
+                    source={{ uri: url }}
+                    style={[
+                      styles.stackAvatar,
+                      { left: 5 + index * 15, zIndex: 3 - index },
+                    ]}
+                    contentFit="cover"
+                    recyclingKey={url}
+                  />
+                ))
+              ) : (
+                <AppText
+                  variant="caption"
+                  style={{ color: theme.colors.primaryDeep, fontSize: 10 }}
+                >
+                  {initialsFor(point.title)}
+                </AppText>
+              )}
+            </View>
+            <View
+              style={[
+                styles.checkinCount,
+                { borderColor: surface, backgroundColor: ringColor },
+              ]}
+            >
+              <AppText style={styles.checkinCountText}>{group.length}</AppText>
+            </View>
+            <View style={[styles.checkinTip, { borderTopColor: ringColor }]} />
+          </Pressable>
+        </MapboxMarker>
+      );
+    }
     return (
       <MapboxMarker id={point.id} coordinate={[point.lng, point.lat]} anchor={{ x: 0.5, y: 1 }}>
         <Pressable
@@ -910,6 +966,39 @@ const styles = StyleSheet.create({
     borderRightColor: 'transparent',
   },
   checkinPulse: { left: '50%', top: -2, marginLeft: -25 },
+  checkinPulseGroup: { left: '50%', top: -2, marginLeft: -29 },
+  checkinStack: {
+    width: 68,
+    height: 40,
+    borderRadius: 14,
+    borderWidth: 2.5,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stackAvatar: {
+    position: 'absolute',
+    top: 5,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  checkinCount: {
+    position: 'absolute',
+    bottom: 5,
+    right: -7,
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 4,
+    borderRadius: 10,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  checkinCountText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
   checkinBadge: {
     position: 'absolute',
     bottom: 5,
@@ -982,14 +1071,14 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   pin: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 2,
+    width: 38,
+    height: 38,
+    borderRadius: 14,
+    borderWidth: 2.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pinInner: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  pinInner: { width: 30, height: 30, borderRadius: 10.5, alignItems: 'center', justifyContent: 'center' },
   pinEmoji: { fontSize: 15, lineHeight: 18 },
   capitalPin: {
     width: 34,

@@ -19,6 +19,7 @@ import {
   maybePromptPushPermission,
   notificationsModule,
   PUSH_ACTION_EARTHQUAKE_MUTE,
+  PUSH_ACTION_PRAYER_STOP,
   PUSH_REPLY_ACTION_ID,
   refreshPushRegistration,
   syncBadgeCount,
@@ -160,6 +161,37 @@ export function PushBridge() {
 
       const data = response.notification.request.content.data;
       const notificationId = notificationIdFrom(data);
+
+      // Ezan "Durdur" eylemi: yönlendirme ve okundu kaydı yapılmaz; gösterilen
+      // tüm ezan bildirimleri kapatılır. Android'de bildirim kapatılınca çalan
+      // sesi de kesilir; iOS'ta bildirge kaydı düşer (ses sistemce çalmaya
+      // devam edebilir — orada sessizlik için sessiz anahtarı kullanılır).
+      if (response.actionIdentifier === PUSH_ACTION_PRAYER_STOP) {
+        void (async () => {
+          try {
+            const presented = await Notifications.getPresentedNotificationsAsync().catch(
+              () => [],
+            );
+            await Promise.all(
+              (presented ?? [])
+                .filter(
+                  (n) =>
+                    (n.request.content.data as { type?: string } | undefined)?.type ===
+                    'prayer',
+                )
+                .map((n) =>
+                  Notifications.dismissNotificationAsync(n.request.identifier).catch(
+                    () => undefined,
+                  ),
+                ),
+            );
+          } catch {
+            // Kapatma hatası sessizce geçilir.
+          }
+        })();
+        return;
+      }
+
       // Deprem bildiriminin "Bildirimleri kapat" eylemi olay sayfası yerine
       // bildirim tercihleri ekranını açar.
       const muteAction = response.actionIdentifier === PUSH_ACTION_EARTHQUAKE_MUTE;
@@ -216,6 +248,27 @@ export function PushBridge() {
           })
           .finally(navigateToTarget);
       };
+
+      // Ezan bildirimi: dokunma, vakit kaydını Bildirimler akışına düşürür
+      // (gün/vakit başına tek kayıt — RPC tarafında tekilleştirilir).
+      const pushKind = dataField(data, 'type');
+      if (pushKind === 'prayer') {
+        const prayerKey = dataField(data, 'prayer');
+        if (prayerKey) {
+          void (async () => {
+            try {
+              await supabase.rpc('prayer_log_notification', {
+                p_prayer: prayerKey,
+                p_fired_at: new Date().toISOString(),
+              });
+              void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.list });
+              void queryClient.invalidateQueries({ queryKey: notificationQueryKeys.unread });
+            } catch {
+              // Kayıt başarısızsa sessizce geçilir.
+            }
+          })();
+        }
+      }
 
       // Bildirime dokunulan hesap aktif değilse önce hesaba geçilir; ancak
       // doğru oturumla "okundu" işaretlenebilir ve doğru içerik açılır.

@@ -15,6 +15,7 @@ import { Buffer } from 'node:buffer';
 import { Readable } from 'node:stream';
 
 import apiBlog from '../api/blog.js';
+import apiError from '../api/error.js';
 import apiHub from '../api/hub.js';
 import apiListing from '../api/listing.js';
 import apiLiveNews from '../api/live-news.js';
@@ -24,6 +25,7 @@ import apiPharmacy from '../api/pharmacy.js';
 import apiPlace from '../api/place.js';
 import apiShare from '../api/share.js';
 import apiSitemap from '../api/sitemap.js';
+import apiSocial from '../api/social.js';
 import apiSonDakika from '../api/son-dakika.js';
 import apiVisit from '../api/visit.js';
 
@@ -35,6 +37,7 @@ const { serviceRpc, hasServiceConfig } = supabaseServer;
 
 const API_HANDLERS = {
   blog: apiBlog,
+  error: apiError,
   hub: apiHub,
   listing: apiListing,
   'live-news': apiLiveNews,
@@ -44,6 +47,7 @@ const API_HANDLERS = {
   place: apiPlace,
   share: apiShare,
   sitemap: apiSitemap,
+  social: apiSocial,
   'son-dakika': apiSonDakika,
   visit: apiVisit,
 };
@@ -161,6 +165,12 @@ function toNodeReq(request, targetUrl, query) {
   request.headers.forEach((value, key) => {
     req.headers[key] = value;
   });
+  // İstemcinin gönderdiği değerin üzerine yazılır: rate-limit IP'si için
+  // güvenilir kaynak Cloudflare'in doğruladığı cf-connecting-ip'dir.
+  const edgeIp = request.headers.get('cf-connecting-ip');
+  if (edgeIp) {
+    req.headers['x-tz-client-ip'] = edgeIp;
+  }
   req.query = query;
   req.socket = {
     remoteAddress: request.headers.get('cf-connecting-ip') || 'unknown',
@@ -319,10 +329,76 @@ function applyHeaderRules(requestPath, response) {
       }
     }
   }
+  // SPA HTML'i asla önbelleğe alınmaz: parçalar içerik-hash'lidir ve 1 yıl
+  // immutable tutulur; index.html bayatlarsa tarayıcı eski parçayı ister ve
+  // deploy sonrası eski sürümde takılı kalır (donma şikayetlerinin kaynağı).
+  const contentType = out.headers.get('content-type') || '';
+  if (contentType.includes('text/html')) {
+    out.headers.set('Cache-Control', 'no-store');
+  }
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// HTTP canary — wrangler `triggers.crons` ile 15 dk'da bir çalışır.
+// Dışarıdan istek atmaz; Worker içinden kendi domain'ine gider.
+// Başarısızlıkta serviceRpc('track_error') → client_errors + Telegram.
+// ---------------------------------------------------------------------------
+
+const CANARY_TARGETS = [
+  { path: '/', label: 'ana sayfa' },
+  { path: '/son-dakika', label: 'son dakika sayfası' },
+  { path: '/api/sitemap?type=news', label: 'news sitemap API' },
+];
+
+const CANARY_UA = 'TrabzoneHealthCanary/1.0';
+
+async function reportCanary(target, httpCode, detail) {
+  if (!hasServiceConfig()) {
+    return;
+  }
+  try {
+    // Saat dilimi bucket'ı: aynı uç saatte en fazla 1 Telegram bildirimi.
+    const hourBucket = Math.floor(Date.now() / 3600000);
+    await serviceRpc('track_error', {
+      p_signature: `canary:${target.path}:${httpCode}:${hourBucket}`,
+      p_service: 'worker/canary',
+      p_http_code: httpCode || null,
+      p_summary: `${target.label} · ${detail}`.slice(0, 300),
+      p_path: target.path,
+    });
+  } catch {
+    /* canary hatası siteyi asla etkilemez */
+  }
+}
+
+async function runCanary(env) {
+  const base = 'https://trabzoneapp.com';
+  for (const target of CANARY_TARGETS) {
+    const started = Date.now();
+    try {
+      const response = await fetch(`${base}${target.path}`, {
+        headers: { 'user-agent': CANARY_UA },
+        signal: AbortSignal.timeout(10000),
+      });
+      const elapsed = Date.now() - started;
+      if (!response.ok) {
+        await reportCanary(target, response.status, `HTTP ${response.status} · ${elapsed}ms`);
+      } else if (elapsed > 8000) {
+        await reportCanary(target, 200, `yavaş yanıt ${elapsed}ms`);
+      }
+    } catch (error) {
+      await reportCanary(target, 0, String(error?.message || error).slice(0, 200));
+    }
+  }
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    syncEnv(env);
+    ctx.waitUntil(runCanary(env));
+  },
+
   async fetch(request, env) {
     syncEnv(env);
 

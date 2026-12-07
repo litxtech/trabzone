@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useState } from 'react';
-import type { ListViewToken } from 'react-native';
 
 /**
  * FlatList görünürlüğü → görünür öğe kimlikleri.
@@ -13,18 +12,20 @@ export function useVisibleIds<T extends { id: string }>(opts?: {
   threshold?: number;
   /** Aktifleşmeden önce görünür kalma süresi ms (varsayılan 120). */
   minimumViewTime?: number;
+  include?: (item: T) => boolean;
 }) {
   const threshold = opts?.threshold ?? 60;
   const minimumViewTime = opts?.minimumViewTime ?? 120;
+  const include = opts?.include;
   const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
 
   const onViewableItemsChanged = useCallback(
-    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+    ({ viewableItems }: { viewableItems: ReadonlyArray<{ item: T }> }) => {
       setVisible((prev) => {
         const next = new Set<string>();
         for (const token of viewableItems) {
-          const item = token.item as T | undefined;
-          if (item?.id) {
+          const item = token.item;
+          if (item?.id && (!include || include(item))) {
             next.add(item.id);
           }
         }
@@ -34,7 +35,7 @@ export function useVisibleIds<T extends { id: string }>(opts?: {
         return next;
       });
     },
-    [],
+    [include],
   );
 
   const viewabilityConfig = useMemo(

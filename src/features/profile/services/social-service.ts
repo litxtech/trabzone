@@ -151,6 +151,7 @@ export async function unfollowUser(userId: string): Promise<Result<null>> {
 // -----------------------------------------------------------------------------
 
 export type ProfileView = {
+  public_id: string | null;
   id: string;
   username: string;
   first_name: string | null;
@@ -333,6 +334,8 @@ export type FriendItem = {
   is_verified: boolean;
   is_supporter?: boolean;
   is_founder?: boolean;
+  /** Listeyi görüntüleyen bu kişiyi kısıtladıysa true. */
+  is_restricted?: boolean;
   friends_since: string | null;
   /** Listeyi görüntüleyenle ilişki: friend/out/in/none/self. */
   relation_to_me: 'friend' | 'out' | 'in' | 'none' | 'self';
@@ -403,6 +406,51 @@ export async function unblockUser(userId: string): Promise<Result<null>> {
     return fail(appError('network'));
   }
   return ok(null);
+}
+
+// -----------------------------------------------------------------------------
+// Restrict (kısıtlama)
+// -----------------------------------------------------------------------------
+
+export async function restrictUser(userId: string): Promise<Result<null>> {
+  const { error } = await supabase.rpc('user_restrict', { p_user_id: userId });
+  if (error) {
+    return fail(appError('network'));
+  }
+  return ok(null);
+}
+
+export async function unrestrictUser(userId: string): Promise<Result<null>> {
+  const { error } = await supabase.rpc('user_unrestrict', { p_user_id: userId });
+  if (error) {
+    return fail(appError('network'));
+  }
+  return ok(null);
+}
+
+export type RestrictedUser = {
+  id: string;
+  username: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  is_verified: boolean;
+  restricted_at: string;
+};
+
+/** Kısıtladığım kişiler. Karşı taraf bu listeyi göremez. */
+export async function fetchRestrictedUsers(): Promise<Result<RestrictedUser[]>> {
+  const { data, error } = await supabase.rpc('list_restricted_users', {
+    p_limit: 100,
+    p_offset: 0,
+  });
+
+  if (error) {
+    return fail(appError('network'));
+  }
+
+  const payload = data as { items?: RestrictedUser[] } | null;
+  return ok(payload?.items ?? []);
 }
 
 export type BlockedUser = {

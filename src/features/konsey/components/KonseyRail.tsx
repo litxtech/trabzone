@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from '@/utils/router';
 import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, View } from 'react-native';
@@ -30,7 +31,7 @@ import { KonseyEqualizer } from './KonseyEqualizer';
 import { KonseyInfoSheet } from './KonseyInfoSheet';
 import { KonseyMemberMenu } from './KonseyMemberMenu';
 import { KonseyReportSheet } from './KonseyReportSheet';
-import { KonseyTalkButton } from './KonseyTalkButton';
+import { FeedTalkMic } from './FeedTalkMic';
 import { konseyDisplayName, type KonseyMember } from '../types';
 
 const MAX_RAIL_AVATARS = 30;
@@ -334,36 +335,49 @@ export function KonseyRail() {
         </View>
       </View>
 
-      {list.length > 0 ? (
-        <FlatList
-          horizontal
-          data={list}
-          keyExtractor={(member) => member.user_id}
-          renderItem={({ item }) => (
-            <MemberCell member={item} onPress={openProfile} onLongPress={setSelected} />
+      <View style={styles.memberStrip}>
+        <View style={styles.memberViewport}>
+          {list.length > 0 ? (
+            <FlatList
+              horizontal
+              data={list}
+              keyExtractor={(member) => member.user_id}
+              renderItem={({ item }) => (
+                <MemberCell member={item} onPress={openProfile} onLongPress={setSelected} />
+              )}
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={[styles.row, joined && styles.rowWithMic]}
+              removeClippedSubviews
+              initialNumToRender={10}
+              maxToRenderPerBatch={10}
+              windowSize={5}
+            />
+          ) : (
+            <View style={styles.emptyRow}>
+              <AppText variant="caption" color="textTertiary">
+                Şu an sessiz — ilk katılan sen ol.
+              </AppText>
+            </View>
           )}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.row}
-          removeClippedSubviews
-          initialNumToRender={10}
-          maxToRenderPerBatch={10}
-          windowSize={5}
-        />
-      ) : (
-        <View style={styles.emptyRow}>
-          <AppText variant="caption" color="textTertiary">
-            Şu an sessiz — ilk katılan sen ol.
-          </AppText>
+          {joined && list.length > 0 ? (
+            <LinearGradient
+              pointerEvents="none"
+              accessible={false}
+              colors={[`${theme.colors.background}00`, theme.colors.background]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={styles.avatarEdgeFade}
+            />
+          ) : null}
         </View>
-      )}
+        {joined ? (
+          <View style={styles.talkDock}>
+            <FeedTalkMic />
+          </View>
+        ) : null}
+      </View>
 
-      {joined ? (
-        // Basılı tut & konuş: avatar sayısından bağımsız, şeridin altında
-        // sabit ortada durur — liste kaydıkça yerinden oynamaz.
-        <View style={styles.talkDock}>
-          <KonseyTalkButton />
-        </View>
-      ) : (
+      {!joined && (
         <View style={styles.controls}>
           <Pressable
             accessibilityRole="button"
@@ -470,7 +484,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   emptyRow: { paddingHorizontal: 20, paddingVertical: 4 },
-  talkDock: { alignItems: 'center', paddingTop: 6 },
+  memberStrip: { flexDirection: 'row', alignItems: 'center' },
+  memberViewport: { flex: 1, minWidth: 0 },
+  talkDock: { paddingLeft: 12, marginRight: 20, justifyContent: 'center' },
+  avatarEdgeFade: { position: 'absolute', top: 0, bottom: 0, right: 0, width: 32 },
+  rowWithMic: { paddingRight: 32 },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',

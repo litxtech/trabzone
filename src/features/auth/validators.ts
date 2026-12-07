@@ -31,8 +31,22 @@ export const nameSchema = z
   .min(2, 'En az 2 karakter')
   .max(60, 'En fazla 60 karakter');
 
+/**
+ * Giriş tanımlayıcısı: e-posta veya kullanıcı adı. Kullanıcı adları
+ * küçük harf/rakam/nokta/alt çizgi içerir; '@' içerenler e-posta sayılır
+ * ve tam e-posta doğrulamasından geçer.
+ */
+export const loginIdentifierSchema = z
+  .string()
+  .trim()
+  .min(1, 'E-posta veya kullanıcı adı gerekli')
+  .refine(
+    (value) => emailSchema.safeParse(value).success || USERNAME_PATTERN.test(value.toLowerCase()),
+    'Geçerli bir e-posta veya kullanıcı adı gir',
+  );
+
 export const loginSchema = z.object({
-  email: emailSchema,
+  identifier: loginIdentifierSchema,
   password: z.string().min(1, 'Şifre gerekli'),
 });
 
@@ -86,33 +100,6 @@ export type RegisterValues = z.infer<typeof registerSchema>;
 export const resetRequestSchema = z.object({ email: emailSchema });
 
 export const otpSchema = z.string().regex(/^\d{6}$/, '6 haneli kodu gir');
-
-/**
- * Sosyal giriş sonrası profil tamamlama kartı.
- *
- * Ad, soyad ve kullanıcı adı zorunludur; sağlayıcıdan gelen ad-soyad önceden
- * doldurulur ama değiştirilebilir. Şifre, doğum tarihi, cinsiyet ve il/ilçe
- * isteğe bağlıdır — şifre alanı yalnızca hesapta e-posta kimliği yoksa
- * gösterilir.
- */
-export const completeProfileSchema = z
-  .object({
-    username: usernameSchema,
-    firstName: nameSchema,
-    lastName: nameSchema,
-    password: z.union([z.literal(''), passwordSchema]),
-    passwordConfirm: z.string(),
-    birthDate: birthDateSchema,
-    gender: z.enum(['female', 'male', 'other', 'undisclosed']).nullable(),
-    city: z.string().nullable(),
-    district: z.string().trim().max(60, 'En fazla 60 karakter'),
-  })
-  .refine((values) => values.password === values.passwordConfirm, {
-    message: 'Şifreler eşleşmiyor',
-    path: ['passwordConfirm'],
-  });
-
-export type CompleteProfileValues = z.infer<typeof completeProfileSchema>;
 
 /** Turkish copy for a password strength meter (0-4). */
 export function passwordStrength(password: string): { score: number; label: string } {

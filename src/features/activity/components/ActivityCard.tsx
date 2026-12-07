@@ -671,16 +671,38 @@ export function ActivityCard({
             leftIcon={<Ionicons name="people-outline" size={15} color={theme.colors.primaryDeep} />}
           />
         ) : joinStatus === 'accepted' ? (
-          <View
-            style={[
-              styles.joinedPill,
-              { backgroundColor: theme.colors.successSoft, borderRadius: theme.radius.pill },
-            ]}
-          >
-            <Ionicons name="checkmark-circle" size={15} color={theme.colors.success} />
-            <AppText variant="bodyStrong" color="success">
-              Katıldın
-            </AppText>
+          <View style={styles.joinedRow}>
+            <View
+              style={[
+                styles.joinedPill,
+                { backgroundColor: theme.colors.successSoft, borderRadius: theme.radius.pill },
+              ]}
+            >
+              <Ionicons name="checkmark-circle" size={15} color={theme.colors.success} />
+              <AppText variant="bodyStrong" color="success">
+                Katıldın
+              </AppText>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Etkinlik sahibine mesaj gönder"
+              disabled={messageBusy}
+              onPress={() => void openChat()}
+              style={({ pressed }) => [
+                styles.joinedChatBtn,
+                {
+                  backgroundColor: theme.colors.primarySoft,
+                  borderRadius: theme.radius.pill,
+                  opacity: pressed || messageBusy ? 0.7 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name="chatbubble-outline"
+                size={17}
+                color={theme.colors.primaryDeep}
+              />
+            </Pressable>
           </View>
         ) : (
           <Button
@@ -866,12 +888,20 @@ const styles = StyleSheet.create({
   },
   placeLive: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   actions: { marginTop: 1 },
+  joinedRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   joinedPill: {
+    flex: 1,
     height: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
+  },
+  joinedChatBtn: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   footerIcons: { flexDirection: 'row', alignItems: 'center', gap: 6 },

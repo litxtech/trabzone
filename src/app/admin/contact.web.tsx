@@ -78,6 +78,21 @@ const channelDraft = (channel: AdminContactChannel): ChannelDraft => ({
   sortOrder: String(channel.sort_order),
 });
 
+const MESSAGE_STATUS_LABELS: Record<string, string> = {
+  received: 'Yeni',
+  in_review: 'İnceleniyor',
+  answered: 'Yanıtlandı',
+  closed: 'Kapandı',
+  spam: 'Spam',
+};
+
+const EMAIL_STATUS_LABELS: Record<string, string> = {
+  queued: 'Kuyrukta',
+  sent: 'Gönderildi',
+  delivered: 'Teslim edildi',
+  failed: 'Başarısız',
+};
+
 export default function AdminContactScreen() {
   const { theme } = useTheme();
   const toast = useAdminToast();
@@ -326,7 +341,7 @@ export default function AdminContactScreen() {
                         <AppText variant="bodyStrong">#{item.reference_code}</AppText>
                         {isCritical ? <Badge label="Kritik" tone="danger" /> : null}
                         <Badge label={TOPIC_LABEL[item.topic] ?? item.topic} tone="primary" />
-                        <Badge label={item.status} tone="neutral" />
+                        <Badge label={MESSAGE_STATUS_LABELS[item.status] ?? item.status} tone="neutral" />
                       </View>
                       <AppText variant="body" numberOfLines={1}>
                         {item.name} · {item.email}
@@ -383,7 +398,7 @@ export default function AdminContactScreen() {
                       <View style={styles.rowTitle}>
                         <AppText variant="bodyStrong">{item.template_key}</AppText>
                         <Badge
-                          label={item.status}
+                          label={EMAIL_STATUS_LABELS[item.status] ?? item.status}
                           tone={
                             item.status === 'sent'
                               ? 'success'

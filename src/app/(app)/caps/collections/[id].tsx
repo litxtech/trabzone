@@ -16,7 +16,8 @@ import {
 } from '@/features/caps/hooks/use-caps';
 import { useVisibleIds } from '@/features/caps/hooks/use-visible-ids';
 import type { CapsPost } from '@/features/caps/types';
-import { openInAppShare } from '@/features/share/in-app/share-store';
+import { useMeasuredWidth } from '@/hooks/use-measured-width';
+import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { useRouter } from '@/utils/router';
 
@@ -25,6 +26,7 @@ const GRID_GAP = 8;
 /** Tek koleksiyonun içeriği: iki sütunlu caps ızgarası; uzun bas → çıkar. */
 export default function CapsCollectionDetailScreen() {
   const router = useRouter();
+  const { theme } = useTheme();
   const { width } = useWindowDimensions();
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
   const collectionId = typeof id === 'string' ? id : '';
@@ -37,7 +39,12 @@ export default function CapsCollectionDetailScreen() {
     () => items.data?.pages.flatMap((page) => page.items) ?? [],
     [items.data],
   );
-  const cardWidth = (width - 32 - GRID_GAP) / 2;
+  // Izgara genişliği `onLayout` ile ölçülür — pencere genişliği Screen +
+  // liste padding'lerini içermez, son sütun sağ kenarın altında kesiliyordu.
+  const grid = useMeasuredWidth(
+    Math.max(1, width - theme.layout.screenPadding * 2),
+  );
+  const cardWidth = (grid.width - 32 - GRID_GAP) / 2;
 
   const removeItem = (post: CapsPost) => {
     Alert.alert('Koleksiyondan çıkar', 'Bu caps koleksiyondan çıkarılsın mı?', [
@@ -71,6 +78,7 @@ export default function CapsCollectionDetailScreen() {
       </View>
 
       <FlatList
+        onLayout={grid.onLayout}
         data={posts}
         keyExtractor={(item) => item.id}
         numColumns={2}
@@ -82,7 +90,7 @@ export default function CapsCollectionDetailScreen() {
           <CapsCard
             post={item}
             width={cardWidth}
-            onPress={(p) => openInAppShare({ kind: 'caps', caps: p })}
+            onPress={(p) => router.push(`/caps/${p.id}` as never)}
             onLongPress={removeItem}
           active={visible.has(item.id)}
           />

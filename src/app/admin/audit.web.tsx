@@ -32,6 +32,53 @@ const outcomeTone = (outcome: string): 'success' | 'warning' | 'danger' | 'neutr
   return 'neutral';
 };
 
+const OUTCOME_LABELS: Record<string, string> = {
+  success: 'Başarılı',
+  ok: 'Başarılı',
+  applied: 'Uygulandı',
+  completed: 'Tamamlandı',
+  denied: 'Yetkisiz',
+  rejected: 'Reddedildi',
+  forbidden: 'Yetkisiz',
+  failed: 'Hata',
+  error: 'Hata',
+  pending: 'Bekliyor',
+  partial: 'Kısmi',
+};
+
+const outcomeLabel = (outcome: string): string =>
+  OUTCOME_LABELS[(outcome || '').toLowerCase()] ?? outcome;
+
+const TARGET_LABELS: Record<string, string> = {
+  user: 'Kullanıcı',
+  post: 'Gönderi',
+  comment: 'Yorum',
+  reel: 'Reel',
+  story: 'Hikâye',
+  caps: 'Caps',
+  listing: 'İlan',
+  order: 'Sipariş',
+  setting: 'Ayar',
+  feature_flag: 'Özellik anahtarı',
+  role: 'Rol',
+  report: 'Şikâyet',
+  ride: 'Yolculuk',
+  ride_request: 'Yolculuk ilanı',
+  help_request: 'Yardım çağrısı',
+  notification: 'Bildirim',
+  campaign: 'Kampanya',
+  place: 'Mekân',
+  badge: 'Rozet',
+  ban: 'Ban',
+  founder: 'Kurucu üye',
+  tag: 'Etiket',
+  page: 'Sayfa',
+  announcement: 'Duyuru',
+};
+
+const targetLabel = (target: string | null): string =>
+  TARGET_LABELS[target ?? ''] ?? target ?? '—';
+
 export default function AdminAuditScreen() {
   const { theme } = useTheme();
   const [preset, setPreset] = useState<DatePresetKey>('30');
@@ -55,6 +102,15 @@ export default function AdminAuditScreen() {
 
   const rows = audit.data?.items ?? [];
   const actions = useMemo(() => ['all', ...(audit.data?.actions ?? [])], [audit.data?.actions]);
+  // Çipler ham işlem kodu yerine satırlarda görünen Türkçe etiketi gösterir;
+  // bu sayfada olmayan kodlar için koda düşer.
+  const actionLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of audit.data?.items ?? []) {
+      if (!map.has(row.action_code)) map.set(row.action_code, row.action_label);
+    }
+    return map;
+  }, [audit.data?.items]);
   const targets = useMemo(() => ['all', ...(audit.data?.targets ?? [])], [audit.data?.targets]);
 
   const columns: Column<AuditEntry>[] = [
@@ -95,7 +151,7 @@ export default function AdminAuditScreen() {
       hideOnMobile: true,
       render: (row) => (
         <View style={{ gap: 2 }}>
-          <Badge label={row.target_type ?? '—'} tone="neutral" />
+          <Badge label={targetLabel(row.target_type)} tone="neutral" />
           <AppText
             variant="caption"
             color="textTertiary"
@@ -111,7 +167,9 @@ export default function AdminAuditScreen() {
       key: 'outcome',
       label: 'Sonuç',
       width: 0.7,
-      render: (row) => <Badge label={row.outcome} tone={outcomeTone(row.outcome)} />,
+      render: (row) => (
+        <Badge label={outcomeLabel(row.outcome)} tone={outcomeTone(row.outcome)} />
+      ),
     },
     {
       key: 'time',
@@ -209,7 +267,7 @@ export default function AdminAuditScreen() {
                   variant="caption"
                   color={action === code ? 'primaryDeep' : 'textSecondary'}
                 >
-                  {code === 'all' ? 'Tümü' : code}
+                  {code === 'all' ? 'Tümü' : (actionLabels.get(code) ?? code)}
                 </AppText>
               </Pressable>
             ))}
@@ -248,7 +306,7 @@ export default function AdminAuditScreen() {
                   variant="caption"
                   color={target === code ? 'primaryDeep' : 'textSecondary'}
                 >
-                  {code === 'all' ? 'Tümü' : code}
+                  {code === 'all' ? 'Tümü' : targetLabel(code)}
                 </AppText>
               </Pressable>
             ))}
@@ -344,9 +402,12 @@ export default function AdminAuditScreen() {
               <DetailLine label="Yönetici" value={detail?.actor_name ?? 'Sistem'} />
               <DetailLine
                 label="Hedef"
-                value={`${detail?.target_type ?? '—'} · ${detail?.target_id ?? '—'}`}
+                value={`${targetLabel(detail?.target_type ?? null)} · ${detail?.target_id ?? '—'}`}
               />
-              <DetailLine label="Sonuç" value={detail?.outcome ?? '—'} />
+              <DetailLine
+                label="Sonuç"
+                value={detail?.outcome ? outcomeLabel(detail.outcome) : '—'}
+              />
               <DetailLine
                 label="Zaman"
                 value={detail ? formatDateTimeTr(detail.created_at) : '—'}

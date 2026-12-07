@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
 import { useLocalSearchParams } from 'expo-router';
@@ -132,6 +133,11 @@ const VENUE_PHARMACY_RE = /eczane|pharmacy|nobetci|nöbetçi/i;
 const isPharmacyVenue = (v: NearbyVenue) =>
   VENUE_PHARMACY_RE.test(`${v.icon ?? ''} ${v.categoryLabel ?? ''}`);
 
+/** Harita üstündeki "burada olanlar" avatar rayının görünürlük tercihi
+    (cihazda saklanır — kullanıcı gizlerse tüm harita görünümlerinde
+    kapalı kalır). */
+const MAP_PEOPLE_KEY = 'trabzone.checkin.mapPeople.v1';
+
 /**
  * "Ben Buradayım" — mekân keşfi + aktivite composer tek akışta.
  *
@@ -206,6 +212,25 @@ function CheckinScreenInner() {
   const [mapActiveOnly, setMapActiveOnly] = useState(false);
   const [mapSheetOpen, setMapSheetOpen] = useState(true);
   const insets = useSafeAreaInsets();
+
+  // "Burada olanlar" avatar rayı: görünürlük tercihi cihazda saklanır;
+  // null = AsyncStorage henüz okunmadı (flash'ı önler).
+  const [peopleRailHidden, setPeopleRailHidden] = useState<boolean | null>(null);
+  useEffect(() => {
+    void AsyncStorage.getItem(MAP_PEOPLE_KEY)
+      .then((raw) => setPeopleRailHidden(raw === '1'))
+      .catch(() => setPeopleRailHidden(false));
+  }, []);
+  const togglePeopleRail = useCallback(() => {
+    haptics.tap();
+    setPeopleRailHidden((hidden) => {
+      const next = !(hidden ?? false);
+      void AsyncStorage.setItem(MAP_PEOPLE_KEY, next ? '1' : '0').catch(
+        () => undefined,
+      );
+      return next;
+    });
+  }, []);
 
   const debouncedQuery = useDebouncedValue(query.trim(), 220);
   const needle = query.trim().toLocaleLowerCase('tr');
@@ -787,8 +812,10 @@ function CheckinScreenInner() {
   );
 
   // Aktif "Ben buradayım" paylaşımları: Snapchat tarzı avatar pinleri.
+  // Aynı mekândaki kişiler tek yığın pinde toplanır — pinler üst üste
+  // binmez; grup pini avatar kümesi + sayı rozeti gösterir.
   const checkinMarkers = useMemo<MapPoint[]>(() => {
-    const out: MapPoint[] = [];
+    const groups = new Map<string, ActivityEntry[]>();
     const seen = new Set<string>();
     for (const page of nearActivities.data?.pages ?? []) {
       for (const entry of page.items ?? []) {
@@ -799,11 +826,31 @@ function CheckinScreenInner() {
           continue;
         }
         seen.add(post.id);
+        const key =
+          activity.place_id ??
+          `geo:${(lat as number).toFixed(4)}:${(lng as number).toFixed(4)}`;
+        const bucket = groups.get(key);
+        if (bucket) {
+          bucket.push(entry);
+        } else {
+          groups.set(key, [entry]);
+        }
+      }
+    }
+    const out: MapPoint[] = [];
+    for (const [key, entries] of groups) {
+      const first = entries[0]!;
+      const { post, activity } = first;
+      const avatars = entries
+        .map((item) => mediaPublicUrl('avatar', item.post.author_avatar_path))
+        .filter((url): url is string => Boolean(url))
+        .slice(0, 3);
+      if (entries.length === 1) {
         out.push({
           id: `checkin:${post.id}`,
           kind: 'checkin' as const,
-          lat: lat as number,
-          lng: lng as number,
+          lat: activity.place_lat as number,
+          lng: activity.place_lng as number,
           title: activity.place_name ?? activity.place_label ?? 'Check-in',
           subtitle: post.is_mine ? 'Sen buradasın' : `@${post.author_username}`,
           username: post.author_username,
@@ -811,16 +858,65 @@ function CheckinScreenInner() {
           avatarUrl: mediaPublicUrl('avatar', post.author_avatar_path),
           emoji: activity.items[0]?.emoji ?? '📍',
           tone: 'success' as const,
-          meta: { entry },
+          meta: { entry: first, placeId: activity.place_id ?? null },
         });
+        continue;
       }
+      out.push({
+        id: `checkin-group:${key}`,
+        kind: 'checkin' as const,
+        lat: activity.place_lat as number,
+        lng: activity.place_lng as number,
+        title: activity.place_name ?? activity.place_label ?? 'Check-in',
+        subtitle: `${entries.length} kişi burada`,
+        count: entries.length,
+        label: `${entries.length} kişi`,
+        avatarUrl: avatars[0] ?? null,
+        emoji: activity.items[0]?.emoji ?? '📍',
+        tone: 'success' as const,
+        meta: {
+          group: entries,
+          groupAvatars: avatars,
+          placeId: activity.place_id ?? null,
+        },
+      });
     }
     return out;
   }, [nearActivities.data]);
 
+  // Check-in yığını olan mekânlarda ayrıca 'place' pini çizilmez — aynı
+  // noktada iki pin üst üste binmez, avatar pini mekânı da temsil eder.
+  const checkinPlaceIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const marker of checkinMarkers) {
+      const placeId = marker.meta?.placeId as string | null | undefined;
+      if (placeId) {
+        ids.add(placeId);
+      }
+    }
+    return ids;
+  }, [checkinMarkers]);
+
+  // Harita üstü avatar rayı: check-in atmış kişiler (en yeni önce).
+  const checkinPeople = useMemo(
+    () =>
+      (nearActivities.data?.pages ?? [])
+        .flatMap((page) => page.items ?? [])
+        .slice(0, 30),
+    [nearActivities.data],
+  );
+
   const allMapMarkers = useMemo<MapPoint[]>(
-    () => [...mapMarkers, ...checkinMarkers],
-    [mapMarkers, checkinMarkers],
+    () => [
+      // Check-in yığını olan mekânın place pini avatar pininin altında
+      // kalır — çizilmez; avatar pini mekânı da temsil eder.
+      ...mapMarkers.filter((point) => {
+        const venue = point.meta?.venue as NearbyVenue | undefined;
+        return !(venue?.placeId && checkinPlaceIds.has(venue.placeId));
+      }),
+      ...checkinMarkers,
+    ],
+    [mapMarkers, checkinMarkers, checkinPlaceIds],
   );
 
   const openCheckinPoint = useCallback(
@@ -831,6 +927,129 @@ function CheckinScreenInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  // Yığın pinine dokunma: mekân kaydı varsa mekân sayfasına (orada
+  // "şu an kimler var" listesi de görünür), yoksa ilk check-in'e gider.
+  const openCheckinGroup = useCallback(
+    (point: MapPoint) => {
+      const group = (point.meta?.group as ActivityEntry[] | undefined) ?? [];
+      const placeId = (point.meta?.placeId as string | null | undefined) ?? null;
+      haptics.tap();
+      if (placeId) {
+        router.push(`/places/${placeId}` as never);
+      } else if (group[0]) {
+        router.push(`/post/${group[0].post.id}` as never);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const focusCheckin = useCallback((entry: ActivityEntry) => {
+    haptics.tap();
+    const lat = entry.activity.place_lat;
+    const lng = entry.activity.place_lng;
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      setMapFocus({
+        camera: { lat: lat as number, lng: lng as number, zoom: 16.5 },
+        nonce: Date.now(),
+      });
+    }
+  }, []);
+
+  // Harita üstü "burada olanlar" rayı: yatay kaydırılan avatar çipleri;
+  // dokunulan kişiye kamera odaklanır. Sondaki göz düğmesi rayı gizler —
+  // tercih cihazda saklanır; gizliyken küçük sayaç düğmesi geri açar.
+  const renderPeopleRail = (top: number) => {
+    if (peopleRailHidden === null || checkinPeople.length === 0) {
+      return null;
+    }
+    if (peopleRailHidden) {
+      return (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Burada olanları göster"
+          onPress={togglePeopleRail}
+          style={({ pressed }) => [
+            styles.peopleReopen,
+            {
+              top,
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.border,
+              opacity: pressed ? 0.85 : 1,
+            },
+          ]}
+        >
+          <Ionicons name="people" size={14} color={theme.colors.primary} />
+          <AppText variant="caption" color="primary">
+            {checkinPeople.length}
+          </AppText>
+        </Pressable>
+      );
+    }
+    return (
+      <View style={[styles.peopleRail, { top }]} pointerEvents="box-none">
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.peopleRailContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {checkinPeople.map((entry) => {
+            const name = entry.post.is_mine
+              ? 'Sen'
+              : entry.post.author_first_name?.trim() ||
+                `@${entry.post.author_username ?? ''}`;
+            return (
+              <Pressable
+                key={entry.post.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${name} check-in'ine git`}
+                onPress={() => focusCheckin(entry)}
+                style={({ pressed }) => [
+                  styles.personChip,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <Avatar
+                  size={26}
+                  uri={mediaPublicUrl('avatar', entry.post.author_avatar_path)}
+                  name={name}
+                />
+                <AppText variant="caption" numberOfLines={1} style={styles.personName}>
+                  {name}
+                </AppText>
+              </Pressable>
+            );
+          })}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Kişi listesini gizle"
+            onPress={togglePeopleRail}
+            hitSlop={6}
+            style={({ pressed }) => [
+              styles.personToggle,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.border,
+                opacity: pressed ? 0.7 : 1,
+              },
+            ]}
+          >
+            <Ionicons
+              name="eye-off-outline"
+              size={14}
+              color={theme.colors.textSecondary}
+            />
+          </Pressable>
+        </ScrollView>
+      </View>
+    );
+  };
 
   // --- Adım 2: composer ----------------------------------------------------
   const [activityText, setActivityText] = useState('');
@@ -1497,6 +1716,10 @@ function CheckinScreenInner() {
                     openCheckinPoint(checkin);
                     return;
                   }
+                  if (point.meta?.group) {
+                    openCheckinGroup(point);
+                    return;
+                  }
                   const picked = (point.meta?.venue as NearbyVenue | undefined) ?? null;
                   if (picked) {
                     if (view === 'discover') {
@@ -1508,6 +1731,7 @@ function CheckinScreenInner() {
                 }}
                 onCameraChange={handleCameraChange}
               />
+              {renderPeopleRail(10)}
               {cameraMoved ? (
                 <Pressable
                   accessibilityRole="button"
@@ -2110,7 +2334,12 @@ function CheckinScreenInner() {
       const activeCount = socialVenues.filter((item) => item.activeNow > 0).length;
       const mapScreenMarkers: MapPoint[] = [
         ...(searching ? socialVenues : mapVenues)
-          .filter((item) => Number.isFinite(item.lat) && Number.isFinite(item.lng))
+          .filter(
+            (item) =>
+              Number.isFinite(item.lat) &&
+              Number.isFinite(item.lng) &&
+              !(item.placeId && checkinPlaceIds.has(item.placeId)),
+          )
           .map((item) => ({
           id: item.key,
           kind: 'place' as const,
@@ -2137,6 +2366,10 @@ function CheckinScreenInner() {
                 const checkin = (point.meta?.entry as ActivityEntry | undefined) ?? null;
                 if (checkin) {
                   openCheckinPoint(checkin);
+                  return;
+                }
+                if (point.meta?.group) {
+                  openCheckinGroup(point);
                   return;
                 }
                 const picked = (point.meta?.venue as NearbyVenue | undefined) ?? null;
@@ -2264,12 +2497,17 @@ function CheckinScreenInner() {
             </View>
           ) : null}
 
+          {renderPeopleRail(insets.top + 98)}
+
           {mapFiltersOpen && !searching ? (
             <View
               style={[
                 styles.mapFilterCard,
                 {
-                  top: insets.top + 112,
+                  top:
+                    insets.top +
+                    112 +
+                    (peopleRailHidden === false && checkinPeople.length > 0 ? 30 : 0),
                   backgroundColor: theme.colors.surface,
                   borderColor: theme.colors.border,
                 },
@@ -3200,6 +3438,10 @@ function CheckinScreenInner() {
                 const checkin = (point.meta?.entry as ActivityEntry | undefined) ?? null;
                 if (checkin) {
                   openCheckinPoint(checkin);
+                  return;
+                }
+                if (point.meta?.group) {
+                  openCheckinGroup(point);
                   return;
                 }
                 const picked = (point.meta?.venue as NearbyVenue | undefined) ?? null;
@@ -4265,6 +4507,48 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   mapScanningScreen: { top: '34%' },
+  peopleRail: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 5,
+  },
+  peopleRailContent: {
+    gap: 6,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+  },
+  personChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 3,
+    paddingRight: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  personName: { maxWidth: 76, fontSize: 11 },
+  personToggle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  peopleReopen: {
+    position: 'absolute',
+    right: 10,
+    zIndex: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   mapQuickRow: {
     position: 'absolute',
     left: 0,

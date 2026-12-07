@@ -214,7 +214,6 @@ function AuthenticatedDeletion({ onSignedOut }: { onSignedOut: () => void }) {
   const { data: profile } = useMyProfile();
   const { data: deletionStatus } = useDeletionStatus();
   const [confirm, setConfirm] = useState('');
-  const [password, setPassword] = useState('');
   const [reason, setReason] = useState('');
   const [ack, setAck] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -240,7 +239,7 @@ function AuthenticatedDeletion({ onSignedOut }: { onSignedOut: () => void }) {
     if (!canSubmit) return;
     setError(null);
     deleteAccount.mutate(
-      { confirm: confirm.trim(), password: password || null, reason: reason || null },
+      { confirm: confirm.trim(), reason: reason || null },
       {
         onSuccess: (data) => {
           setReceipt(data);
@@ -336,18 +335,6 @@ function AuthenticatedDeletion({ onSignedOut }: { onSignedOut: () => void }) {
             autoCapitalize="none"
             autoCorrect={false}
             leftIcon="at-outline"
-          />
-        </View>
-        <View>
-          <FieldLabel>Şifren (e-posta ile giriş yaptıysan zorunlu)</FieldLabel>
-          <TextField
-            value={password}
-            onChangeText={setPassword}
-            placeholder="••••••••"
-            secure
-            autoCapitalize="none"
-            leftIcon="lock-closed-outline"
-            hint="Google veya Apple ile giriş yaptıysan şifre alanını boş bırakabilirsin."
           />
         </View>
         <View>

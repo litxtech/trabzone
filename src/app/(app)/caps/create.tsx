@@ -23,6 +23,7 @@ import {
 import { useCapsCategories, useCapsTemplates } from '@/features/caps/hooks/use-caps';
 import type { CapsTemplate } from '@/features/caps/types';
 import { publicMediaUrl } from '@/features/media/media-service';
+import { useMeasuredWidth } from '@/hooks/use-measured-width';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { useRouter } from '@/utils/router';
@@ -58,18 +59,24 @@ export default function CapsCreateScreen() {
     );
   }, [templates.data, search]);
 
-  const tileW = (width - 32 - GAP * (COLS - 1)) / COLS;
+  // Izgara genişliği `onLayout` ile ölçülür — pencere genişliği Screen +
+  // liste padding'lerini içermez, son sütun sağ kenarın altında kesiliyordu.
+  const grid = useMeasuredWidth(
+    Math.max(1, width - theme.layout.screenPadding * 2),
+  );
+  const tileW = (grid.width - 32 - GAP * (COLS - 1)) / COLS;
 
   const pick = (template: CapsTemplate) => {
     haptics.tap();
     router.push({ pathname: '/caps/editor', params: { template: template.id } } as never);
   };
 
-  // Kendi medyası: fotoğraf doğrudan editöre, video önce kare seçim/kırpma
-  // ekranına (trim) gider — oradan çıkan kare yine editöre taşınır.
-  const openEditorWithImage = (asset: { uri: string; width?: number; height?: number }) => {
+  // Kendi medyası: fotoğraf önce kırpma ekranına, video kare
+  // seçim/kırpma ekranına (trim) gider — oradan çıkan kare yine
+  // editöre taşınır.
+  const openCropWithImage = (asset: { uri: string; width?: number; height?: number }) => {
     router.push({
-      pathname: '/caps/editor',
+      pathname: '/caps/crop',
       params: {
         src: asset.uri,
         w: String(asset.width ?? 0),
@@ -107,7 +114,7 @@ export default function CapsCreateScreen() {
       exif: false,
     });
     if (!result.canceled && result.assets[0]) {
-      openEditorWithImage(result.assets[0]);
+      openCropWithImage(result.assets[0]);
     }
   };
 
@@ -123,7 +130,7 @@ export default function CapsCreateScreen() {
       exif: false,
     });
     if (!result.canceled && result.assets[0]) {
-      openEditorWithImage(result.assets[0]);
+      openCropWithImage(result.assets[0]);
     }
   };
 
@@ -301,7 +308,7 @@ export default function CapsCreateScreen() {
         })}
       </ScrollView>
 
-      {/* Kendi medyanı kullan — fotoğraf doğrudan editöre, video kare
+      {/* Kendi medyanı kullan — fotoğraf kırpmaya, video kare
           seçiminden sonra editöre gider. */}
       <Pressable
         onPress={() => {
@@ -332,6 +339,7 @@ export default function CapsCreateScreen() {
       </Pressable>
 
       <FlatList
+        onLayout={grid.onLayout}
         data={items}
         keyExtractor={(item) => item.id}
         numColumns={COLS}
@@ -485,7 +493,7 @@ export default function CapsCreateScreen() {
       <ActionSheet
         visible={mediaSheet}
         title="Resimden / Videodan Caps Oluştur"
-        message="Fotoğraf doğrudan editöre gider; videodan caps için kullanacağın kareyi seçersin."
+        message="Fotoğraf kırpma ekranına, video kare seçim ekranına gider; ikisi de editörde buluşur."
         items={mediaItems}
         onSelect={onMediaSelect}
         onClose={() => setMediaSheet(false)}

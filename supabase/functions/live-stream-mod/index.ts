@@ -125,7 +125,29 @@ async function fetchStream(streamId: string): Promise<StreamRow | null> {
   return rows[0] ?? null;
 }
 
-async function isAdmin(uid: string): Promise<boolean> {
+/** Bearer JWT yükünden `session_id` claim'ini okur (imza gateway'de doğrulanır). */
+function jwtSessionId(authorization: string | null): string | null {
+  if (!authorization) {
+    return null;
+  }
+  const token = authorization.replace(/^Bearer\s+/i, '').trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return null;
+  }
+  try {
+    let b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) {
+      b64 += '=';
+    }
+    const payload = JSON.parse(atob(b64)) as { session_id?: unknown };
+    return typeof payload.session_id === 'string' ? payload.session_id : null;
+  } catch {
+    return null;
+  }
+}
+
+async function isAdmin(uid: string, sessionId: string | null): Promise<boolean> {
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const now = new Date().toISOString();
   const query = new URLSearchParams({
@@ -142,7 +164,29 @@ async function isAdmin(uid: string): Promise<boolean> {
       return false;
     }
     const rows = (await response.json()) as { expires_at: string | null }[];
-    return rows.some((row) => row.expires_at === null || row.expires_at > now);
+    if (!rows.some((row) => row.expires_at === null || row.expires_at > now)) {
+      return false;
+    }
+    // Güvenlik Merkezi'nden iptal edilen oturumlar yetki kullanamaz.
+    if (sessionId) {
+      const sessQuery = new URLSearchParams({
+        session_id: `eq.${sessionId}`,
+        revoked_at: 'not.is.null',
+        select: 'id',
+        limit: '1',
+      });
+      const sessResponse = await fetch(
+        `${supabaseUrl}/rest/v1/admin_sessions?${sessQuery.toString()}`,
+        { headers: serviceHeaders() },
+      );
+      if (sessResponse.ok) {
+        const sessRows = (await sessResponse.json()) as unknown[];
+        if (sessRows.length > 0) {
+          return false;
+        }
+      }
+    }
+    return true;
   } catch {
     return false;
   }
@@ -310,6 +354,7 @@ Deno.serve(async (request) => {
   if (!uid) {
     return json({ error: 'unauthorized' }, 401);
   }
+  const sessionId = jwtSessionId(request.headers.get('Authorization'));
 
   let payload: ModRequest;
   try {
@@ -348,7 +393,7 @@ Deno.serve(async (request) => {
     return json({ error: 'stream_not_found' }, 404);
   }
 
-  const allowed = stream.host_id === uid || (await isAdmin(uid));
+  const allowed = stream.host_id === uid || (await isAdmin(uid, sessionId));
   if (!allowed) {
     return json({ error: 'not_allowed' }, 403);
   }

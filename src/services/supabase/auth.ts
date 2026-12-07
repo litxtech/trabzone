@@ -14,6 +14,33 @@ const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 const toFailure = (error: AuthError): Result<never> => fail(mapAuthError(error));
 
+/**
+ * Kullanıcı adı + şifre girişinin ilk adımı. Sunucu kullanıcı adını
+ * e-postaya çözer; e-posta yalnızca şifre doğrulandıktan sonra döner.
+ * Yanlış kullanıcı adı/şifre aynı 'invalid_credentials' hatasını verir.
+ */
+export async function resolveLoginEmail(
+  identifier: string,
+  password: string,
+): Promise<Result<string>> {
+  const { data, error } = await supabase.rpc('resolve_login_identifier', {
+    p_identifier: identifier.trim(),
+    p_password: password,
+  });
+
+  if (error) {
+    const message = error.message ?? '';
+    if (message.includes('invalid_credentials') || message.includes('password_required')) {
+      return fail(appError('invalid_credentials', 'Kullanıcı adı veya şifre hatalı.'));
+    }
+    return fail(appError('network', 'Bağlantı kurulamadı. Tekrar dene.'));
+  }
+  if (typeof data !== 'string' || data.length === 0) {
+    return fail(appError('invalid_credentials', 'Kullanıcı adı veya şifre hatalı.'));
+  }
+  return ok(data);
+}
+
 export async function signInWithPassword(
   email: string,
   password: string,
@@ -99,25 +126,58 @@ export async function resendSignUpOtp(email: string): Promise<Result<null>> {
   return error ? toFailure(error) : ok(null);
 }
 
-export async function requestPasswordReset(email: string): Promise<Result<null>> {
-  const { error } = await supabase.auth.resetPasswordForEmail(normalizeEmail(email));
-  return error ? toFailure(error) : ok(null);
+/**
+ * Şifre sıfırlama kodu isteği. Tanımlayıcı e-posta veya kullanıcı adı
+ * olabilir; e-posta adresi `password-reset` edge function'da çözülür ve
+ * istemciye hiç dönmez. Hesap var/yok ayrımı yapılmaz.
+ */
+export async function requestPasswordReset(identifier: string): Promise<Result<null>> {
+  const { error } = await supabase.functions.invoke('password-reset', {
+    body: { action: 'request', identifier: identifier.trim() },
+  });
+  if (error) {
+    return fail(appError('network', 'Bağlantı kurulamadı. Tekrar dene.'));
+  }
+  return ok(null);
 }
 
-export async function verifyRecoveryOtp(email: string, token: string): Promise<Result<Session>> {
-  const { data, error } = await supabase.auth.verifyOtp({
-    email: normalizeEmail(email),
-    token,
-    type: 'recovery',
-  });
+type PasswordResetVerifyPayload = {
+  ok?: boolean;
+  error?: string;
+  session?: { access_token?: string; refresh_token?: string };
+};
+
+/**
+ * Şifre sıfırlama kodunu doğrular. Başarılıysa recovery oturumu açılır
+ * (setSession); kullanıcı ardından `updatePassword` çağırır.
+ */
+export async function verifyRecoveryCode(
+  identifier: string,
+  code: string,
+): Promise<Result<Session>> {
+  const { data, error } = await supabase.functions.invoke<PasswordResetVerifyPayload>(
+    'password-reset',
+    { body: { action: 'verify', identifier: identifier.trim(), code: code.trim() } },
+  );
 
   if (error) {
-    return toFailure(error);
+    return fail(appError('network', 'Bağlantı kurulamadı. Tekrar dene.'));
   }
-  if (!data.session) {
-    return fail(appError('otp_invalid'));
+
+  const accessToken = data?.session?.access_token;
+  const refreshToken = data?.session?.refresh_token;
+  if (!data?.ok || !accessToken || !refreshToken) {
+    return fail(appError('otp_invalid', 'Kod hatalı veya süresi dolmuş. Yeni kod isteyebilirsin.'));
   }
-  return ok(data.session);
+
+  const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+  });
+  if (sessionError || !sessionData.session) {
+    return fail(appError('otp_invalid', 'Kod hatalı veya süresi dolmuş. Yeni kod isteyebilirsin.'));
+  }
+  return ok(sessionData.session);
 }
 
 export async function updatePassword(password: string): Promise<Result<null>> {

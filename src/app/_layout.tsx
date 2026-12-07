@@ -7,11 +7,13 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { InAppBrowserHost, InAppOAuthHost } from '@/features/in-app-browser';
 import { PushBridge } from '@/features/notifications/push/PushBridge';
+import { PrayerBridge } from '@/features/prayer/PrayerBridge';
 import { AnimatedSplash } from '@/features/splash/components/AnimatedSplash';
 import { useAppBootstrap } from '@/features/splash/hooks/use-app-bootstrap';
 import { useSplashContent } from '@/features/splash/hooks/use-splash-content';
 import { dismissBootShell } from '@/features/web/boot-shell';
 import { trackVisit } from '@/features/monitor/visit-tracker';
+import { installErrorReporter, reportClientError } from '@/features/monitor/error-reporter';
 import { useOAuthReturnGuard } from '@/features/web/use-oauth-return-guard';
 import { useWebScrollFix } from '@/features/web/use-web-scroll-fix';
 import { perf } from '@/perf';
@@ -27,6 +29,7 @@ import { unwrap } from '@/utils/result';
 // animated brand intro so the user never sees a blank frame.
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 SplashScreen.setOptions({ duration: 120, fade: true });
+installErrorReporter();
 
 function RootNavigator() {
   const { theme, scheme } = useTheme();
@@ -41,6 +44,7 @@ function RootNavigator() {
     <>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <PushBridge />
+      <PrayerBridge />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -149,7 +153,12 @@ function BootFallback() {
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   useEffect(() => {
     dismissBootShell();
-  }, []);
+    reportClientError(
+      'react-boundary',
+      `${error?.name || 'Error'}: ${error?.message || 'boundary'}`.slice(0, 400),
+      { signature: `cli:boundary:${(error?.name || 'Error')}:${(error?.message || '').slice(0, 80)}` },
+    );
+  }, [error]);
 
   return (
     <View style={styles.boot}>

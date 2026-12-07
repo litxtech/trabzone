@@ -260,7 +260,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,255,255,0.12)',
     overflow: 'hidden',
-    backgroundColor: 'rgba(11,16,32,0.4)',
+    backgroundColor: '#0B1020',
   },
   // Izgara hücresi: genişliği hücreden alır; profil ızgarasında raydan
   // biraz daha kısa pencere oranı (0.8) kullanılır.

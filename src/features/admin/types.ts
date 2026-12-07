@@ -125,6 +125,7 @@ export type AdminOverview = {
 
 export type AdminUser = {
   id: string;
+  public_id: string | null;
   username: string;
   display_name: string;
   email: string | null;
@@ -189,6 +190,7 @@ export type FeatureBanFilters = {
 export type AdminUserDetail = {
   profile: {
     id: string;
+    public_id?: string | null;
     username: string;
     display_name: string;
     first_name: string | null;
@@ -745,6 +747,13 @@ export type AppSetting = {
   updated_by_name: string | null;
 };
 
+/** DeepSeek gibi secret ayarlar için maskeli durum (admin_ai_key_status). */
+export type AiKeyStatus = {
+  is_set: boolean;
+  masked: string | null;
+  updated_at: string | null;
+};
+
 export type FeatureFlag = {
   key: string;
   label: string;
@@ -889,6 +898,139 @@ export type SystemHealth = {
   platforms: LabelValue[];
 };
 
+// ---------------------------------------------------------------------------
+// Trabzone Health (0455_health_center)
+// ---------------------------------------------------------------------------
+
+export type HealthStatus = 'healthy' | 'review' | 'critical' | 'unknown';
+export type HealthSeverity = 'info' | 'warning' | 'critical';
+export type HealthAlertStatus = 'open' | 'ack' | 'resolved';
+
+export type HealthModuleItem = {
+  key: string;
+  label: string;
+  description: string | null;
+  icon: string | null;
+  criticality: string;
+  status: HealthStatus;
+  last_check_at: string | null;
+  checks_total: number;
+  checks_failing: number;
+  open_alerts: number;
+};
+
+export type HealthAlertItem = {
+  id: string;
+  fingerprint: string;
+  module_key: string | null;
+  module_label: string | null;
+  check_id: number | null;
+  severity: HealthSeverity;
+  title: string;
+  detail: string | null;
+  status: HealthAlertStatus;
+  count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+};
+
+export type HealthOverview = {
+  generated_at: string;
+  summary: {
+    modules_total: number;
+    healthy: number;
+    review: number;
+    critical: number;
+    unknown: number;
+    open_alerts: number;
+    critical_alerts: number;
+  };
+  modules: HealthModuleItem[];
+  alerts: HealthAlertItem[];
+};
+
+export type HealthCheckRun = {
+  ok: boolean;
+  ran_at: string;
+  duration_ms: number | null;
+  detail: string | null;
+  error: string | null;
+};
+
+export type HealthCheckItem = {
+  id: number;
+  key: string;
+  label: string;
+  description: string | null;
+  severity: HealthSeverity;
+  interval_minutes: number;
+  enabled: boolean;
+  last_run_at: string | null;
+  latest: HealthCheckRun | null;
+};
+
+export type HealthRunRow = {
+  id: number;
+  check_id: number;
+  check_key: string;
+  check_label: string;
+  ok: boolean;
+  ran_at: string;
+  duration_ms: number | null;
+  detail: string | null;
+  error: string | null;
+};
+
+export type HealthModuleAlert = {
+  id: string;
+  title: string;
+  severity: HealthSeverity;
+  status: HealthAlertStatus;
+  detail: string | null;
+  count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+};
+
+export type HealthSystemErrorRow = {
+  id: number | string;
+  severity: string;
+  source: string;
+  error_code: string;
+  message: string;
+  occurred_at: string;
+  resolved_at: string | null;
+};
+
+export type HealthClientErrorRow = {
+  id: number;
+  signature: string;
+  service: string | null;
+  http_code: number | null;
+  summary: string | null;
+  path: string | null;
+  count: number;
+  first_at: string;
+  last_at: string;
+};
+
+export type HealthModuleDetail = {
+  module: {
+    key: string;
+    label: string;
+    description: string | null;
+    icon: string | null;
+    criticality: string;
+  };
+  checks: HealthCheckItem[];
+  recent_runs: HealthRunRow[];
+  alerts: HealthModuleAlert[];
+  recent_errors: {
+    system: HealthSystemErrorRow[];
+    client: HealthClientErrorRow[];
+  };
+};
+
 export type AuditEntry = {
   id: number;
   action_code: string;
@@ -987,4 +1129,146 @@ export type AdminTagRow = {
   is_hidden: boolean;
   ban_reason: string | null;
   last_used_at: string | null;
+};
+
+// -----------------------------------------------------------------------------
+// Duyurular (0462 announcements modülü)
+// -----------------------------------------------------------------------------
+
+export type AnnouncementAudience = { type: string; value?: string };
+
+export type AnnouncementStatus = 'draft' | 'scheduled' | 'published' | 'paused' | 'archived';
+
+export type AnnouncementListRow = {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  type: string;
+  excerpt: string | null;
+  cover_image: string | null;
+  audience: AnnouncementAudience;
+  status: AnnouncementStatus;
+  pinned: boolean;
+  publish_at: string | null;
+  expires_at: string | null;
+  push_enabled: boolean;
+  version: number;
+  target_count: number;
+  viewed_count: number;
+  read_count: number;
+  created_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+  published_at: string | null;
+};
+
+export type AnnouncementListStats = {
+  draft: number;
+  scheduled: number;
+  published: number;
+  paused: number;
+  published_30d: number;
+};
+
+export type AnnouncementListResponse = {
+  items: AnnouncementListRow[];
+  total: number;
+  limit: number;
+  offset: number;
+  stats: AnnouncementListStats;
+};
+
+export type AnnouncementEngagementStats = {
+  recipients: number;
+  viewed: number;
+  read: number;
+  completed: number;
+  clicked_users: number;
+  click_events: number;
+  unread: number;
+  favorites: number;
+  hidden: number;
+};
+
+export type AnnouncementPushStats = {
+  notifications: number;
+  pending: number;
+  sent: number;
+  delivered: number;
+  failed: number;
+  suppressed: number;
+};
+
+export type AnnouncementRevisionMeta = {
+  version: number;
+  created_at: string;
+  created_by_name: string | null;
+  change_note: string | null;
+};
+
+export type AnnouncementDetail = {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  type: string;
+  content: unknown[];
+  excerpt: string | null;
+  cover_image: string | null;
+  cover_alt: string | null;
+  audience: AnnouncementAudience;
+  status: AnnouncementStatus;
+  pinned: boolean;
+  publish_at: string | null;
+  expires_at: string | null;
+  push_enabled: boolean;
+  push_title: string | null;
+  push_body: string | null;
+  version: number;
+  target_count: number;
+  last_error: string | null;
+  created_by: string | null;
+  created_by_name: string | null;
+  created_at: string;
+  updated_at: string;
+  published_at: string | null;
+  paused_at: string | null;
+  stats: AnnouncementEngagementStats;
+  push: AnnouncementPushStats;
+  revisions: AnnouncementRevisionMeta[];
+};
+
+export type AnnouncementRecipient = {
+  user_id: string;
+  username: string | null;
+  display_name: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  avatar_path: string | null;
+  delivered_at: string;
+  viewed_at: string | null;
+  read_at: string | null;
+  completed_at: string | null;
+  favorited: boolean;
+  hidden: boolean;
+  marked_unread: boolean;
+  clicked_links: string[];
+  push_status: string | null;
+};
+
+export type AnnouncementRecipientsPage = {
+  items: AnnouncementRecipient[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type AnnouncementLinkStat = {
+  url: string;
+  clicks: number;
+  users: number;
+  last_click: string;
+};
+
+export type AnnouncementRevision = AnnouncementRevisionMeta & {
+  snapshot: Record<string, unknown>;
 };

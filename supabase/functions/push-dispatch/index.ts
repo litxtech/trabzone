@@ -88,6 +88,9 @@ const CHANNEL_BY_KIND: Record<string, string> = {
   // uyarı kanalına gider ki arka planda/uyku sırasında başlık olarak görünsün.
   admin_new_user: 'alerts',
   admin_daily_signups: 'alerts',
+  // Duyurular: yayınlandığında tüm hedef kitleye giden tek seferlik,
+  // önemli iletişimler — yüksek önemli "alerts" kanalına gider.
+  announcement: 'alerts',
 };
 
 // Uygulama kapalıyken/uykudayken cihaz çevrimdışıysa bildirim ne kadar süre
@@ -306,7 +309,7 @@ Deno.serve(async (req: Request) => {
   const deadline = started + WORK_BUDGET_MS;
 
   if (action === 'health') {
-    return json(200, { ok: true, has_service_key: serviceHeaders().apikey.length > 0 });
+    return json(200, { ok: true });
   }
 
   const authorized = await tokenOk(req.headers.get('x-push-token') ?? '');

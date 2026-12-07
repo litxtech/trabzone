@@ -19,7 +19,7 @@ import { FormError } from '@/features/auth/components/FormError';
 import { loginSchema, type LoginValues } from '@/features/auth/validators';
 import { PolicyLinks } from '@/features/legal/components/RegistrationPolicies';
 import { completePostLogin } from '@/features/auth/post-login-prefetch';
-import { signInWithPassword, signOut } from '@/services/supabase/auth';
+import { resolveLoginEmail, signInWithPassword, signOut } from '@/services/supabase/auth';
 import { useAuthStatus, useSession } from '@/stores/auth-store';
 import { haptics } from '@/utils/haptics';
 
@@ -43,13 +43,13 @@ function LoginScreen() {
 
   const { control, handleSubmit, formState, setValue } = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: '', password: '' },
+    defaultValues: { identifier: '', password: '' },
     mode: 'onBlur',
   });
 
   const pickAccount = (account: SavedAccount) => {
     setFormError(null);
-    setValue('email', account.email, { shouldValidate: true });
+    setValue('identifier', account.email, { shouldValidate: true });
     setValue('password', '');
     if (authStatus === 'authenticated' && session?.user?.id === account.id) {
       router.replace((next ?? '/feed') as Href);
@@ -76,7 +76,22 @@ function LoginScreen() {
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
-    const result = await signInWithPassword(values.email, values.password);
+
+    // '@' içermeyen giriş kullanıcı adıdır: sunucu kullanıcı adını e-postaya
+    // çözer (şifre doğrulandıktan sonra döner), ardından normal giriş yapılır.
+    const identifier = values.identifier.trim();
+    let email = identifier;
+    if (!identifier.includes('@')) {
+      const resolved = await resolveLoginEmail(identifier, values.password);
+      if (!resolved.ok) {
+        haptics.error();
+        setFormError(resolved.error.message);
+        return;
+      }
+      email = resolved.data;
+    }
+
+    const result = await signInWithPassword(email, values.password);
 
     if (!result.ok) {
       haptics.error();
@@ -86,7 +101,7 @@ function LoginScreen() {
 
     const outcome = await completePostLogin(
       queryClient,
-      { id: result.data.user.id, email: result.data.user.email ?? values.email },
+      { id: result.data.user.id, email: result.data.user.email ?? email },
       next ?? '/feed',
     );
     if (!outcome.ok) {
@@ -113,16 +128,16 @@ function LoginScreen() {
       <View style={styles.form}>
         <Controller
           control={control}
-          name="email"
+          name="identifier"
           render={({ field, fieldState }) => (
             <TextField
-              label="E-posta"
-              placeholder="ornek@trabzoneapp.com"
-              keyboardType="email-address"
+              label="E-posta veya kullanıcı adı"
+              placeholder="ornek@trabzoneapp.com veya kullaniciadi"
               autoCapitalize="none"
-              autoComplete="email"
-              textContentType="emailAddress"
-              leftIcon="mail-outline"
+              autoCorrect={false}
+              autoComplete="username"
+              textContentType="username"
+              leftIcon="person-outline"
               value={field.value}
               onChangeText={field.onChange}
               onBlur={field.onBlur}

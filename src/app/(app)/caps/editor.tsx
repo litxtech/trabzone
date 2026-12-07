@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import {
@@ -95,6 +96,7 @@ function VideoPreview({
 export default function CapsEditorScreen() {
   const { theme } = useTheme();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { width } = useWindowDimensions();
   const session = useSession();
   const userId = session?.user?.id ?? '';
@@ -251,6 +253,14 @@ export default function CapsEditorScreen() {
     setPhase('preparing');
     abortRef.current = new AbortController();
 
+    const published = () => {
+      drafts.delete(draftKey);
+      haptics.success();
+      void queryClient.invalidateQueries({ queryKey: ['caps', 'feed'] });
+      void queryClient.invalidateQueries({ queryKey: ['caps', 'mine'] });
+      router.dismissTo('/caps');
+    };
+
     const finishVideo = (overlayBase64: string) => {
       if (!videoSpec) {
         return;
@@ -344,9 +354,7 @@ export default function CapsEditorScreen() {
           setError(result.error.message || 'Yayınlanamadı. Tekrar dene.');
           return;
         }
-        drafts.delete(draftKey);
-        haptics.success();
-        router.replace(`/caps/${result.data.id}` as never);
+        published();
       })();
     };
 
@@ -407,9 +415,7 @@ export default function CapsEditorScreen() {
           setError(result.error.message || 'Yayınlanamadı. Tekrar dene.');
           return;
         }
-        drafts.delete(draftKey);
-        haptics.success();
-        router.replace(`/caps/${result.data.id}` as never);
+        published();
       });
     };
 

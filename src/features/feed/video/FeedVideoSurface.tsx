@@ -91,8 +91,8 @@ function PosterFallback({
  * - `warm`: oynatıcı kurulur, ilk kareler arka planda tamponlanır, duraklatılır.
  * - `active`: görünür üstteki tek video oynar; ses tercihi kullanıcıya ait.
  *
- * Oynatıcı bir kez kurulduktan sonra kart görünür kaldığı sürece yeniden
- * kullanılır; uzaktaki kartlar FlashList tarafından zaten sökülür.
+ * Komşu kartlar sıcak tutulur; uzak kart geri dönüşüm havuzunda kalsa
+ * bile yerel oynatıcısı sökülür.
  */
 export const FeedVideoSurface = memo(function FeedVideoSurface({
   postId,
@@ -107,8 +107,10 @@ export const FeedVideoSurface = memo(function FeedVideoSurface({
 }: Props) {
   const feedState = useFeedVideoState(postId);
   const state: FeedVideoState = alwaysActive ? 'active' : feedState;
-  // Oynatıcı yalnızca kart bir kez sıcak/aktif olduğunda kurulur; sonrasında
-  // `hidden` durumuna düşse bile örnek korunur (scroll geri dönüşü anında).
+  // Oynatıcı bir kez kurulduktan sonra kart görünür kaldığı sürece yeniden
+  // kullanılır; `hidden` yalnızca duraklatmadır, imha değil — yoksa her
+  // kaydırma geçişinde ve ekrandan çıkışta ExoPlayer toplu sökülüp yeniden
+  // kuruluyordu (gezinip başka ekrana gidince takılmanın sebebi).
   // "Props değişince state ayarla" deseni: effect yerine render sırasında
   // karşılaştırma yapılır, fazladan commit oluşmaz.
   const [live, setLive] = useState(state !== 'hidden');
@@ -161,10 +163,7 @@ function FeedVideoLive({
   const muted = useFeedVideoMuted();
   const status = useEvent(player, 'statusChange', { status: player.status }).status;
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
-  // Gerçek video oranı: DB metadata'sı yanlış/eksik olan veya clamp sınırını
-  // aşan videolarda konteyner contain ile harf kutusu (siyah boşluk)
-  // bırakıyordu. Kaynak yüklenince track boyutu okunur ve yüzey gerçek
-  // orana göre boyutlanır.
+  // Use track dimensions for expansion, not to resize a scrolling list row.
   const sourceLoad = useEvent(player, 'sourceLoad', null);
   const realRatio = (() => {
     const size = sourceLoad?.availableVideoTracks[0]?.size ?? player.videoTrack?.size ?? null;
@@ -233,7 +232,7 @@ function FeedVideoLive({
   // bu sayaç devreye girmez.
   useEffect(() => {
     const sub = player.addListener('playToEnd', () => {
-      if (presented) {
+      if (presented || !shouldPlay) {
         return;
       }
       playsRef.current += 1;
@@ -247,7 +246,7 @@ function FeedVideoLive({
       }
     });
     return () => sub.remove();
-  }, [player, presented]);
+  }, [player, presented, shouldPlay]);
 
   // Tam ekran izleme dönüşünde feed hakkı tükenmiş sayılır: karta dönünce
   // video kendiliğinden tekrar başlamaz, ilk karede duraklı bekler.
@@ -328,9 +327,6 @@ function FeedVideoLive({
       style={[
         styles.root,
         style,
-        // Gerçek oran öğrenildiyse metadata oranının yerine geçer; PostCard'ın
-        // gönderdiği `aspectRatio` bu nesneyle ezilir (maxHeight korunur).
-        realRatio != null ? { aspectRatio: Math.min(Math.max(realRatio, 0.5), 2.2) } : null,
       ]}
     >
       <PosterFallback posterUri={posterUri} durationMs={durationMs} />

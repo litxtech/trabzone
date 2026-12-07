@@ -195,6 +195,33 @@ export const ADMIN_SEARCH_EXTRAS: Record<string, AdminSearchExtra> = {
   campaigns: {
     keywords: ['bildirim', 'push', 'kampanya', 'duyuru', 'topluluk mesajı'],
   },
+  announcements: {
+    keywords: [
+      'duyuru',
+      'announcement',
+      'zengin içerik',
+      'blok editör',
+      'okunma takibi',
+      'görüntülenme',
+      'hedef kitle',
+      'alıcı listesi',
+      'sürüm geçmişi',
+    ],
+    sections: [
+      {
+        key: 'recipients',
+        label: 'Alıcılar ve analitik',
+        hint: 'Kullanıcı bazında görüntüleme, okuma ve tıklama takibi',
+        keywords: ['alıcı', 'okuyan', 'görüntüleyen', 'tamamlayan', 'analitik', 'link tıklama'],
+      },
+      {
+        key: 'history',
+        label: 'Sürüm geçmişi',
+        hint: 'Yayınlanmış duyurudaki değişikliklerin önceki hâli',
+        keywords: ['versiyon', 'revizyon', 'değişiklik', 'snapshot'],
+      },
+    ],
+  },
   content: { keywords: ['içerik', 'cms', 'sayfa içeriği', 'duyuru metni'] },
   blog: { keywords: ['blog', 'yazı', 'makale', 'seo içeriği'] },
   website: { keywords: ['site', 'web', 'seo', 'landing'] },

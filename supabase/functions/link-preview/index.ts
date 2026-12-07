@@ -194,19 +194,54 @@ async function buildPreview(
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const headers = {
+    'User-Agent':
+      'Mozilla/5.0 (compatible; TrabzoneLinkPreview/1.0; +https://trabzoneapp.com)',
+    Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+    'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8',
+  };
   let html = '';
   let finalUrl = pageUrl;
+  let currentUrl = pageUrl;
   try {
-    const response = await fetch(pageUrl.toString(), {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (compatible; TrabzoneLinkPreview/1.0; +https://trabzoneapp.com)',
-        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
-        'Accept-Language': 'tr-TR,tr;q=0.9,en;q=0.8',
-      },
-    });
+    // Yönlendirmeler elle takip edilir: her hop'ta hedef host yeniden
+    // doğrulanır, aksi halde iç ağa/metadata uçlarına SSRF açılabilir.
+    const MAX_REDIRECTS = 3;
+    let response: Response | null = null;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      const res = await fetch(currentUrl.toString(), {
+        signal: controller.signal,
+        redirect: 'manual',
+        headers,
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location) {
+          return 'unavailable';
+        }
+        let next: URL;
+        try {
+          next = new URL(location, currentUrl);
+        } catch {
+          return 'unavailable';
+        }
+        if (
+          (next.protocol !== 'https:' && next.protocol !== 'http:') ||
+          next.username ||
+          next.password ||
+          isBlockedHost(next.hostname)
+        ) {
+          return 'blocked';
+        }
+        currentUrl = next;
+        continue;
+      }
+      response = res;
+      break;
+    }
+    if (!response) {
+      return 'unavailable';
+    }
     if (!response.ok) {
       return 'unavailable';
     }
@@ -214,13 +249,7 @@ async function buildPreview(
     if (contentType && !/text\/html|application\/xhtml/i.test(contentType)) {
       return 'unavailable';
     }
-    if (response.url) {
-      try {
-        finalUrl = new URL(response.url);
-      } catch {
-        // Yönlendirme adresi çözülemezse istenen adres kullanılır.
-      }
-    }
+    finalUrl = currentUrl;
     html = await readLimitedText(response);
   } catch {
     return 'unavailable';

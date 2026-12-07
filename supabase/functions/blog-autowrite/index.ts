@@ -23,11 +23,11 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
+import { deepseekApiKey } from '../_shared/deepseek-key.ts';
+
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') ?? '').replace(/\/+$/, '');
 const SERVICE_KEY =
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SERVICE_ROLE_KEY') ?? '';
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? SERVICE_KEY;
-const DEEPSEEK_KEY = (Deno.env.get('DEEPSEEK_API_KEY') ?? '').trim();
 const DEEPSEEK_BASE = (Deno.env.get('DEEPSEEK_BASE_URL') ?? 'https://api.deepseek.com').replace(/\/+$/, '');
 
 const USER_AGENT = 'TrabzoneBlogBot/1.0 (https://trabzone.app; contact@trabzone.app)';
@@ -268,7 +268,8 @@ async function deepseek(
   timeoutMs: number,
   jsonMode = true,
 ): Promise<{ content: string; tokensIn: number; tokensOut: number; finishReason: string }> {
-  if (!DEEPSEEK_KEY) throw new Error('deepseek_key_missing');
+  const apiKey = await deepseekApiKey();
+  if (!apiKey) throw new Error('deepseek_key_missing');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -276,7 +277,7 @@ async function deepseek(
     const response = await fetch(`${DEEPSEEK_BASE}/chat/completions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${DEEPSEEK_KEY}`,
+        Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -657,7 +658,7 @@ Deno.serve(async (request: Request) => {
 
   let authorized = false;
   try {
-    authorized = (await rpc('blog_ai_token_ok', { p_token: token }, ANON_KEY)) === true;
+    authorized = (await rpc('blog_ai_token_ok', { p_token: token }, SERVICE_KEY)) === true;
   } catch {
     authorized = false;
   }

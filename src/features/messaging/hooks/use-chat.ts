@@ -46,6 +46,7 @@ import {
 } from '../services/messaging-service';
 import { removeMedia, uploadMedia, uploadVideoWithPoster } from '@/features/media/media-service';
 import { useScreenActive } from '@/hooks/use-screen-active';
+import { replyPreview } from '../reply-preview';
 import { appError } from '@/services/errors';
 import { supabase } from '@/services/supabase/client';
 import { postgresChannel } from '@/services/supabase/realtime';
@@ -136,15 +137,7 @@ function buildReplyPreview(
   if (!target) {
     return null;
   }
-  return {
-    id: target.id,
-    body: target.body,
-    kind: target.kind,
-    sender_username: target.sender_username,
-    sender_first_name: target.sender_first_name,
-    deleted_at: target.deleted_at,
-    has_media: target.media.length > 0 || Boolean(target.media_path),
-  };
+  return replyPreview(target);
 }
 
 export function useConversations() {

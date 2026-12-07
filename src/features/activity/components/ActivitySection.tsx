@@ -5,6 +5,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar } from '@/components/ui';
+import { useStartDirectConversation } from '@/features/messaging/hooks/use-chat';
 import { SafetySheet } from '@/features/safety/components/SafetySheet';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -35,6 +36,7 @@ export function JoinRequestsSheet({
   const router = useRouter();
   const requests = useJoinRequests(entry?.post.id ?? null, !!entry);
   const respond = useRespondJoin();
+  const chat = useStartDirectConversation();
 
   return (
     <SafetySheet
@@ -103,22 +105,33 @@ export function JoinRequestsSheet({
                     <Ionicons name="close" size={16} color={theme.colors.danger} />
                   </Pressable>
                 </>
-              ) : (
+              ) : request.status === 'accepted' ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Mesaj gönder"
+                  accessibilityLabel={`${name} ile mesajlaş`}
+                  disabled={chat.isPending}
                   onPress={() => {
                     onClose();
-                    router.push('/messages' as never);
+                    chat.mutate(request.requester_id, {
+                      onSuccess: ({ id }) => router.push(`/chat/${id}` as never),
+                      onError: () => router.push('/messages' as never),
+                    });
                   }}
                   style={({ pressed }) => [
                     styles.requestAction,
-                    { backgroundColor: theme.colors.primarySoft, opacity: pressed ? 0.75 : 1 },
+                    {
+                      backgroundColor: theme.colors.primarySoft,
+                      opacity: pressed || chat.isPending ? 0.7 : 1,
+                    },
                   ]}
                 >
-                  <Ionicons name="chatbubble-outline" size={15} color={theme.colors.primaryDeep} />
+                  <Ionicons
+                    name="chatbubble-outline"
+                    size={15}
+                    color={theme.colors.primaryDeep}
+                  />
                 </Pressable>
-              )}
+              ) : null}
             </View>
           );
         })

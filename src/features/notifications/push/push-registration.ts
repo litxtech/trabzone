@@ -45,6 +45,7 @@ export type PushRegistrationResult =
  *   alerts   → sipariş, destek, güvenlik, yolculuk
  *   pharmacy → nöbetçi eczane duyuruları
  *   earthquake / earthquake-important / sports → kendi hatları
+ *   prayer    → yerel planlanan ezan vakti bildirimleri (scheduler aynı id'yi kullanır)
  *
  * HIGH önemli kanallar uygulama arka plandayken de başlık (heads-up) olarak
  * görünür; bu yüzden günlük ve zamana duyarlı türler HIGH'dır.
@@ -65,6 +66,7 @@ const CHANNELS: ChannelDef[] = [
   { id: 'pharmacy', name: 'Nöbetçi eczane', description: 'Günlük nöbetçi eczane duyuruları', importance: 'HIGH' },
   { id: 'earthquake', name: 'Deprem bildirimleri', description: 'Trabzone Deprem Merkezi kayıt bildirimleri', importance: 'DEFAULT', sound: 'earthquake_alert.wav' },
   { id: 'earthquake-important', name: 'Önemli deprem kayıtları', description: 'Büyüklüğü 4,0 ve üzeri deprem kayıtları', importance: 'HIGH', sound: 'earthquake_alert.wav' },
+  { id: 'prayer', name: 'Ezan vakitleri', description: 'Namaz vakti bildirimleri', importance: 'HIGH' },
 ];
 
 /** Özel ses taşıyan kanallar — ses değişikliğinde yeniden yaratılmaları gerekir. */
@@ -152,6 +154,9 @@ export const ensureEarthquakeChannels = ensureNotificationChannels;
 export const PUSH_CATEGORY_MESSAGE_REPLY = 'message_reply';
 export const PUSH_CATEGORY_COMMENT_REPLY = 'comment_reply';
 export const PUSH_CATEGORY_EARTHQUAKE = 'earthquake';
+/** Ezan bildirimleri: uzun çalan ses için "Durdur" eylemi. */
+export const PUSH_CATEGORY_PRAYER = 'prayer';
+export const PUSH_ACTION_PRAYER_STOP = 'prayer_stop';
 /** Yanıt eyleminin actionIdentifier değeri; PushBridge bunu dinler. */
 export const PUSH_REPLY_ACTION_ID = 'reply';
 /** Deprem bildirimindeki "kapat" eylemi; PushBridge tercih ekranına götürür. */
@@ -190,6 +195,16 @@ export async function ensureNotificationCategories(): Promise<void> {
         {
           identifier: PUSH_ACTION_EARTHQUAKE_MUTE,
           buttonTitle: 'Bildirimleri kapat',
+          options: { opensAppToForeground: true },
+        },
+      ]),
+      // Ezan: uzun ses dosyası çalarken kullanıcı "Durdur"a basınca
+      // PushBridge gösterilen ezan bildirimlerini kapatır; Android'de
+      // bildirim kapanınca sesi de kesilir.
+      Notifications.setNotificationCategoryAsync(PUSH_CATEGORY_PRAYER, [
+        {
+          identifier: PUSH_ACTION_PRAYER_STOP,
+          buttonTitle: 'Durdur',
           options: { opensAppToForeground: true },
         },
       ]),

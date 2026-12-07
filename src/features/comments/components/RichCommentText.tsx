@@ -91,6 +91,25 @@ export function RichCommentText({
                     </Text>
                   );
                 }
+                if (segment.kind === 'public_id') {
+                  return (
+                    <Text
+                      key={`p-${index}-${sub}`}
+                      accessibilityRole="link"
+                      onPress={
+                        interactive
+                          ? () => {
+                              haptics.tap();
+                              router.push(`/profile/${segment.publicId}` as never);
+                            }
+                          : undefined
+                      }
+                      style={{ color: theme.colors.primary, fontWeight: '600' }}
+                    >
+                      {segment.text}
+                    </Text>
+                  );
+                }
                 return <Text key={`s-${index}-${sub}`}>{segment.text}</Text>;
               })}
             </Text>

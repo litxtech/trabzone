@@ -3,7 +3,6 @@ import { useMemo, type ComponentType } from 'react';
 import { CheckinsRail } from '@/features/activity/components/CheckinsRail';
 import { SuggestedPeopleCard } from '@/features/discovery/components/SuggestedPeopleCard';
 import { HelpFeedRail } from '@/features/help/components/HelpFeedRail';
-import { HELP_DEMO_REQUESTS } from '@/features/help/demo';
 import { useHelpDiscover } from '@/features/help/hooks/use-help';
 import { KonseyRail } from '@/features/konsey/components/KonseyRail';
 import { LiveNewsRail } from '@/features/live-news/components/LiveNewsRail';
@@ -21,9 +20,7 @@ import { PollsSection } from '@/features/polls/components/PollsSection';
 function FeedHelpRail() {
   const query = useHelpDiscover({});
   const items = useMemo(() => {
-    const real = (query.data?.pages ?? []).flatMap((page) => page.items);
-    const demos = __DEV__ ? HELP_DEMO_REQUESTS : [];
-    return [...real, ...demos].slice(0, 8);
+    return (query.data?.pages ?? []).flatMap((page) => page.items).slice(0, 8);
   }, [query.data]);
   return <HelpFeedRail items={items} />;
 }

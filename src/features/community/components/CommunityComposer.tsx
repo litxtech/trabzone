@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
@@ -40,6 +41,7 @@ export function CommunityComposer() {
 
   const [body, setBody] = useState('');
   const [assets, setAssets] = useState<DraftAsset[]>([]);
+  const [focused, setFocused] = useState(false);
 
   const trimmed = body.trim();
   const meId = me?.id;
@@ -146,7 +148,16 @@ export function CommunityComposer() {
   );
 
   return (
-    <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider }]}>
+    <View
+      style={[
+        styles.card,
+        theme.shadows.card,
+        {
+          backgroundColor: theme.colors.surface,
+          borderColor: focused ? theme.colors.primary : theme.colors.divider,
+        },
+      ]}
+    >
       <View style={styles.row}>
         <Avatar uri={avatarUri} name={avatarName} size={38} recycleKey={userId} />
         <TextInput
@@ -156,6 +167,8 @@ export function CommunityComposer() {
           placeholderTextColor={theme.colors.textTertiary}
           multiline
           maxLength={MAX_BODY}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           style={[styles.input, { color: theme.colors.text }]}
         />
       </View>
@@ -184,16 +197,25 @@ export function CommunityComposer() {
         </View>
       ) : null}
 
-      <View style={styles.footer}>
+      <View style={[styles.footer, { borderTopColor: theme.colors.divider }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Fotoğraf veya video ekle"
           onPress={pick}
           disabled={assets.length >= MAX_MEDIA}
           hitSlop={8}
-          style={({ pressed }) => [styles.toolButton, { opacity: pressed ? 0.6 : 1 }]}
+          style={({ pressed }) => [
+            styles.toolButton,
+            {
+              backgroundColor: theme.colors.primarySoft,
+              opacity: assets.length >= MAX_MEDIA ? 0.45 : pressed ? 0.6 : 1,
+            },
+          ]}
         >
-          <Ionicons name="image-outline" size={20} color={theme.colors.primaryDeep} />
+          <Ionicons name="image-outline" size={16} color={theme.colors.primaryDeep} />
+          <AppText variant="caption" color="primaryDeep">
+            {assets.length > 0 ? `Medya ${assets.length}/${MAX_MEDIA}` : 'Fotoğraf / Video'}
+          </AppText>
         </Pressable>
 
         <View style={styles.footerRight}>
@@ -215,6 +237,14 @@ export function CommunityComposer() {
               },
             ]}
           >
+            {canSubmit ? (
+              <LinearGradient
+                colors={theme.gradients.primary}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            ) : null}
             <Ionicons
               name="send"
               size={13}
@@ -233,10 +263,10 @@ export function CommunityComposer() {
 const styles = StyleSheet.create({
   card: {
     marginHorizontal: 20,
-    marginTop: 10,
+    marginTop: 14,
     marginBottom: 4,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 20,
+    borderWidth: 1,
     paddingHorizontal: 14,
     paddingTop: 12,
     paddingBottom: 10,
@@ -294,10 +324,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingLeft: 44,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 10,
+    marginTop: 2,
   },
   toolButton: {
-    padding: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
   },
   footerRight: {
     flexDirection: 'row',
@@ -308,8 +345,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
     borderRadius: 999,
+    overflow: 'hidden',
   },
 });

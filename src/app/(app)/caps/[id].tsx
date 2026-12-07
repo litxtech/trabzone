@@ -219,12 +219,9 @@ export default function CapsDetailScreen() {
     }
     haptics.tap();
     postMutations.repost.mutate(data.id, {
-      onSuccess: (created) => {
+      onSuccess: () => {
         haptics.success();
-        Alert.alert('Paylaşıldı', 'Caps kendi akışında yeniden paylaşıldı.', [
-          { text: 'Tamam' },
-          { text: 'Görüntüle', onPress: () => router.push(`/caps/${created.id}` as never) },
-        ]);
+        router.dismissTo('/caps');
       },
       onError: (error) => Alert.alert('Paylaşılamadı', toMessage(error)),
     });
@@ -340,7 +337,7 @@ export default function CapsDetailScreen() {
           {!data.is_mine ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Yeniden paylaş"
+              accessibilityLabel="Caps'ime ekle"
               onPress={repost}
               style={styles.action}
             >

@@ -3,9 +3,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Screen, ScreenHeader, Skeleton } from '@/components/ui';
+import { AppImage, AppText, Screen, ScreenHeader, Skeleton } from '@/components/ui';
 import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 import { useContribOverview, useMyCheckinHistory } from '@/features/explore/hooks/use-explore';
+import { publicMediaUrl } from '@/features/media/media-service';
+import { venueGradient } from '@/features/places/venue-gradient';
 import type {
   CheckinHistoryItem,
   ContribBadge,
@@ -37,6 +39,16 @@ const REASON_LABELS: Record<string, string> = {
   badge_bonus: 'Rozet bonusu',
   manual: 'Puan',
 };
+
+function timeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const minutes = Math.max(0, Math.floor(diff / 60000));
+  if (minutes < 1) return 'şimdi';
+  if (minutes < 60) return `${minutes} dk`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} sa`;
+  return `${Math.floor(hours / 24)} g`;
+}
 
 const REASON_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   suggestion_approved: 'add-circle-outline',
@@ -75,7 +87,14 @@ function CheckinWorldInner() {
     [overview.data?.quests],
   );
   const recentPoints = overview.data?.recent_points ?? [];
-  const items = history.data?.items ?? [];
+  const historyRows = useMemo(() => {
+    const source = history.data?.items ?? [];
+    const rows: (CheckinHistoryItem | null)[][] = [];
+    for (let i = 0; i < source.length; i += 2) {
+      rows.push([source[i] ?? null, source[i + 1] ?? null]);
+    }
+    return rows;
+  }, [history.data?.items]);
 
   return (
     <Screen edges={['top', 'left', 'right', 'bottom']} padded={false}>
@@ -86,8 +105,8 @@ function CheckinWorldInner() {
       />
 
       <FlatList
-        data={tab === 'history' ? items : []}
-        keyExtractor={(item: CheckinHistoryItem) => item.post_id}
+        data={tab === 'history' ? historyRows : []}
+        keyExtractor={(row, index) => row[0]?.post_id ?? `row-${index}`}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
         refreshing={history.isRefetching || overview.isRefetching}
@@ -259,17 +278,26 @@ function CheckinWorldInner() {
             />
           )
         }
-        renderItem={({ item }) => (
-          <HistoryRow
-            item={item}
-            onPress={() => {
-              if (item.place_id) {
-                router.push(`/places/${item.place_id}` as never);
-              } else {
-                router.push(`/post/${item.post_id}` as never);
-              }
-            }}
-          />
+        renderItem={({ item: row }) => (
+          <View style={styles.historyGridRow}>
+            {row.map((cell, cellIndex) =>
+              cell ? (
+                <HistoryTile
+                  key={cell.post_id}
+                  item={cell}
+                  onPress={() => {
+                    if (cell.place_id) {
+                      router.push(`/places/${cell.place_id}` as never);
+                    } else {
+                      router.push(`/post/${cell.post_id}` as never);
+                    }
+                  }}
+                />
+              ) : (
+                <View key={`empty-${cellIndex}`} style={styles.historyTileSlot} />
+              ),
+            )}
+          </View>
         )}
       />
     </Screen>
@@ -424,59 +452,93 @@ function PointRow({ entry }: { entry: ContribPointEntry }) {
   );
 }
 
-function HistoryRow({ item, onPress }: { item: CheckinHistoryItem; onPress: () => void }) {
+/** Geçmiş sekmesindeki 2'şerli pencere: CheckinTile ile aynı canlı dil —
+ * tam-bleed kapak/gradient, üstte BURADA + İlk keşif rozetleri, altta scrim. */
+function HistoryTile({ item, onPress }: { item: CheckinHistoryItem; onPress: () => void }) {
   const { theme } = useTheme();
+  const venue = item.place_name ?? item.place_label ?? 'Konum paylaşımı';
+  const region = [item.district, item.city].filter(Boolean).join(', ');
+  const meta = [region, item.category_name, timeAgo(item.created_at)]
+    .filter(Boolean)
+    .join(' · ');
+  const gradient = venueGradient(venue);
+  const coverUri = item.cover_path ? publicMediaUrl('place-media', item.cover_path) : null;
+
   return (
     <Pressable
       accessibilityRole="button"
-      onPress={onPress}
+      accessibilityLabel={`${venue} check-in'i`}
+      onPress={() => {
+        haptics.tap();
+        onPress();
+      }}
       style={({ pressed }) => [
-        styles.historyRow,
-        {
-          backgroundColor: pressed ? theme.colors.surfaceMuted : theme.colors.surface,
-          borderColor: theme.colors.border,
-        },
+        styles.historyTile,
+        theme.shadows.sm,
+        { opacity: pressed ? 0.9 : 1 },
       ]}
     >
-      <View
-        style={[
-          styles.historyIcon,
-          { backgroundColor: item.is_active ? theme.colors.successSoft : theme.colors.primarySoft },
-        ]}
-      >
-        <Ionicons
-          name={item.is_active ? 'pulse' : 'location-outline'}
-          size={17}
-          color={item.is_active ? theme.colors.success : theme.colors.primaryDeep}
-        />
+      {coverUri ? (
+        <AppImage source={{ uri: coverUri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+      ) : (
+        <LinearGradient
+          colors={[gradient[0], gradient[1]]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        >
+          <Ionicons
+            name="location"
+            size={64}
+            color="rgba(255,255,255,0.16)"
+            style={styles.tileWatermark}
+          />
+        </LinearGradient>
+      )}
+
+      <View style={styles.tileTopRow} pointerEvents="none">
+        {item.is_active ? (
+          <View style={styles.tileLiveBadge}>
+            <Ionicons name="location" size={9} color="#FFFFFF" />
+            <AppText variant="caption" color="#FFFFFF" style={styles.tileBadgeText}>
+              BURADA
+            </AppText>
+          </View>
+        ) : (
+          <View />
+        )}
+        {item.first_at_place ? (
+          <View style={styles.tileFirstChip}>
+            <Ionicons name="sparkles" size={9} color="#FFFFFF" />
+            <AppText variant="caption" color="#FFFFFF" style={styles.tileBadgeText}>
+              İlk keşif
+            </AppText>
+          </View>
+        ) : (
+          <View />
+        )}
       </View>
-      <View style={styles.flex}>
-        <View style={styles.questHead}>
-          <AppText variant="bodyStrong" style={styles.flex} numberOfLines={1}>
-            {item.place_name ?? item.place_label ?? 'Konum paylaşımı'}
-          </AppText>
-          {item.is_active ? (
-            <View style={[styles.activeChip, { backgroundColor: theme.colors.successSoft }]}>
-              <View style={[styles.activeDot, { backgroundColor: theme.colors.success }]} />
-              <AppText variant="caption" color="success">
-                Aktif
-              </AppText>
-            </View>
-          ) : item.first_at_place ? (
-            <View style={[styles.firstChip, { backgroundColor: theme.colors.primarySoft }]}>
-              <Ionicons name="sparkles-outline" size={10} color={theme.colors.primaryDeep} />
-              <AppText variant="caption" color="primaryDeep">
-                İlk keşif
-              </AppText>
-            </View>
-          ) : null}
-        </View>
-        <AppText variant="caption" color="textTertiary" numberOfLines={1}>
-          {[item.district, item.category_name].filter(Boolean).join(' · ') || '—'} ·{' '}
-          {formatRelativeTr(item.created_at)}
+
+      <LinearGradient
+        colors={['rgba(4,8,18,0)', 'rgba(4,8,18,0.55)', 'rgba(4,8,18,0.92)']}
+        locations={[0.3, 0.65, 1]}
+        style={styles.tileScrim}
+        pointerEvents="none"
+      />
+
+      <View style={styles.tileBottom} pointerEvents="none">
+        <AppText variant="label" color="#FFFFFF" numberOfLines={2}>
+          {venue}
         </AppText>
+        {meta ? (
+          <View style={styles.tileMetaRow}>
+            <Ionicons name="location-outline" size={10} color="rgba(255,255,255,0.85)" />
+            <AppText variant="caption" color="rgba(255,255,255,0.85)" numberOfLines={1} style={styles.flex}>
+              {meta}
+            </AppText>
+          </View>
+        ) : null}
       </View>
-      <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
     </Pressable>
   );
 }
@@ -617,38 +679,49 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  historyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderWidth: StyleSheet.hairlineWidth,
+  historyGridRow: { flexDirection: 'row', gap: 10 },
+  historyTileSlot: { flex: 1 },
+  historyTile: {
+    flex: 1,
+    aspectRatio: 0.8,
     borderRadius: 18,
-    padding: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.12)',
+    overflow: 'hidden',
+    backgroundColor: 'rgba(11,16,32,0.4)',
   },
-  historyIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
+  tileWatermark: { position: 'absolute', right: -12, top: '32%' },
+  tileTopRow: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    right: 8,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
   },
-  activeChip: {
+  tileBadgeText: { fontWeight: '700', letterSpacing: 0.5, fontSize: 9 },
+  tileLiveBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    borderRadius: 999,
-    paddingHorizontal: 9,
+    gap: 4,
+    borderRadius: 6,
+    backgroundColor: '#22A06B',
+    paddingHorizontal: 6,
     paddingVertical: 3,
   },
-  activeDot: { width: 6, height: 6, borderRadius: 3 },
-  firstChip: {
+  tileFirstChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
     borderRadius: 999,
-    paddingHorizontal: 8,
+    backgroundColor: 'rgba(65,105,245,0.85)',
+    paddingHorizontal: 7,
     paddingVertical: 3,
   },
+  tileScrim: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '62%' },
+  tileBottom: { position: 'absolute', left: 9, right: 9, bottom: 9, gap: 2 },
+  tileMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   flex: { flex: 1 },
   loader: { marginTop: 30 },
   empty: { alignItems: 'center', gap: 8, paddingTop: 44, paddingHorizontal: 30 },

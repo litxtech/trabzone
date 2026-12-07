@@ -46,12 +46,32 @@ function readJsonBody(req, maxBytes = 64 * 1024) {
 }
 
 function clientIp(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
+  // Cloudflare Worker `x-tz-client-ip` başlığını `cf-connecting-ip`'den üretir;
+  // istemcinin gönderdiği değer Worker'da yeniden yazılır, güvenilirdir.
+  const trusted = req.headers['x-tz-client-ip'];
+  if (typeof trusted === 'string' && trusted.trim()) {
+    return trusted.trim();
   }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return String(forwarded[0]).split(',')[0].trim();
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim()) {
+    return cf.trim();
+  }
+  const vercel = req.headers['x-vercel-forwarded-for'];
+  if (typeof vercel === 'string' && vercel.trim()) {
+    const parts = vercel.split(',');
+    return parts[parts.length - 1].trim();
+  }
+  const real = req.headers['x-real-ip'];
+  if (typeof real === 'string' && real.trim()) {
+    return real.trim();
+  }
+  // X-Forwarded-For zincirinde en sağdaki değer son güvenilir proxy'nin
+  // eklediği gerçek istemci adresidir; soldaki girdiler sahte olabilir.
+  const forwarded = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(forwarded) ? forwarded[forwarded.length - 1] : forwarded;
+  if (typeof raw === 'string' && raw.trim()) {
+    const parts = raw.split(',');
+    return parts[parts.length - 1].trim();
   }
   return req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : 'unknown';
 }

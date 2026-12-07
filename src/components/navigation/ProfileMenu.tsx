@@ -9,7 +9,6 @@ import { DrawerStoreSection } from '@/components/navigation/DrawerStoreSection';
 import { AppText } from '@/components/ui';
 import { useFeature, useFeatureFlags } from '@/features/flags/hooks/use-feature-flags';
 import { useDrawerMenuItems } from '@/features/navigation/drawer-menu';
-import { useIncomingFriendRequestCount } from '@/features/profile/hooks/use-friend-requests';
 import { useRideProfile } from '@/features/ride/hooks/use-ride';
 import { isIdentityVerified } from '@/features/ride/utils/identity';
 import { useAuthStore } from '@/stores/auth-store';
@@ -25,7 +24,6 @@ export function ProfileMenu({ onClose }: { onClose: (href?: string) => void }) {
   const insets = useSafeAreaInsets();
 
   const signOut = useAuthStore((state) => state.signOut);
-  const pendingRequests = useIncomingFriendRequestCount();
   const rideProfile = useRideProfile();
   const identityApproved = isIdentityVerified(rideProfile.data);
   const flags = useFeatureFlags().data;
@@ -77,13 +75,6 @@ export function ProfileMenu({ onClose }: { onClose: (href?: string) => void }) {
           icon="create-outline"
           label="Profili düzenle"
           onPress={() => go('/settings/edit-profile')}
-        />
-        <DrawerDivider />
-        <DrawerRow
-          icon="people-outline"
-          label="Bağlantılar"
-          badge={pendingRequests}
-          onPress={() => go('/settings/friends')}
         />
         <DrawerDivider />
         <DrawerRow

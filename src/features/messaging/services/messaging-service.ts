@@ -109,6 +109,10 @@ export type ChatMessage = {
     sender_first_name?: string | null;
     deleted_at?: string | null;
     has_media?: boolean;
+    /** Yanıt baloncuğu önizlemesi: ilk medyanın tipi ve küçük resim yolu.
+     *  view_once (tek görüntülük) ve silinmiş mesajlarda sunucu hiç göndermez. */
+    media_type?: string | null;
+    thumb_path?: string | null;
   } | null;
   edited_at: string | null;
   deleted_at: string | null;

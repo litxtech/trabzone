@@ -1,5 +1,23 @@
 import Svg, { Line, Path } from 'react-native-svg';
 
+export function StudioMic({ color }: { color: string }) {
+  return (
+    <Svg width={28} height={28} viewBox="0 0 28 28" fill="none">
+      <Path
+        fill={color}
+        fillRule="evenodd"
+        d="M9 7a5 5 0 0 1 10 0v6a5 5 0 0 1-10 0Zm2.5.5v1.4h5V7.5Zm0 3v1.4h5v-1.4Z"
+      />
+      <Path
+        d="M5.8 12.5v.8a8.2 8.2 0 0 0 16.4 0v-.8M14 21.5V25m-3 0h6"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
 /**
  * Lucide `mic` / `mic-off` simgeleri — 24'lük ızgara, 2 çizgi kalınlığı,
  * yuvarlak uçlar. `lucide-react-native` bağımlılığı eklemeden aynı

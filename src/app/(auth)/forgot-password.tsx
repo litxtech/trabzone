@@ -12,16 +12,19 @@ import { AuthScreen } from '@/features/auth/components/AuthScreen';
 import { FormError } from '@/features/auth/components/FormError';
 import { OtpInput } from '@/features/auth/components/OtpInput';
 import { completePostLogin } from '@/features/auth/post-login-prefetch';
-import { emailSchema, passwordSchema } from '@/features/auth/validators';
+import {
+  loginIdentifierSchema,
+  passwordSchema,
+} from '@/features/auth/validators';
 import {
   requestPasswordReset,
   signOut,
   updatePassword,
-  verifyRecoveryOtp,
+  verifyRecoveryCode,
 } from '@/services/supabase/auth';
 import { haptics } from '@/utils/haptics';
 
-const requestSchema = z.object({ email: emailSchema });
+const requestSchema = z.object({ identifier: loginIdentifierSchema });
 type RequestValues = z.infer<typeof requestSchema>;
 
 const resetSchema = z
@@ -41,14 +44,14 @@ export default function ForgotPasswordScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('request');
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [code, setCode] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
 
   const requestForm = useForm<RequestValues>({
     resolver: zodResolver(requestSchema),
-    defaultValues: { email: '' },
+    defaultValues: { identifier: '' },
   });
 
   const resetForm = useForm<ResetValues>({
@@ -59,7 +62,7 @@ export default function ForgotPasswordScreen() {
   const sendCode = requestForm.handleSubmit(async (values) => {
     setFormError(null);
     setWorking(true);
-    const result = await requestPasswordReset(values.email);
+    const result = await requestPasswordReset(values.identifier);
     setWorking(false);
 
     if (!result.ok) {
@@ -67,7 +70,7 @@ export default function ForgotPasswordScreen() {
       return;
     }
     haptics.success();
-    setEmail(values.email);
+    setIdentifier(values.identifier);
     setStep('verify');
   });
 
@@ -79,7 +82,7 @@ export default function ForgotPasswordScreen() {
     setFormError(null);
     setWorking(true);
 
-    const verified = await verifyRecoveryOtp(email, code);
+    const verified = await verifyRecoveryCode(identifier, code);
     if (!verified.ok) {
       setWorking(false);
       setFormError(verified.error.message);
@@ -99,7 +102,7 @@ export default function ForgotPasswordScreen() {
     // geri göndermek yerine giriş sonrası ortak akışla doğrudan feed'e al.
     const outcome = await completePostLogin(queryClient, {
       id: verified.data.user.id,
-      email: verified.data.user.email ?? email,
+      email: verified.data.user.email ?? identifier,
     });
     if (!outcome.ok) {
       await signOut();
@@ -117,7 +120,7 @@ export default function ForgotPasswordScreen() {
     return (
       <AuthScreen
         title="Kodu doğrula"
-        subtitle={`${email} adresine gönderdiğimiz 6 haneli kodu ve yeni şifreni gir.`}
+        subtitle="Hesabına gönderilen 6 haneli kodu ve yeni şifreni gir."
       >
         <FormError message={formError} />
 
@@ -170,23 +173,23 @@ export default function ForgotPasswordScreen() {
   return (
     <AuthScreen
       title="Şifremi unuttum"
-      subtitle="E-posta adresini gir; doğrulama kodu gönderelim."
+      subtitle="E-posta adresini veya kullanıcı adını gir; doğrulama kodu gönderelim."
     >
       <FormError message={formError} />
 
       <View style={styles.form}>
         <Controller
           control={requestForm.control}
-          name="email"
+          name="identifier"
           render={({ field, fieldState }) => (
             <TextField
-              label="E-posta"
-              placeholder="ornek@trabzoneapp.com"
-              keyboardType="email-address"
+              label="E-posta veya kullanıcı adı"
+              placeholder="ornek@trabzoneapp.com veya kullaniciadi"
               autoCapitalize="none"
-              autoComplete="email"
-              textContentType="emailAddress"
-              leftIcon="mail-outline"
+              autoCorrect={false}
+              autoComplete="username"
+              textContentType="username"
+              leftIcon="person-outline"
               value={field.value}
               onChangeText={field.onChange}
               onBlur={field.onBlur}

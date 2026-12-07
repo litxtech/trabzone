@@ -20,12 +20,19 @@ const RATE_MAX_REQUESTS = 30;
 const buckets = new Map();
 
 function clientIp(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
+  const trusted = req.headers['x-tz-client-ip'];
+  if (typeof trusted === 'string' && trusted.trim()) {
+    return trusted.trim();
   }
-  if (Array.isArray(forwarded) && forwarded.length > 0) {
-    return forwarded[0];
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim()) {
+    return cf.trim();
+  }
+  const forwarded = req.headers['x-forwarded-for'];
+  const raw = Array.isArray(forwarded) ? forwarded[forwarded.length - 1] : forwarded;
+  if (typeof raw === 'string' && raw.trim()) {
+    const parts = raw.split(',');
+    return parts[parts.length - 1].trim();
   }
   return req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : 'unknown';
 }

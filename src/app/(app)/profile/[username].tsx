@@ -1,4 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsFocused, useLocalSearchParams } from 'expo-router';
@@ -6,7 +7,6 @@ import { useRouter } from '@/utils/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   StyleSheet,
   View,
@@ -36,6 +36,7 @@ import {
 import { profileShareLink } from '@/features/share/links';
 import { shareContent } from '@/features/share/share-action';
 import { ProfileContentTabs } from '@/features/profile/components/ProfileContentTabs';
+import { onProfilePreviewScroll } from '@/features/media/components/VideoGridPreview';
 import { MutualConnections } from '@/features/profile/components/MutualConnections';
 import { StoryViewer } from '@/features/feed/components/StoryViewer';
 import { useStoriesForUser } from '@/features/feed/hooks/use-stories';
@@ -44,7 +45,6 @@ import { openUrl } from '@/features/in-app-browser/open-url';
 import { useToggleFollow } from '@/features/profile/hooks/use-follow';
 import {
   useCancelFriendRequest,
-  useRemoveFriend,
   useRespondFriendRequest,
   useSendFriendRequest,
 } from '@/features/profile/hooks/use-friend-requests';
@@ -98,7 +98,6 @@ export default function PublicProfileScreen() {
   const sendRequest = useSendFriendRequest();
   const respondRequest = useRespondFriendRequest();
   const cancelRequest = useCancelFriendRequest();
-  const removeFriend = useRemoveFriend();
   const blockUser = useBlockUser();
   const unblockUser = useUnblockUser();
   const startChat = useStartDirectConversation();
@@ -182,30 +181,6 @@ export default function PublicProfileScreen() {
     }, 320);
   };
 
-  const confirmRemoveFriend = () => {
-    if (!profile) {
-      return;
-    }
-    const name =
-      `${profile.first_name ?? ''} ${profile.last_name ?? ''}`.trim() || `@${profile.username}`;
-    Alert.alert(
-      'Bağlantıyı kaldır',
-      `${name} ile olan bağlantı kaldırılsın mı? Birbirinizin bağlantı listelerinden silinirsiniz.`,
-      [
-        { text: 'Vazgeç', style: 'cancel' },
-        {
-          text: 'Kaldır',
-          style: 'destructive',
-          onPress: () =>
-            removeFriend.mutate(profile.id, {
-              onSuccess: () => haptics.success(),
-              onError: (error) => setActionError(error.message),
-            }),
-        },
-      ],
-    );
-  };
-
   const confirmBlock = () => {
     setMenuOpen(false);
     if (!profile) {
@@ -251,7 +226,6 @@ export default function PublicProfileScreen() {
     sendRequest.isPending ||
     respondRequest.isPending ||
     cancelRequest.isPending ||
-    removeFriend.isPending ||
     blockUser.isPending ||
     unblockUser.isPending;
 
@@ -291,6 +265,7 @@ export default function PublicProfileScreen() {
   const tabsBottomAt = useRef(0);
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      onProfilePreviewScroll();
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
       const now = Date.now();
       if (
@@ -472,16 +447,20 @@ export default function PublicProfileScreen() {
                 <Avatar name={fullName} size={92} ring />
               )}
             </View>
-            {profile.follows_me ? (
+            {profile.follows_me || profile.is_friend ? (
               <View
                 style={[
                   styles.followsMeBadge,
                   { backgroundColor: theme.colors.surfaceMuted, borderRadius: theme.radius.pill },
                 ]}
               >
-                <Ionicons name="person-add-outline" size={13} color={theme.colors.textSecondary} />
+                <Ionicons
+                  name={profile.is_friend ? 'people' : 'person-add-outline'}
+                  size={13}
+                  color={theme.colors.textSecondary}
+                />
                 <AppText variant="caption" color="textSecondary">
-                  Seni bağlantılarına ekledi
+                  {profile.is_friend ? 'Bağlantısınız' : 'Seni bağlantılarına ekledi'}
                 </AppText>
               </View>
             ) : null}
@@ -512,7 +491,6 @@ export default function PublicProfileScreen() {
             <AppText variant="body" color="textSecondary">
               @{profile.username}
             </AppText>
-
             {isNewsPublisher ? (
               <View style={[styles.officialBadge, { backgroundColor: theme.colors.primarySoft }]}>
                 <Ionicons name="newspaper" size={12} color={theme.colors.primaryDeep} />
@@ -545,6 +523,16 @@ export default function PublicProfileScreen() {
             <View style={styles.metaRow}>
               {profile.city ? <Meta icon="location-outline" label={profile.city} /> : null}
               <Meta icon="calendar-outline" label={formatJoined(profile.created_at)} />
+              {profile.public_id ? (
+                <Meta
+                  icon="pricetag-outline"
+                  label={profile.public_id}
+                  onPress={() => {
+                    void Clipboard.setStringAsync(profile.public_id as string);
+                    haptics.tap();
+                  }}
+                />
+              ) : null}
             </View>
 
             {profile.website ? (
@@ -669,83 +657,59 @@ export default function PublicProfileScreen() {
               </>
             ) : (
               <>
-                <View style={styles.actions}>
-                  {profile.is_friend ? (
-                    <View style={styles.friendRow}>
-                      <View
-                        style={[styles.friendDot, { backgroundColor: theme.colors.successSoft }]}
-                      >
-                        <Ionicons name="checkmark" size={12} color={theme.colors.success} />
-                      </View>
-                      <AppText variant="label" color="success">
-                        Bağlantısınız
-                      </AppText>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Bağlantıyı kaldır"
-                        disabled={busy}
-                        onPress={confirmRemoveFriend}
-                        hitSlop={8}
-                        style={({ pressed }) => [
-                          styles.removeFriend,
-                          { opacity: pressed || busy ? 0.6 : 1 },
-                        ]}
-                      >
-                        <AppText variant="caption" color="danger">
-                          Kaldır
-                        </AppText>
-                      </Pressable>
-                    </View>
-                  ) : profile.friend_request_out ? (
-                    <Button
-                      label="İstek gönderildi"
-                      variant="outline"
-                      loading={cancelRequest.isPending}
-                      onPress={() =>
-                        cancelRequest.mutate(profile.friend_request_out as string, {
-                          onSuccess: () => haptics.selection(),
-                          onError: (error) => setActionError(error.message),
-                        })
-                      }
-                      style={styles.actionButton}
-                    />
-                  ) : profile.friend_request_in ? (
-                    <Button
-                      label="İsteği kabul et"
-                      variant="primary"
-                      loading={respondRequest.isPending}
-                      leftIcon={<Ionicons name="person-add" size={16} color="#FFFFFF" />}
-                      onPress={() =>
-                        respondRequest.mutate(
-                          { requestId: profile.friend_request_in as string, action: 'accepted' },
-                          {
-                            onSuccess: () => haptics.success(),
+                {!profile.is_friend ? (
+                  <View style={styles.actions}>
+                    {profile.friend_request_out ? (
+                      <Button
+                        label="İstek gönderildi"
+                        variant="outline"
+                        loading={cancelRequest.isPending}
+                        onPress={() =>
+                          cancelRequest.mutate(profile.friend_request_out as string, {
+                            onSuccess: () => haptics.selection(),
                             onError: (error) => setActionError(error.message),
-                          },
-                        )
-                      }
-                      style={styles.actionButton}
-                    />
-                  ) : (
-                    <Button
-                      label="Bağlantı kur"
-                      variant="primary"
-                      loading={sendRequest.isPending}
-                      disabled={!profile.accepts_friend_requests}
-                      leftIcon={<Ionicons name="person-add" size={16} color="#FFFFFF" />}
-                      onPress={() =>
-                        sendRequest.mutate(
-                          { userId: profile.id },
-                          {
-                            onSuccess: () => haptics.success(),
-                            onError: (error) => setActionError(error.message),
-                          },
-                        )
-                      }
-                      style={styles.actionButton}
-                    />
-                  )}
-                </View>
+                          })
+                        }
+                        style={styles.actionButton}
+                      />
+                    ) : profile.friend_request_in ? (
+                      <Button
+                        label="İsteği kabul et"
+                        variant="primary"
+                        loading={respondRequest.isPending}
+                        leftIcon={<Ionicons name="person-add" size={16} color="#FFFFFF" />}
+                        onPress={() =>
+                          respondRequest.mutate(
+                            { requestId: profile.friend_request_in as string, action: 'accepted' },
+                            {
+                              onSuccess: () => haptics.success(),
+                              onError: (error) => setActionError(error.message),
+                            },
+                          )
+                        }
+                        style={styles.actionButton}
+                      />
+                    ) : (
+                      <Button
+                        label="Bağlantı kur"
+                        variant="primary"
+                        loading={sendRequest.isPending}
+                        disabled={!profile.accepts_friend_requests}
+                        leftIcon={<Ionicons name="person-add" size={16} color="#FFFFFF" />}
+                        onPress={() =>
+                          sendRequest.mutate(
+                            { userId: profile.id },
+                            {
+                              onSuccess: () => haptics.success(),
+                              onError: (error) => setActionError(error.message),
+                            },
+                          )
+                        }
+                        style={styles.actionButton}
+                      />
+                    )}
+                  </View>
+                ) : null}
 
                 <Button
                   label="Mesaj gönder"
@@ -969,19 +933,29 @@ function Stat({ value, label, onPress }: { value: number; label: string; onPress
 function Meta({
   icon,
   label,
+  onPress,
 }: {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
+  onPress?: () => void;
 }) {
   const { theme } = useTheme();
-  return (
-    <View style={styles.meta}>
+  const body = (
+    <>
       <Ionicons name={icon} size={14} color={theme.colors.textTertiary} />
       <AppText variant="caption" color="textSecondary">
         {label}
       </AppText>
-    </View>
+    </>
   );
+  if (onPress) {
+    return (
+      <Pressable style={styles.meta} onPress={onPress} accessibilityRole="button">
+        {body}
+      </Pressable>
+    );
+  }
+  return <View style={styles.meta}>{body}</View>;
 }
 
 function formatJoined(iso: string): string {
@@ -1080,25 +1054,6 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 10, marginTop: 16 },
   actionButton: { flex: 1 },
   messageButton: { marginTop: 10 },
-  friendRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 4,
-  },
-  friendDot: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  removeFriend: {
-    marginLeft: 'auto',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
   selfButton: { marginTop: 16 },
   requestNote: { marginTop: 6 },
   rejectLink: { alignSelf: 'center', paddingVertical: 8 },

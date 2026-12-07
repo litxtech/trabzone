@@ -59,6 +59,21 @@ export function TaggedText({ body, linkColor, children, ...rest }: Props) {
             </Text>
           );
         }
+        if (segment.kind === 'public_id') {
+          return (
+            <Text
+              key={`p-${index}`}
+              accessibilityRole="link"
+              onPress={() => {
+                haptics.tap();
+                router.push(`/profile/${segment.publicId}` as never);
+              }}
+              style={{ color: accent, fontWeight: '600' }}
+            >
+              {segment.text}
+            </Text>
+          );
+        }
         return <Text key={`t-${index}`}>{segment.text}</Text>;
       })}
       {children}

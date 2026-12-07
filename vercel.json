@@ -24,6 +24,11 @@
       "memory": 512,
       "maxDuration": 10
     },
+    "api/social.js": {
+      "includeFiles": "dist/index.html",
+      "memory": 1024,
+      "maxDuration": 15
+    },
     "api/live-news.js": {
       "includeFiles": "dist/index.html",
       "memory": 1024,
@@ -104,6 +109,7 @@
     { "source": "/artvin/haberler", "destination": "/api/news?city=artvin" },
     { "source": "/gumushane/haberler", "destination": "/api/news?city=gumushane" },
     { "source": "/sitemap-pharmacy.xml", "destination": "/api/sitemap?type=pharmacy" },
+    { "source": "/sitemap-social.xml", "destination": "/api/sitemap?type=social" },
 
     { "source": "/eczaneler/harita", "destination": "/index.html" },
     { "source": "/nobetci-eczaneler/:district", "destination": "/api/pharmacy?view=duty&district=:district" },
@@ -145,6 +151,9 @@
     { "source": "/gumushane/:p1/:p2", "destination": "/api/hub?city=gumushane&p1=:p1&p2=:p2" },
     { "source": "/gumushane/:p1", "destination": "/api/hub?city=gumushane&p1=:p1" },
     { "source": "/gumushane", "destination": "/api/hub?city=gumushane" },
+
+    { "source": "/post/:id", "destination": "/api/social?kind=post&id=:id" },
+    { "source": "/reel/:id", "destination": "/api/social?kind=reel&id=:id" },
 
     { "source": "/marketplace/real-estate/create", "destination": "/index.html" },
     { "source": "/marketplace/real-estate/my-listings", "destination": "/index.html" },

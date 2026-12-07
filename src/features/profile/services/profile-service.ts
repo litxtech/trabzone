@@ -9,11 +9,21 @@ import { fail, ok, type Result } from '@/utils/result';
 export type ProfileLink = {
   title: string;
   url: string;
-  platform: 'instagram' | 'x' | 'youtube' | 'tiktok' | 'linkedin' | 'github' | 'web' | null;
+  platform:
+    | 'instagram'
+    | 'x'
+    | 'youtube'
+    | 'tiktok'
+    | 'linkedin'
+    | 'github'
+    | 'whatsapp'
+    | 'web'
+    | null;
 };
 
 export type Profile = {
   id: string;
+  public_id: string;
   username: string;
   first_name: string;
   last_name: string;
@@ -45,7 +55,7 @@ export type Profile = {
 };
 
 const PROFILE_COLUMNS =
-  'id, username, first_name, last_name, bio, city, district, website, links, avatar_path, cover_path, is_verified, is_founder_member, founder_number, founder_joined_at, onboarding_completed, account_status, followers_count, following_count, posts_count, created_at';
+  'id, public_id, username, first_name, last_name, bio, city, district, website, links, avatar_path, cover_path, is_verified, is_founder_member, founder_number, founder_joined_at, onboarding_completed, account_status, followers_count, following_count, posts_count, created_at';
 
 const mapProfileError = (error: PostgrestError): AppError => {
   switch (error.message) {
@@ -284,7 +294,7 @@ const mapUpdateError = (error: PostgrestError): AppError => {
   switch (error.code) {
     case '23514':
       if (error.message.includes('bio_length')) {
-        return appError('invalid_input', 'Biyografi en fazla 300 karakter olabilir.');
+        return appError('invalid_input', 'Biyografi en fazla 200 karakter olabilir.');
       }
       if (error.message.includes('website_format')) {
         return appError('invalid_input', 'Web sitesi http:// veya https:// ile başlamalı.');

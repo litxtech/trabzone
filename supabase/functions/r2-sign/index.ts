@@ -39,6 +39,7 @@ const ALLOWED_BUCKETS = [
   'sipsak',
   'splash-media',
   'caps',
+  'announcement-media',
 ];
 /** Public özel alan adından sunulmayan, yalnızca imzalı okunan kovalar. */
 const PRIVATE_BUCKETS = ['message-media'];
@@ -46,6 +47,7 @@ const PRIVATE_BUCKETS = ['message-media'];
 const PERMISSION_BUCKETS: Record<string, string> = {
   'ad-media': 'ads.manage',
   'splash-media': 'settings.manage',
+  'announcement-media': 'announce.manage',
 };
 // Görseller ve videolar aynı bucket'a gider; uzantı listesi medya türlerinin
 // tamamını kapsamak zorunda, aksi halde görsel yüklemeleri `invalid_key` döner.

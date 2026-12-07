@@ -1,9 +1,7 @@
 import { useEvent } from 'expo';
-import { useIsFocused } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
-  AppState,
   Dimensions,
   StyleSheet,
   View,
@@ -12,6 +10,7 @@ import {
 } from 'react-native';
 
 import { perf } from '@/perf';
+import { useScreenActive } from '@/hooks/use-screen-active';
 
 /** Hücre önizlemesi: oynatma gerçekten başladıktan sonra bu kadar sürer;
     sonra oynatıcı sökülüp kapak karesine dönülür (TikTok tarzı kısa canlılık). */
@@ -21,8 +20,6 @@ const MAX_ACTIVE = 2;
 /** Otomatik önizleme toplam kota: ızgarada yalnızca ilk iki video oynar,
     kalan hücreler kapak karesiyle kalır. Ekran kapanınca sayaç sıfırlanır. */
 const MAX_TOTAL_PREVIEWS = 2;
-/** Görünürlük tarama aralığı; kaydırınca görünen yeni hücreler sırayla ısınır. */
-const SCAN_MS = 800;
 /** Oynatıcı kuruldu ama kaynak hiç açılmadıysa slot sonsuza kilitli kalmasın. */
 const MAX_HOLD_MS = 9000;
 
@@ -39,14 +36,18 @@ let active = 0;
 let grantedTotal = 0;
 let scanTimer: ReturnType<typeof setTimeout> | null = null;
 
-function scheduleScan(delay = SCAN_MS) {
-  if (scanTimer) {
+function scheduleScan(delay: number) {
+  if (scanTimer || !entries.size || active >= MAX_ACTIVE || grantedTotal >= MAX_TOTAL_PREVIEWS) {
     return;
   }
   scanTimer = setTimeout(() => {
     scanTimer = null;
     void scan();
   }, delay);
+}
+
+export function onProfilePreviewScroll() {
+  scheduleScan(180);
 }
 
 /**
@@ -57,11 +58,6 @@ function scheduleScan(delay = SCAN_MS) {
  */
 async function scan() {
   if (entries.size === 0 || active >= MAX_ACTIVE || grantedTotal >= MAX_TOTAL_PREVIEWS) {
-    // Kota dolunca taramayı durdur: kalan hücreler zaten önizlenmeyecek,
-    // boşa ölçüm yapmaya gerek yok.
-    if (entries.size > 0 && grantedTotal < MAX_TOTAL_PREVIEWS) {
-      scheduleScan();
-    }
     return;
   }
   const windowHeight = Dimensions.get('window').height;
@@ -89,9 +85,6 @@ async function scan() {
       grantedTotal += 1;
       entry.grant();
     }
-  }
-  if (entries.size > 0 && grantedTotal < MAX_TOTAL_PREVIEWS) {
-    scheduleScan();
   }
 }
 
@@ -144,7 +137,7 @@ export function VideoGridPreview({
   style?: StyleProp<ViewStyle>;
 }) {
   const hostRef = useRef<ComponentRef<typeof View>>(null);
-  const focused = useIsFocused();
+  const focused = useScreenActive();
   const [granted, setGranted] = useState(false);
   const holdsSlot = useRef(false);
 
@@ -247,15 +240,6 @@ function PreviewPlayer({ uri, onDone }: { uri: string; onDone: () => void }) {
   useEffect(() => {
     const timer = setTimeout(finish, MAX_HOLD_MS);
     return () => clearTimeout(timer);
-  }, [finish]);
-
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (next) => {
-      if (next !== 'active') {
-        finish();
-      }
-    });
-    return () => sub.remove();
   }, [finish]);
 
   // Sökülme = önizleme sonu: finish idempotent, slotu iade eder.

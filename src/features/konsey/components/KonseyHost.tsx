@@ -41,7 +41,15 @@ export function KonseyHost() {
   // ve WebRTC köprüsü ilk "Katıl"/basış beklemeden yüklenir; kısa gecikme
   // ilk çizimi rakipsiz bırakır. Kalıcı üyelik satırı duruyorsa ses
   // oturumu da aynı turda sessizce geri kurulur (bildirim göstermez).
+  // Development build'de LiveKit/WebRTC zinciri (livekit-client,
+  // @livekit/react-native, react-native-webrtc) Metro dev bundle'ında
+  // senkron evaluate edilir; açılışta ısıtmak cold start'ı çok yavaşlatır.
+  // Dev'de ilk Konsey etkileşimine bırakılır, üyelik geri kurulumu da
+  // basış/ekran akışında tembel olarak yapılır.
   useEffect(() => {
+    if (__DEV__) {
+      return;
+    }
     const timer = setTimeout(() => {
       warmKonseyAudio();
       void resumeKonseyIfMember();

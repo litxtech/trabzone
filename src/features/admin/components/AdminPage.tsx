@@ -41,7 +41,7 @@ export function AdminPage({
   const compact = width < 720;
   const router = useRouter();
   const canBack = !['/admin', '/admin/'].includes(
-    typeof window !== 'undefined' ? window.location.pathname : '',
+    typeof window !== 'undefined' && window.location ? window.location.pathname : '',
   );
 
   const content = (

@@ -124,7 +124,7 @@ export const DiscoverPersonCard = memo(function DiscoverPersonCard({
               color={following ? 'textSecondary' : 'onPrimary'}
               style={styles.followButtonText}
             >
-              {following ? 'Bağlantı' : 'Bağlan'}
+              {following ? 'Bağlantı' : 'Bağlantı kur'}
             </AppText>
           </Pressable>
           <Pressable

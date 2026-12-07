@@ -1054,6 +1054,8 @@ export type CheckinHistoryItem = {
   place_label: string | null;
   place_name: string | null;
   district: string | null;
+  city: string | null;
+  cover_path: string | null;
   category_slug: string | null;
   category_name: string | null;
   items: string[];

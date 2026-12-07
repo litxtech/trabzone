@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,10 +9,13 @@ import { haptics } from '@/utils/haptics';
 
 import type { ProfileLink } from '../services/profile-service';
 import {
+  formatWhatsAppNumber,
   normalizeLinkUrl,
+  normalizeWhatsAppNumber,
   PROFILE_LINK_TITLE_LIMIT,
   PROFILE_LINK_URL_LIMIT,
   PROFILE_PLATFORMS,
+  whatsAppDigitsFromUrl,
   type ProfileLinkPlatform,
 } from '../utils/profile-links';
 
@@ -40,30 +43,57 @@ export function LinkEditorSheet({
 
   const [title, setTitle] = useState('');
   const [url, setUrl] = useState('');
+  const [phone, setPhone] = useState('');
   const [platform, setPlatform] = useState<ProfileLinkPlatform | null>(null);
-  const [errors, setErrors] = useState<{ title?: string; url?: string }>({});
+  const [errors, setErrors] = useState<{ title?: string; url?: string; phone?: string }>({});
 
-  useEffect(() => {
-    if (!visible) {
-      return;
+  // Modal her açılışta formu sıfırlar — effect yerine render sırasında
+  // prop değişimine bağlı state düzeltmesi (react.dev "adjusting state").
+  const [prevVisible, setPrevVisible] = useState(visible);
+  const [prevLink, setPrevLink] = useState(link);
+  if (visible !== prevVisible || link !== prevLink) {
+    setPrevVisible(visible);
+    setPrevLink(link);
+    if (visible) {
+      setTitle(link?.title ?? '');
+      setUrl(link?.url ?? '');
+      setPhone(whatsAppDigitsFromUrl(link?.url ?? '') ?? '');
+      setPlatform(link?.platform ?? null);
+      setErrors({});
     }
-    setTitle(link?.title ?? '');
-    setUrl(link?.url ?? '');
-    setPlatform(link?.platform ?? null);
-    setErrors({});
-  }, [visible, link]);
+  }
 
   const isEdit = link !== null;
+  const isWhatsApp = platform === 'whatsapp';
+  const waDigits = isWhatsApp ? normalizeWhatsAppNumber(phone) : null;
+
+  const selectPlatform = (key: ProfileLinkPlatform) => {
+    haptics.selection();
+    const next = platform === key ? null : key;
+    setPlatform(next);
+    if (next === 'whatsapp' && !title.trim()) {
+      setTitle('WhatsApp');
+    }
+  };
 
   const submit = () => {
     const nextTitle = title.trim();
-    const nextUrl = normalizeLinkUrl(url);
-    const nextErrors: { title?: string; url?: string } = {};
+    const nextErrors: { title?: string; url?: string; phone?: string } = {};
     if (nextTitle.length < 1 || nextTitle.length > PROFILE_LINK_TITLE_LIMIT) {
       nextErrors.title = `Başlık 1-${PROFILE_LINK_TITLE_LIMIT} karakter olmalı.`;
     }
-    if (!/^https?:\/\/[^\s]+\.[^\s]+/.test(nextUrl) || nextUrl.length > PROFILE_LINK_URL_LIMIT) {
-      nextErrors.url = 'Geçerli bir https:// adresi gir.';
+    let nextUrl = '';
+    if (isWhatsApp) {
+      if (!waDigits) {
+        nextErrors.phone = 'Geçerli bir telefon numarası gir (ülke koduyla veya 05xx…).';
+      } else {
+        nextUrl = `https://wa.me/${waDigits}`;
+      }
+    } else {
+      nextUrl = normalizeLinkUrl(url);
+      if (!/^https?:\/\/[^\s]+\.[^\s]+/.test(nextUrl) || nextUrl.length > PROFILE_LINK_URL_LIMIT) {
+        nextErrors.url = 'Geçerli bir https:// adresi gir.';
+      }
     }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
@@ -128,10 +158,7 @@ export function LinkEditorSheet({
                     accessibilityRole="button"
                     accessibilityLabel={item.label}
                     accessibilityState={{ selected: active }}
-                    onPress={() => {
-                      haptics.selection();
-                      setPlatform(active ? null : item.key);
-                    }}
+                    onPress={() => selectPlatform(item.key)}
                     style={[
                       styles.platformChip,
                       {
@@ -169,18 +196,52 @@ export function LinkEditorSheet({
               maxLength={PROFILE_LINK_TITLE_LIMIT + 10}
               leftIcon="text-outline"
             />
-            <TextField
-              label="Bağlantı"
-              value={url}
-              onChangeText={setUrl}
-              error={errors.url}
-              placeholder="https://ornek.com"
-              keyboardType="url"
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={PROFILE_LINK_URL_LIMIT + 10}
-              leftIcon="link-outline"
-            />
+            {isWhatsApp ? (
+              <>
+                <TextField
+                  label="WhatsApp numarası"
+                  value={phone}
+                  onChangeText={setPhone}
+                  error={errors.phone}
+                  placeholder="+90 555 123 45 67 veya 0555 123 45 67"
+                  keyboardType="phone-pad"
+                  autoCorrect={false}
+                  maxLength={25}
+                  leftIcon="logo-whatsapp"
+                />
+                {phone.trim().length > 0 ? (
+                  <View style={styles.waPreview}>
+                    <Ionicons
+                      name="logo-whatsapp"
+                      size={14}
+                      color={waDigits ? '#25D366' : theme.colors.textTertiary}
+                    />
+                    <AppText
+                      variant="caption"
+                      color={waDigits ? 'textSecondary' : 'danger'}
+                      style={styles.waPreviewText}
+                    >
+                      {waDigits
+                        ? `wa.me/${waDigits} → ${formatWhatsAppNumber(waDigits)}`
+                        : 'Numara tanınmadı — ülke kodunu ekleyin (örn. +90…).'}
+                    </AppText>
+                  </View>
+                ) : null}
+              </>
+            ) : (
+              <TextField
+                label="Bağlantı"
+                value={url}
+                onChangeText={setUrl}
+                error={errors.url}
+                placeholder="https://ornek.com"
+                keyboardType="url"
+                autoCapitalize="none"
+                autoCorrect={false}
+                maxLength={PROFILE_LINK_URL_LIMIT + 10}
+                leftIcon="link-outline"
+              />
+            )}
 
             {isEdit && onDelete ? (
               <Pressable
@@ -250,6 +311,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   platformLabel: { fontWeight: '600' },
+  waPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: -8,
+    marginBottom: 12,
+  },
+  waPreviewText: { flexShrink: 1 },
   actions: { flexDirection: 'row', gap: 8, marginTop: 16 },
   flex: { flex: 1 },
   deleteRow: {

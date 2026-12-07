@@ -38,7 +38,6 @@ import { newsCategoryPalette } from '@/features/news/category-theme';
 import { prefetchNewsDetail } from '@/features/news/prefetch';
 import { useUserReels } from '@/features/reels/hooks/use-reels';
 import { useMyTrips } from '@/features/ride/hooks/use-ride';
-import { openInAppShare } from '@/features/share/in-app/share-store';
 import type { RideReservation } from '@/features/ride/types';
 import { formatDateTime, formatMoney } from '@/features/ride/utils/format';
 import { reelUrl, type Reel } from '@/features/reels/services/reels-service';
@@ -275,7 +274,9 @@ export function ProfileContentTabs({
   }, [bottomSignal, activeTab, moreCheckins, fetchingCheckins, fetchNextPage]);
   // Check-in pencereleri: raydaki dikey pencere dilinin kısaltılmış
   // oranı (0.8), iki sütunlu ızgara — satır başına iki küçük pencere.
-  const checkinCellWidth = Math.max(96, Math.floor((grid.width - 10) / 2));
+  // checkinGrid'in 16'ar px yatay padding'i ve 10 px gap'i düşülür;
+  // aksi halde ikinci hücre taşar ve alt satıra düşer (tek sütun görünür).
+  const checkinCellWidth = Math.max(96, Math.floor((grid.width - 32 - 10) / 2));
   const checkinCellHeight = Math.round(checkinCellWidth / 0.8);
   const removeFriend = useRemoveFriend();
   const favorite = useToggleFavorite();
@@ -780,10 +781,10 @@ export function ProfileContentTabs({
             <Pressable
               key={caps.id}
               accessibilityRole="button"
-              accessibilityLabel="Caps’i sohbete gönder"
+              accessibilityLabel="Caps detayı"
               onPress={() => {
                 haptics.tap();
-                openInAppShare({ kind: 'caps', caps });
+                router.push(`/caps/${caps.id}` as never);
               }}
               style={({ pressed }) => [
                 styles.reelCell,
@@ -1032,7 +1033,7 @@ export function ProfileContentTabs({
           </View>
         ) : (
           <View style={styles.friendList}>
-            {(friends.data?.items ?? []).map((friend) => {
+            {(friends.data?.items ?? []).map((friend, index, all) => {
               const displayName =
                 [friend.first_name, friend.last_name].filter(Boolean).join(' ').trim() ||
                 (friend.username ? `@${friend.username}` : 'Kullanıcı');
@@ -1050,9 +1051,10 @@ export function ProfileContentTabs({
                   style={({ pressed }) => [
                     styles.friendRow,
                     {
-                      backgroundColor: theme.colors.surface,
-                      borderColor: theme.colors.border,
-                      opacity: pressed ? 0.85 : 1,
+                      backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent',
+                      borderBottomWidth:
+                        index === all.length - 1 ? 0 : StyleSheet.hairlineWidth,
+                      borderBottomColor: theme.colors.divider,
                     },
                   ]}
                 >
@@ -1103,8 +1105,8 @@ export function ProfileContentTabs({
                       style={({ pressed }) => [
                         styles.friendRemove,
                         {
-                          borderColor: theme.colors.danger,
-                          opacity: pressed || removeFriend.isPending ? 0.6 : 1,
+                          backgroundColor: theme.colors.dangerSoft,
+                          opacity: pressed || removeFriend.isPending ? 0.7 : 1,
                         },
                       ]}
                     >
@@ -1113,7 +1115,7 @@ export function ProfileContentTabs({
                       </AppText>
                     </Pressable>
                   ) : friend.relation_to_me === 'friend' && !isOwner ? (
-                    <View style={[styles.friendTag, { backgroundColor: theme.colors.successSoft }]}>
+                    <View style={[styles.friendTag, { backgroundColor: theme.colors.surfaceMuted }]}>
                       <AppText variant="caption" color="success">
                         Bağlantı
                       </AppText>
@@ -1329,7 +1331,7 @@ export function ProfileContentTabs({
 
 const styles = StyleSheet.create({
   wrapper: { marginTop: 20 },
-  friendList: { marginTop: 12, gap: 8 },
+  friendList: { marginTop: 12 },
   checkinGrid: {
     marginTop: 12,
     flexDirection: 'row',
@@ -1342,17 +1344,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 14,
-    padding: 10,
+    paddingVertical: 10,
   },
   friendText: { flex: 1, gap: 1 },
   friendNameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   friendRemove: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
-    borderWidth: 1,
+    minHeight: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   friendTag: {
     flexDirection: 'row',

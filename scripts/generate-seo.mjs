@@ -941,6 +941,10 @@ function sitemapIndex() {
     <lastmod>${TODAY}</lastmod>
   </sitemap>
   <sitemap>
+    <loc>${SITE}/sitemap-social.xml</loc>
+    <lastmod>${TODAY}</lastmod>
+  </sitemap>
+  <sitemap>
     <loc>${SITE}/sitemap-sports.xml</loc>
     <lastmod>${TODAY}</lastmod>
   </sitemap>

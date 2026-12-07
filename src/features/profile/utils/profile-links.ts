@@ -14,6 +14,7 @@ export type ProfileLinkPlatform =
   | 'tiktok'
   | 'linkedin'
   | 'github'
+  | 'whatsapp'
   | 'web';
 
 export type PlatformMeta = {
@@ -30,16 +31,18 @@ export const PROFILE_PLATFORMS: PlatformMeta[] = [
   { key: 'tiktok', label: 'TikTok', icon: 'musical-notes', color: '#010101' },
   { key: 'linkedin', label: 'LinkedIn', icon: 'logo-linkedin', color: '#0A66C2' },
   { key: 'github', label: 'GitHub', icon: 'logo-github', color: '#181717' },
+  { key: 'whatsapp', label: 'WhatsApp', icon: 'logo-whatsapp', color: '#25D366' },
   { key: 'web', label: 'Web', icon: 'globe-outline', color: '#5B7CFA' },
 ];
 
-const DOMAIN_MATCHERS: Array<[RegExp, ProfileLinkPlatform]> = [
+const DOMAIN_MATCHERS: [RegExp, ProfileLinkPlatform][] = [
   [/instagram\.com/i, 'instagram'],
   [/(^|\.)x\.com$|twitter\.com/i, 'x'],
   [/youtube\.com|youtu\.be/i, 'youtube'],
   [/tiktok\.com/i, 'tiktok'],
   [/linkedin\.com/i, 'linkedin'],
   [/github\.com/i, 'github'],
+  [/(^|\.)wa\.me$|(^|\.)whatsapp\.com$/i, 'whatsapp'],
 ];
 
 /** Kullanıcının seçtiği platform; yoksa URL alan adından tahmin edilir. */
@@ -77,6 +80,46 @@ export function normalizeLinkUrl(raw: string): string {
     return '';
   }
   return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+/**
+ * WhatsApp numarasını wa.me biçimine normalize eder; geçerliyse yalnızca
+ * rakamlardan oluşan uluslararası numarayı döndürür.
+ *
+ * Kabul edilen girişler:
+ * - Uluslararası: +90…, 0090…, ya da ülke koduyla başlayan ham rakamlar
+ * - Türkiye yerel: 05xx xxx xx xx (11 hane) veya 5xx xxx xx xx (10 hane)
+ *   → otomatik olarak 90 ülke kodu eklenir
+ * - Diğer ülkelerin yerel biçimleri ülke kodsuz çözülemediğinden
+ *   kullanıcıdan ülke kodlu girmesi beklenir; rakam dizisi olduğu gibi
+ *   uluslararası kabul edilir (E.164: 8-15 hane).
+ */
+export function normalizeWhatsAppNumber(raw: string): string | null {
+  const digits = raw.replace(/[^\d]/g, '');
+  if (!digits) {
+    return null;
+  }
+  let normalized = digits.startsWith('00') ? digits.slice(2) : digits;
+  if (normalized.startsWith('0') && normalized.length === 11) {
+    normalized = `90${normalized.slice(1)}`;
+  } else if (normalized.length === 10 && normalized.startsWith('5')) {
+    normalized = `90${normalized}`;
+  }
+  if (normalized.length < 8 || normalized.length > 15) {
+    return null;
+  }
+  return normalized;
+}
+
+/** wa.me bağlantısından numara rakamlarını geri çıkarır (düzenleme için). */
+export function whatsAppDigitsFromUrl(url: string): string | null {
+  const match = /^https?:\/\/(?:www\.)?wa\.me\/(\d{8,15})\/?(?:[?#].*)?$/i.exec(url.trim());
+  return match ? (match[1] ?? null) : null;
+}
+
+/** Numara önizlemesi: "+90 555 123 45 67" gibi okunabilir gösterim. */
+export function formatWhatsAppNumber(digits: string): string {
+  return `+${digits}`;
 }
 
 export function sanitizeProfileLinks(input: unknown): ProfileLink[] {

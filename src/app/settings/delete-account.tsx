@@ -20,7 +20,7 @@ import { haptics } from '@/utils/haptics';
  *
  * Akis: medya dosyalari Storage API ile silinir -> sunucu hesabi kalici olarak
  * siler -> makbuz (referans kodu) gosterilir -> oturum kapatilir.
- * Sunucu; sifre hatasi, kalan medya veya son yonetici durumunda silmeyi
+ * Sunucu; onay hatasi, kalan medya veya son yonetici durumunda silmeyi
  * reddeder ve hicbir veri kaldirilmaz.
  */
 const REASONS = [
@@ -58,7 +58,6 @@ export default function DeleteAccountScreen() {
   const { data: status } = useDeletionStatus();
 
   const [confirm, setConfirm] = useState('');
-  const [password, setPassword] = useState('');
   const [reason, setReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<DeletionReceipt | null>(null);
@@ -83,7 +82,7 @@ export default function DeleteAccountScreen() {
   const run = () => {
     setError(null);
     deleteAccount.mutate(
-      { confirm: confirm.trim(), password: password || null, reason },
+      { confirm: confirm.trim(), reason },
       {
         onSuccess: (data) => {
           haptics.success();
@@ -281,18 +280,6 @@ export default function DeleteAccountScreen() {
 
       <View style={styles.section}>
         <AppText variant="h3">Onayla</AppText>
-        <TextField
-          label="Şifren"
-          hint="Google/Apple ile giriş yaptıysan bu alanı boş bırakabilirsin."
-          placeholder="Hesap şifren"
-          secure
-          value={password}
-          onChangeText={setPassword}
-          autoCapitalize="none"
-          autoComplete="current-password"
-          editable={!pending}
-          leftIcon="lock-closed-outline"
-        />
         <TextField
           label="Onay için kullanıcı adını yaz"
           hint={username ? `Yazman gereken: ${username}` : undefined}

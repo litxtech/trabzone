@@ -9,7 +9,6 @@ import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { HelpEmptyState } from '@/features/help/components/HelpBits';
 import { HelpRequestCard } from '@/features/help/components/HelpRequestCard';
 import { HELP_CATEGORIES, TRABZON_DISTRICTS } from '@/features/help/constants';
-import { HELP_DEMO_REQUESTS } from '@/features/help/demo';
 import { useHelpDiscover } from '@/features/help/hooks/use-help';
 import type { HelpCategory, HelpRequest } from '@/features/help/types';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -27,17 +26,6 @@ export default function HelpDiscoverScreen() {
     () => (query.data?.pages ?? []).flatMap((page) => page.items),
     [query.data],
   );
-  // Geliştirme önizlemesi: tasarım kontrolü için örnek çağrılar gerçek
-  // listenin arkasına eklenir; filtreler örneklerde de çalışır.
-  const display = useMemo(() => {
-    if (!__DEV__) {
-      return items;
-    }
-    const demos = HELP_DEMO_REQUESTS.filter(
-      (r) => (!category || r.category === category) && (!district || r.district === district),
-    );
-    return [...items, ...demos];
-  }, [items, category, district]);
 
   const openRequest = (request: HelpRequest, offer = false) => {
     haptics.tap();
@@ -126,14 +114,14 @@ export default function HelpDiscoverScreen() {
           </Pressable>
           {!query.isLoading ? (
             <AppText variant="caption" color="textTertiary">
-              {display.length > 0 ? `${display.length} açık çağrı` : 'Açık çağrı yok'}
+              {items.length > 0 ? `${items.length} açık çağrı` : 'Açık çağrı yok'}
             </AppText>
           ) : null}
         </View>
       </View>
 
       <FlatList
-        data={display}
+        data={items}
         keyExtractor={(item) => item.id}
         numColumns={2}
         columnWrapperStyle={styles.columns}
@@ -175,7 +163,7 @@ export default function HelpDiscoverScreen() {
         ListFooterComponent={
           query.isFetchingNextPage ? (
             <Skeleton height={90} radius={18} />
-          ) : display.length > 0 ? (
+          ) : items.length > 0 ? (
             <AppText variant="caption" color="textTertiary" align="center">
               Haritada yalnızca paylaşım izni verilen yaklaşık konumlar gösterilir.
             </AppText>
@@ -246,4 +234,3 @@ const styles = StyleSheet.create({
     padding: 14,
   },
 });
-

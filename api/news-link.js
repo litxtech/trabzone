@@ -29,6 +29,30 @@ function fallbackRedirect(res) {
   res.end();
 }
 
+/** Postgres jsonb metin kaçışlarını (\uXXXX, \\) geri çözer. */
+function decodeJsonEscapes(value) {
+  if (typeof value !== 'string' || value.indexOf('\\') === -1) {
+    return value;
+  }
+  try {
+    return JSON.parse(`"${value.replace(/"/g, '\\"')}"`);
+  } catch {
+    return value;
+  }
+}
+
+function sameLinkTarget(candidate, dest) {
+  if (
+    candidate.protocol !== 'https:' &&
+    candidate.protocol !== 'http:'
+  ) {
+    return false;
+  }
+  return (
+    candidate.origin === dest.origin && candidate.pathname === dest.pathname
+  );
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.statusCode = 405;
@@ -54,6 +78,29 @@ module.exports = async function handler(req, res) {
     return;
   }
   if (dest.protocol !== 'https:' && dest.protocol !== 'http:') {
+    fallbackRedirect(res);
+    return;
+  }
+
+  // Açık yönlendirme koruması: `u` yalnızca bu posta kayıtlı kaynak
+  // adreslerinden biriyle eşleşiyorsa kabul edilir.
+  let allowed = false;
+  try {
+    const sources = await rpc('news_link_sources', { p_post_id: postId });
+    const list = Array.isArray(sources) ? sources : [];
+    allowed = list.some((raw) => {
+      const text = decodeJsonEscapes(String(raw)).replace(/[)\].,;:!?'"]+$/, '');
+      try {
+        const candidate = new URL(text);
+        return sameLinkTarget(candidate, dest);
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    allowed = false;
+  }
+  if (!allowed) {
     fallbackRedirect(res);
     return;
   }

@@ -39,8 +39,6 @@ let joining = false;
 /** Parmak basılı kaldığı sürece 'queued' söz hakkı için yeniden deneme kancası. */
 let floorRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let wantFloor = false;
-/** Basış anı: çok kısa dokunuşlarda sözün anında sönmemesi için asgari süre. */
-let pressAt = 0;
 /** Devam eden acquire çağrısı: bırakış yarışında sözün yetim kalmasını önler. */
 let acquireInFlight = false;
 /** Kullanıcı ayrılmadan önce görülen uyarıyı tekrar gösterme. */
@@ -211,6 +209,10 @@ export async function joinKonseySession(opts?: { silent?: boolean }): Promise<bo
       return false;
     }
 
+    // Bağlanmadan önce güncel ses tercihi audio katmanına işlensin:
+    // "Sesi kapat" açıkken oda autoSubscribe=false ile kurulur ve uzak
+    // ses decode edilmez (iOS'ta ısınma/pil kazancı).
+    konseyAudio.setDeafened(useKonseyPrefs.getState().deafened);
     const connected = await konseyAudio.connect(access.data.url, access.data.token, {
       onDisconnected: (reason) => {
         // Bağlantı düştü: ÜYELİK SATIRI KORUNUR (kalıcı üyelik) — kullanıcı
@@ -353,7 +355,6 @@ function attachOwnRowWatch() {
       }
       stopFloorRetry();
       session().setSession({ floor: 'granted' });
-      haptics.press();
       void konseyAudio.setMicEnabled(true).then((live) => {
         // Basış söz verilirken bırakılmış olabilir — hayalet mic kalmasın.
         if (!wantFloor || session().status !== 'joined') {
@@ -459,7 +460,6 @@ export async function leaveKonseySession(): Promise<void> {
  */
 export async function konseyTalkDown(): Promise<void> {
   wantFloor = true;
-  pressAt = Date.now();
   if (session().status === 'idle') {
     const ok = await joinKonseySession();
     if (!ok || session().status !== 'joined') {
@@ -505,7 +505,6 @@ async function requestFloorOnce(): Promise<void> {
   }
   if (result.data === 'granted') {
     session().setSession({ floor: 'granted' });
-    haptics.press();
     const live = await konseyAudio.setMicEnabled(true);
     // Basış mic açılırken bırakılmış olabilir — hayalet mic kalmasın.
     if (!wantFloor || session().status !== 'joined') {
@@ -526,18 +525,11 @@ async function requestFloorOnce(): Promise<void> {
 
 /**
  * Parmak bırakıldı: mikrofon kapanır, söz hakkı VE kuyruk satırı iade
- * edilir. Çok kısa dokunuşlarda (<700 ms) iade bir an bekler — dokunuşun
- * algılanmadığı hissini önler; acquire yarışı serbest bırakılır.
+ * edilir.
  */
 export async function konseyTalkUp(): Promise<void> {
   wantFloor = false;
   stopFloorRetry();
-  const floorBusy =
-    session().floor !== 'idle' || session().micLive || acquireInFlight;
-  const wait = Math.max(0, 700 - (Date.now() - pressAt));
-  if (wait > 0 && floorBusy) {
-    await new Promise((resolve) => setTimeout(resolve, wait));
-  }
   await konseyAudio.setMicEnabled(false);
   session().setSession({ floor: 'idle', micLive: false });
   // Kuyrukta bekliyorsa satırı da siler; söz yoksa zararsız no-op.

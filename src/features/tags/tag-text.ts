@@ -35,7 +35,8 @@ export function tagSlug(raw: string): string | null {
 export type TextSegment =
   | { kind: 'text'; text: string }
   | { kind: 'hashtag'; text: string; slug: string }
-  | { kind: 'mention'; text: string; username: string };
+  | { kind: 'mention'; text: string; username: string }
+  | { kind: 'public_id'; text: string; publicId: string };
 
 /**
  * Gövde metnini düz metin + hashtag + mention parçalarına böler.
@@ -47,9 +48,10 @@ export function tokenizeTaggedText(body: string): TextSegment[] {
     return segments;
   }
 
-  // Birleşik desen: hashtag veya mention; hangisi önce geldiyse onu al.
+  // Birleşik desen: hashtag, mention veya TRB-… herkese açık kimlik;
+  // hangisi önce geldiyse onu al.
   const combined = new RegExp(
-    `(^|[^${HASHTAG_CHARS}.])(#([${HASHTAG_CHARS}]{1,60})|@([A-Za-z0-9_.]{3,24}))`,
+    `(^|[^${HASHTAG_CHARS}.])(#([${HASHTAG_CHARS}]{1,60})|@([A-Za-z0-9_.]{3,24})|([Tt][Rr][Bb]-[0-9]{4,}))`,
     'g',
   );
 
@@ -64,7 +66,10 @@ export function tokenizeTaggedText(body: string): TextSegment[] {
       segments.push({ kind: 'text', text: body.slice(cursor, tokenStart) });
     }
 
-    if (raw.startsWith('#')) {
+    const trb = match[5] ?? '';
+    if (trb) {
+      segments.push({ kind: 'public_id', text: raw, publicId: trb.toUpperCase() });
+    } else if (raw.startsWith('#')) {
       const display = match[3] ?? '';
       const slug = tagSlug(display);
       if (slug) {

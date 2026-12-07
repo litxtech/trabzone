@@ -91,6 +91,11 @@ export type SharePostPayload = {
   mapPin?: { lat: number; lng: number; label: string | null } | null;
   /** true ise gönderi yorumlara kapalı paylaşılır. */
   commentsLocked?: boolean;
+  /**
+   * AI Haber Editörü'nden gelen taslaksa makale kimliği; yayın
+   * tamamlanınca makale `mark_published` ile ilişkilendirilir.
+   */
+  aiArticleId?: string | null;
 };
 
 export type ShareReelPayload = {

@@ -72,6 +72,9 @@ function MessagesScreenInner() {
 
   const listRef = useRef<FlashListRef<Conversation>>(null);
   const isFocused = useIsFocused();
+  const initialOffset = useRef(savedScrollOffset);
+  const restored = useRef(false);
+  const [listLoaded, setListLoaded] = useState(false);
   // Yenileme gostergesi yalnizca kullanici listeyi cektiginde gorunur.
   // Arka plandaki tazelemeler (realtime olaylari, 30 sn'lik rozet sorgusu)
   // listeyi "yukleniyormus" gibi gostermemeli.
@@ -164,7 +167,7 @@ function MessagesScreenInner() {
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       // Ekran odakta degilken (sohbet acikken) gelen olculer, gecis
       // animasyonunun kaydirdigi degeri tasir; onlari kaydetmiyoruz.
-      if (!isFocused) {
+      if (!isFocused || !restored.current) {
         return;
       }
       savedScrollOffset = event.nativeEvent.contentOffset.y;
@@ -172,23 +175,15 @@ function MessagesScreenInner() {
     [isFocused],
   );
 
-  // Sohbetten donuste liste kaldigi yerden devam eder. Data ilk karede hazir
-  // olmayabilecegi icin konum bir sonraki karede ve kisa bir gecikmeyle
-  // uygulanir; ayni offset'e iki kez gitmek zararsizdir.
+  // Restore only after a remount. A retained list already has its scroll position.
+  const hasRows = items.length > 0;
   useEffect(() => {
-    if (!isFocused || items.length === 0 || savedScrollOffset <= 0) {
-      return undefined;
+    if (!isFocused || !listLoaded || !hasRows || restored.current) return;
+    restored.current = true;
+    if (initialOffset.current > 0) {
+      listRef.current?.scrollToOffset({ offset: initialOffset.current, animated: false });
     }
-    const restore = () => {
-      listRef.current?.scrollToOffset({ offset: savedScrollOffset, animated: false });
-    };
-    const frame = requestAnimationFrame(restore);
-    const timer = setTimeout(restore, 80);
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
-    };
-  }, [isFocused, items.length]);
+  }, [isFocused, listLoaded, hasRows]);
 
   const openConversation = useCallback(
     (id: string) => {
@@ -653,6 +648,7 @@ function MessagesScreenInner() {
 
       <FlashList
         ref={listRef}
+        onLoad={() => setListLoaded(true)}
         keyboardShouldPersistTaps="handled"
         data={items}
         renderItem={renderConversation}

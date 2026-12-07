@@ -1,5 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { FlashList } from '@shopify/flash-list';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { useRouter } from '@/utils/router';
@@ -83,14 +84,19 @@ export default function CommunityScreen() {
   }
 
   const empty = (
-    <View style={styles.empty}>
-      {feed.isError ? (
-        <Ionicons name="cloud-offline-outline" size={30} color={theme.colors.textSecondary} />
-      ) : (
-        <View style={[styles.emptyIcon, { backgroundColor: theme.colors.primarySoft }]}>
-          <Ionicons name="chatbubbles-outline" size={26} color={theme.colors.primaryDeep} />
-        </View>
-      )}
+    <View
+      style={[
+        styles.empty,
+        { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider },
+      ]}
+    >
+      <View style={[styles.emptyIcon, { backgroundColor: theme.colors.primarySoft }]}>
+        <Ionicons
+          name={feed.isError ? 'cloud-offline-outline' : 'chatbubbles-outline'}
+          size={26}
+          color={theme.colors.primaryDeep}
+        />
+      </View>
       <AppText variant="h3" align="center">
         {feed.isError ? 'Masa yüklenemedi' : 'Masa henüz sessiz'}
       </AppText>
@@ -119,45 +125,84 @@ export default function CommunityScreen() {
     </View>
   );
 
+  const notifyOff = notifyEnabled.data === false;
+  const hero = (
+    <View
+      style={[
+        styles.hero,
+        { borderRadius: theme.radius.xl },
+        theme.scheme === 'dark' ? theme.shadows.card : theme.shadows.floating,
+      ]}
+    >
+      <LinearGradient
+        colors={theme.gradients.primary}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[StyleSheet.absoluteFill, { borderRadius: theme.radius.xl }]}
+      />
+      <View style={styles.heroGlow} pointerEvents="none" />
+      <View style={styles.heroTop}>
+        <View style={styles.heroIcon}>
+          <Ionicons name="chatbubbles" size={20} color="#FFFFFF" />
+        </View>
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityState={{ checked: !notifyOff }}
+          accessibilityLabel={
+            notifyOff ? `${communityName} bildirimlerini aç` : `${communityName} bildirimlerini kapat`
+          }
+          onPress={toggleNotify}
+          disabled={setNotify.isPending}
+          hitSlop={8}
+          style={({ pressed }) => [styles.heroPill, { opacity: pressed ? 0.7 : 1 }]}
+        >
+          <Ionicons
+            name={notifyOff ? 'notifications-off' : 'notifications'}
+            size={13}
+            color="#FFFFFF"
+          />
+          <AppText variant="caption" color="#FFFFFF">
+            {notifyOff ? 'Bildirimler kapalı' : 'Bildirimler açık'}
+          </AppText>
+        </Pressable>
+      </View>
+      <AppText variant="overline" color="rgba(255,255,255,0.7)">
+        ORTAK ALAN
+      </AppText>
+      <AppText variant="h2" color="#FFFFFF">
+        {communityName}
+      </AppText>
+      <AppText variant="body" color="rgba(255,255,255,0.82)">
+        Fikrini, önerini, sorununu yaz; herkes aynı masada buluşsun.
+      </AppText>
+    </View>
+  );
+
+  const listHeader = (
+    <View>
+      {hero}
+      <CommunityComposer />
+      {posts.length > 0 ? (
+        <View style={styles.sectionHead}>
+          <View style={[styles.sectionDot, { backgroundColor: theme.colors.primary }]} />
+          <AppText variant="overline" color="textSecondary">
+            SON PAYLAŞIMLAR
+          </AppText>
+        </View>
+      ) : null}
+    </View>
+  );
+
   return (
     <Screen edges={['top', 'left', 'right']} padded={false} keyboardAware>
       <View style={styles.headerPad}>
         <ScreenHeader
           title={communityName}
-          subtitle="Fikirlerini paylaş, topluluğa katıl"
           onBack={() => router.back()}
           right={
-            <View style={styles.headerRight}>
-              {feed.isRefetching && !feed.isFetchingNextPage ? (
-                <ActivityIndicator size="small" color={theme.colors.primary} />
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  notifyEnabled.data === false
-                    ? `${communityName} bildirimlerini aç`
-                    : `${communityName} bildirimlerini kapat`
-                }
-                onPress={toggleNotify}
-                disabled={setNotify.isPending}
-                hitSlop={8}
-                style={({ pressed }) => [{ opacity: pressed ? 0.6 : 1 }]}
-              >
-                <Ionicons
-                  name={
-                    notifyEnabled.data === false
-                      ? 'notifications-off-outline'
-                      : 'notifications-outline'
-                  }
-                  size={21}
-                  color={
-                    notifyEnabled.data === false
-                      ? theme.colors.textTertiary
-                      : theme.colors.primary
-                  }
-                />
-              </Pressable>
-            </View>
+            feed.isRefetching && !feed.isFetchingNextPage ? (
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+            ) : undefined
           }
         />
       </View>
@@ -165,7 +210,13 @@ export default function CommunityScreen() {
       {feed.isLoading ? (
         <View style={styles.loading}>
           {[0, 1, 2].map((key) => (
-            <View key={key} style={styles.skeletonCard}>
+            <View
+              key={key}
+              style={[
+                styles.skeletonCard,
+                { backgroundColor: theme.colors.surface, borderColor: theme.colors.divider },
+              ]}
+            >
               <View style={styles.skeletonHead}>
                 <Skeleton height={42} width={42} radius={21} />
                 <View style={styles.skeletonHeadText}>
@@ -185,7 +236,7 @@ export default function CommunityScreen() {
           data={posts}
           renderItem={renderPost}
           keyExtractor={(post) => post.id}
-          ListHeaderComponent={<CommunityComposer />}
+          ListHeaderComponent={listHeader}
           ListEmptyComponent={empty}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
@@ -225,11 +276,54 @@ const styles = StyleSheet.create({
   headerPad: {
     paddingHorizontal: 20,
   },
-  headerRight: {
+  hero: {
+    marginHorizontal: 20,
+    marginTop: 6,
+    padding: 18,
+    gap: 4,
+    overflow: 'hidden',
+  },
+  heroGlow: {
+    position: 'absolute',
+    top: -60,
+    right: -40,
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
+  heroTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    justifyContent: 'space-between',
+    marginBottom: 10,
   },
+  heroIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  heroPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  sectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 4,
+  },
+  sectionDot: { width: 6, height: 6, borderRadius: 3 },
   listContent: {
     paddingBottom: 32,
   },
@@ -245,6 +339,9 @@ const styles = StyleSheet.create({
   },
   skeletonCard: {
     gap: 10,
+    padding: 14,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   skeletonHead: {
     flexDirection: 'row',
@@ -258,8 +355,12 @@ const styles = StyleSheet.create({
   empty: {
     alignItems: 'center',
     gap: 12,
-    paddingHorizontal: 32,
-    paddingTop: 64,
+    marginHorizontal: 20,
+    marginTop: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 32,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   emptyIcon: {
     width: 56,

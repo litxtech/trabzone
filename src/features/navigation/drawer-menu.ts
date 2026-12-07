@@ -198,11 +198,18 @@ export const DEFAULT_DRAWER_ITEMS: DrawerItem[] = [
     href: '/deprem',
     module: 'earthquake',
   }),
-  link('settings', 'saglik', 105, {
+  link('settings', 'saglik', 102, {
     label: 'Ayarlar',
     hint: 'Profil · Gizlilik · Görünüm',
     icon: 'settings-outline',
     href: '/settings',
+  }),
+  link('prayer', 'saglik', 105, {
+    label: 'Ezan Vakitleri',
+    hint: 'Namaz vakitleri · bildirim · ses',
+    icon: 'alarm-outline',
+    href: '/namaz',
+    module: 'prayer',
   }),
 ];
 

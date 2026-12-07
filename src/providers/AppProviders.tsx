@@ -4,14 +4,16 @@ import {
   QueryCache,
   QueryClient,
   QueryClientProvider,
+  useQueryClient,
 } from '@tanstack/react-query';
 import { useEffect, useState, type PropsWithChildren } from 'react';
-import { AppState, View } from 'react-native';
+import { AppState, Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ActiveCallProvider } from '@/features/calls/ActiveCallProvider';
 import { useAccountStore } from '@/features/accounts/account-sessions';
+import { hydrateChatThemeCache } from '@/features/chat-theme/chat-theme-cache';
 import { DocumentViewerProvider } from '@/features/documents/viewer';
 import { ReportSheetProvider } from '@/features/safety/components/ReportSheetProvider';
 import { useSubscriptionStore } from '@/features/subscription/subscription-store';
@@ -19,6 +21,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { KeyboardProvider } from '@/providers/keyboard';
 import { restoreQueryCache, startQueryCacheSync } from '@/providers/query-persistence';
 import { WebSafeAreaGuard } from '@/providers/web-safe-area';
+import { reportClientError } from '@/features/monitor/error-reporter';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { installWebAlertFallback } from '@/utils/platform-alert';
 
@@ -40,6 +43,57 @@ focusManager.setEventListener((handleFocus) => {
   });
   return () => subscription.remove();
 });
+
+/**
+ * Askıda kalan sorgu dedektörü. Supabase fetch'ine zaman aşımı konmasına
+ * rağmen bir sorgu hâlâ 2 dakikadan uzun "fetching/paused" durumda kalıyorsa
+ * (kilit, iptal edilmeyen promise, çökmüş ağ yığını) kullanıcı sonsuz
+ * spinner görür ve hiçbir hata kaydı oluşmaz. Bu gözlemci takılan sorguyu
+ * `client_errors`'a bildirir; hata sessiz kalmaz.
+ */
+const STUCK_QUERY_MS = 120_000;
+const STUCK_SCAN_MS = 20_000;
+
+function QueryStuckWatchdog() {
+  const client = useQueryClient();
+  useEffect(() => {
+    const fetchingSince = new Map<string, number>();
+    const reported = new Set<string>();
+    const scan = () => {
+      const now = Date.now();
+      for (const query of client.getQueryCache().getAll()) {
+        const hash = query.queryHash;
+        const stuck =
+          query.state.fetchStatus === 'fetching' || query.state.fetchStatus === 'paused';
+        if (!stuck) {
+          fetchingSince.delete(hash);
+          reported.delete(hash);
+          continue;
+        }
+        const since = fetchingSince.get(hash) ?? now;
+        fetchingSince.set(hash, since);
+        if (reported.has(hash) || now - since < STUCK_QUERY_MS) {
+          continue;
+        }
+        reported.add(hash);
+        const key = JSON.stringify(query.queryKey).slice(0, 160);
+        reportClientError(
+          'query-stuck',
+          `sorgu ${Math.round((now - since) / 1000)}sn askıda: ${key}`,
+          {
+            signature:
+              `cli:query-stuck:${Platform.OS}:${String(query.queryKey[0] ?? 'x')}:${String(
+                query.queryKey[1] ?? '',
+              ).slice(0, 40)}`.slice(0, 190),
+          },
+        );
+      }
+    };
+    const timer = setInterval(scan, STUCK_SCAN_MS);
+    return () => clearInterval(timer);
+  }, [client]);
+  return null;
+}
 
 export function AppProviders({ children }: PropsWithChildren) {
   const [queryClient] = useState(
@@ -96,7 +150,10 @@ export function AppProviders({ children }: PropsWithChildren) {
 
   useEffect(() => {
     let active = true;
-    void restoreQueryCache(queryClient).finally(() => {
+    // Sohbet tema önbelleği de aynı kapıda yüklenir: ekranlar ilk kareden
+    // itibaren seçili temayla boyanır, ağ yanıtı beklenirken varsayılan
+    // arka plan görünüp sonra renk sıçraması olmaz.
+    void Promise.all([restoreQueryCache(queryClient), hydrateChatThemeCache()]).finally(() => {
       if (active) {
         setCacheRestored(true);
       }
@@ -118,6 +175,7 @@ export function AppProviders({ children }: PropsWithChildren) {
           <KeyboardProvider>
             <ThemeProvider>
               <QueryClientProvider client={queryClient}>
+                <QueryStuckWatchdog />
                 {cacheRestored ? (
                   /* Belgeler (kimlik, ruhsat, destek eki) tarayıcıya çıkmadan
                      uygulama içinde açılır; sağlayıcı tüm ekranlara hizmet eder. */

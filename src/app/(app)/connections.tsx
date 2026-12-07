@@ -1,21 +1,28 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   Pressable,
   StyleSheet,
+  TextInput,
   View,
 } from 'react-native';
 
-import { AppText, Avatar, Screen, ScreenHeader } from '@/components/ui';
+import { ActionSheet, AppText, Avatar, Screen, ScreenHeader } from '@/components/ui';
 import { FounderBadge } from '@/features/founder/FounderBadge';
+import {
+  useBlockUser,
+  useRestrictUser,
+  useUnrestrictUser,
+} from '@/features/profile/hooks/use-profile-mutations';
 import { SupporterBadge } from '@/features/subscription/SupporterBadge';
 import {
   useCancelFriendRequest,
   useFriendRequests,
+  useMarkFriendRequestsSeen,
   useRemoveFriend,
   useRespondFriendRequest,
 } from '@/features/profile/hooks/use-friend-requests';
@@ -47,17 +54,28 @@ function displayName(item: {
 export default function ConnectionsScreen() {
   const { theme } = useTheme();
   const router = useRouter();
-  const params = useLocalSearchParams<{ userId?: string; username?: string; owner?: string }>();
+  const params = useLocalSearchParams<{
+    userId?: string;
+    username?: string;
+    owner?: string;
+    tab?: string;
+  }>();
   const userId = typeof params.userId === 'string' && params.userId ? params.userId : null;
   const username = typeof params.username === 'string' ? params.username : '';
   const isOwner = params.owner === '1';
 
-  const [tab, setTab] = useState<TabKey>('friends');
+  const [tab, setTab] = useState<TabKey>(params.tab === 'requests' ? 'requests' : 'friends');
+  const [query, setQuery] = useState('');
+  const [menuFriend, setMenuFriend] = useState<FriendItem | null>(null);
+  const [restrictTarget, setRestrictTarget] = useState<FriendItem | null>(null);
   const friends = useFriends(userId);
   const requests = useFriendRequests();
   const removeFriend = useRemoveFriend();
   const respond = useRespondFriendRequest();
   const cancelRequest = useCancelFriendRequest();
+  const blockUser = useBlockUser();
+  const restrictUser = useRestrictUser();
+  const unrestrictUser = useUnrestrictUser();
 
   const incoming = (requests.data ?? []).filter((item) => item.direction === 'in');
   const outgoing = (requests.data ?? []).filter((item) => item.direction === 'out');
@@ -68,6 +86,15 @@ export default function ConnectionsScreen() {
       : []),
   ];
   const activeTab: TabKey = tabs.some((item) => item.key === tab) ? tab : 'friends';
+
+  // Istekler sekmesi goruntulendiginde istekler "goruldu" sayilir; menu
+  // rozetindeki gorulmemis istek sayisi sondurulur.
+  const markSeen = useMarkFriendRequestsSeen();
+  useEffect(() => {
+    if (isOwner && activeTab === 'requests') {
+      markSeen();
+    }
+  }, [isOwner, activeTab, markSeen]);
 
   const openProfile = (name: string | null) => {
     haptics.tap();
@@ -91,6 +118,85 @@ export default function ConnectionsScreen() {
     ]);
   };
 
+  const confirmBlock = (friend: FriendItem) => {
+    const name = displayName(friend);
+    Alert.alert(
+      'Kullanıcıyı engelle',
+      `${name} seni ve içeriklerini göremez; sen de onları göremezsin. Bağlantınız kaldırılır.`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Engelle',
+          style: 'destructive',
+          onPress: () => {
+            haptics.tap();
+            blockUser.mutate(friend.user_id, { onError: () => haptics.error() });
+          },
+        },
+      ],
+    );
+  };
+
+  const confirmUnrestrict = (friend: FriendItem) => {
+    const name = displayName(friend);
+    Alert.alert(
+      'Kısıtlamayı kaldır',
+      `${name} üzerindeki kısıtlama kaldırılsın mı? Yorumları tekrar herkese görünür.`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Kaldır',
+          onPress: () => {
+            haptics.tap();
+            unrestrictUser.mutate(friend.user_id, { onError: () => haptics.error() });
+          },
+        },
+      ],
+    );
+  };
+
+  const handleMenuSelect = (key: string) => {
+    const friend = menuFriend;
+    setMenuFriend(null);
+    if (!friend) {
+      return;
+    }
+    if (key === 'remove') {
+      confirmRemove(friend);
+    } else if (key === 'block') {
+      confirmBlock(friend);
+    } else if (key === 'restrict') {
+      setRestrictTarget(friend);
+    } else if (key === 'unrestrict') {
+      confirmUnrestrict(friend);
+    }
+  };
+
+  const confirmRestrict = () => {
+    const friend = restrictTarget;
+    setRestrictTarget(null);
+    if (!friend) {
+      return;
+    }
+    haptics.tap();
+    restrictUser.mutate(friend.user_id, { onError: () => haptics.error() });
+  };
+
+  const q = query.trim().toLocaleLowerCase('tr');
+  const allFriends = friends.data?.items ?? [];
+  const filteredFriends = q
+    ? allFriends.filter((item) => {
+        const haystack = [displayName(item), item.username ?? '', item.city ?? '']
+          .join(' ')
+          .toLocaleLowerCase('tr');
+        return haystack.includes(q);
+      })
+    : allFriends;
+
+  const renderSeparator = () => (
+    <View style={[styles.separator, { backgroundColor: theme.colors.divider }]} />
+  );
+
   const renderFriend = ({ item }: { item: FriendItem }) => {
     const name = displayName(item);
     return (
@@ -100,11 +206,7 @@ export default function ConnectionsScreen() {
         onPress={() => openProfile(item.username)}
         style={({ pressed }) => [
           styles.row,
-          {
-            backgroundColor: theme.colors.surface,
-            borderColor: theme.colors.border,
-            opacity: pressed ? 0.85 : 1,
-          },
+          { backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent' },
         ]}
       >
         <Avatar
@@ -125,6 +227,14 @@ export default function ConnectionsScreen() {
               <FounderBadge size={14} username={item.username ?? ''} displayName={name} />
             ) : null}
             {item.is_supporter ? <SupporterBadge size={14} /> : null}
+            {isOwner && item.is_restricted ? (
+              <View style={[styles.tag, { backgroundColor: theme.colors.surfaceMuted }]}>
+                <Ionicons name="lock-closed" size={10} color={theme.colors.textSecondary} />
+                <AppText variant="caption" color="textSecondary">
+                  Kısıtlı
+                </AppText>
+              </View>
+            ) : null}
           </View>
           <AppText variant="caption" color="textSecondary" numberOfLines={1}>
             {item.username ? `@${item.username}` : ''}
@@ -134,23 +244,25 @@ export default function ConnectionsScreen() {
         {isOwner && item.relation_to_me === 'friend' ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${name} bağlantıdan çıkar`}
-            disabled={removeFriend.isPending}
-            onPress={() => confirmRemove(item)}
+            accessibilityLabel={`${name} için seçenekler`}
+            onPress={() => {
+              haptics.selection();
+              setMenuFriend(item);
+            }}
+            hitSlop={8}
             style={({ pressed }) => [
-              styles.actionBtn,
-              {
-                borderColor: theme.colors.danger,
-                opacity: pressed || removeFriend.isPending ? 0.6 : 1,
-              },
+              styles.iconBtn,
+              { backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent' },
             ]}
           >
-            <AppText variant="caption" color="danger">
-              Kaldır
-            </AppText>
+            <Ionicons
+              name="ellipsis-horizontal"
+              size={20}
+              color={theme.colors.textSecondary}
+            />
           </Pressable>
         ) : item.relation_to_me === 'friend' ? (
-          <View style={[styles.tag, { backgroundColor: theme.colors.successSoft }]}>
+          <View style={[styles.tag, { backgroundColor: theme.colors.surfaceMuted }]}>
             <AppText variant="caption" color="success">
               Bağlantı
             </AppText>
@@ -178,11 +290,7 @@ export default function ConnectionsScreen() {
         onPress={() => openProfile(item.username)}
         style={({ pressed }) => [
           styles.row,
-          {
-            backgroundColor: theme.colors.surface,
-            borderColor: theme.colors.border,
-            opacity: pressed ? 0.85 : 1,
-          },
+          { backgroundColor: pressed ? theme.colors.surfaceMuted : 'transparent' },
         ]}
       >
         <Avatar
@@ -222,7 +330,6 @@ export default function ConnectionsScreen() {
                 styles.actionBtn,
                 {
                   backgroundColor: theme.colors.primary,
-                  borderColor: theme.colors.primary,
                   opacity: pressed || respond.isPending ? 0.7 : 1,
                 },
               ]}
@@ -244,8 +351,8 @@ export default function ConnectionsScreen() {
               style={({ pressed }) => [
                 styles.actionBtn,
                 {
-                  borderColor: theme.colors.border,
-                  opacity: pressed || respond.isPending ? 0.6 : 1,
+                  backgroundColor: theme.colors.surfaceMuted,
+                  opacity: pressed || respond.isPending ? 0.7 : 1,
                 },
               ]}
             >
@@ -265,8 +372,8 @@ export default function ConnectionsScreen() {
             style={({ pressed }) => [
               styles.actionBtn,
               {
-                borderColor: theme.colors.border,
-                opacity: pressed || cancelRequest.isPending ? 0.6 : 1,
+                backgroundColor: theme.colors.surfaceMuted,
+                opacity: pressed || cancelRequest.isPending ? 0.7 : 1,
               },
             ]}
           >
@@ -279,7 +386,7 @@ export default function ConnectionsScreen() {
     );
   };
 
-  const listData = activeTab === 'friends' ? (friends.data?.items ?? []) : null;
+  const listData = activeTab === 'friends' ? filteredFriends : null;
   const requestData =
     activeTab === 'requests' ? [...incoming, ...outgoing] : null;
 
@@ -334,11 +441,25 @@ export default function ConnectionsScreen() {
           </View>
         );
       }
+      if (filteredFriends.length === 0) {
+        return (
+          <View style={styles.state}>
+            <Ionicons name="search-outline" size={26} color={theme.colors.textTertiary} />
+            <AppText variant="bodyStrong" align="center">
+              Sonuç bulunamadı
+            </AppText>
+            <AppText variant="caption" color="textSecondary" align="center">
+              “{query.trim()}” için bağlantı yok.
+            </AppText>
+          </View>
+        );
+      }
       return (
         <FlatList
           data={listData ?? []}
           keyExtractor={(item) => item.user_id}
           renderItem={renderFriend}
+          ItemSeparatorComponent={renderSeparator}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
         />
@@ -388,6 +509,7 @@ export default function ConnectionsScreen() {
         data={requestData ?? []}
         keyExtractor={(item) => item.id}
         renderItem={renderRequest}
+        ItemSeparatorComponent={renderSeparator}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
       />
@@ -437,8 +559,94 @@ export default function ConnectionsScreen() {
             );
           })}
         </View>
+        {activeTab === 'friends' ? (
+          <View
+            style={[
+              styles.searchPill,
+              { backgroundColor: theme.colors.inputBackground },
+            ]}
+          >
+            <Ionicons name="search" size={15} color={theme.colors.textTertiary} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Bağlantılarda ara"
+              placeholderTextColor={theme.colors.textTertiary}
+              selectionColor={theme.colors.primary}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel="Bağlantılarda ara"
+              style={[
+                styles.searchInput,
+                theme.typography.body,
+                { color: theme.colors.text },
+              ]}
+            />
+            {query.length > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Aramayı temizle"
+                hitSlop={10}
+                onPress={() => setQuery('')}
+              >
+                <Ionicons name="close-circle" size={15} color={theme.colors.textTertiary} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
       </View>
       {renderBody()}
+      <ActionSheet
+        visible={menuFriend !== null}
+        title={menuFriend ? displayName(menuFriend) : undefined}
+        items={
+          menuFriend
+            ? [
+                {
+                  key: 'remove',
+                  label: 'Bağlantıdan kaldır',
+                  icon: 'person-remove-outline' as const,
+                  destructive: true,
+                },
+                {
+                  key: 'block',
+                  label: 'Engelle',
+                  icon: 'ban-outline' as const,
+                  destructive: true,
+                  description: 'Karşılıklı görünürlük tamamen kapanır',
+                },
+                menuFriend.is_restricted
+                  ? {
+                      key: 'unrestrict',
+                      label: 'Kısıtlamayı kaldır',
+                      icon: 'lock-open-outline' as const,
+                      description: 'Yorumları tekrar herkese görünür',
+                    }
+                  : {
+                      key: 'restrict',
+                      label: 'Kısıtla',
+                      icon: 'lock-closed-outline' as const,
+                      description: 'Yorumlarını yalnızca kendisi görür',
+                    },
+              ]
+            : []
+        }
+        onSelect={handleMenuSelect}
+        onClose={() => setMenuFriend(null)}
+      />
+      <ActionSheet
+        visible={restrictTarget !== null}
+        title={restrictTarget ? `${displayName(restrictTarget)} kısıtlansın mı?` : undefined}
+        message="Kısıtlanan kişinin gönderilerine ve reels'lerine yaptığı yorumlar ile yanıtları yalnızca kendisi tarafından görülür; sana bildirim gönderemez. Bağlantınız ve takipleriniz etkilenmez."
+        items={[{ key: 'confirm', label: 'Kısıtla', icon: 'lock-closed' as const }]}
+        onSelect={(key) => {
+          if (key === 'confirm') {
+            confirmRestrict();
+          }
+        }}
+        onClose={() => setRestrictTarget(null)}
+      />
     </Screen>
   );
 }
@@ -457,28 +665,43 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 12,
   },
-  listContent: { paddingHorizontal: 16, paddingBottom: 24, gap: 8 },
+  listContent: { paddingHorizontal: 16, paddingBottom: 24 },
+  separator: { height: StyleSheet.hairlineWidth, marginLeft: 56 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12,
   },
   rowText: { flex: 1, gap: 2 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   flex: { flexShrink: 1 },
   actionBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
+    minHeight: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
   reqActions: { flexDirection: 'row', gap: 6 },
+  iconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 38,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    marginBottom: 10,
+  },
+  searchInput: { flex: 1, minWidth: 0, paddingVertical: 0 },
   tag: {
     flexDirection: 'row',
     alignItems: 'center',

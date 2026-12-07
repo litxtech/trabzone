@@ -42,17 +42,18 @@ const PERMISSION_TEXT: Record<Permission, string> = {
       : 'Bu uygulama sürümünde anlık bildirim modülü yok. Güncel sürümü yükleyin.',
 };
 
-const KIND_ROWS: { key: LegacyFlag; label: string; description: string }[] = [
-  { key: 'likes', label: 'Beğeniler', description: 'Gönderilerini beğenenler' },
-  { key: 'comments', label: 'Yorumlar ve bahsetmeler', description: 'Yorumlar ve @bahsetmeler' },
-  { key: 'follows', label: 'Yeni bağlantılar', description: 'Sana bağlantı kuranlar' },
+const KIND_ROWS: { key: LegacyFlag; label: string; description: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
+  { key: 'likes', label: 'Beğeniler', description: 'Gönderilerini beğenenler', icon: 'heart-outline' },
+  { key: 'comments', label: 'Yorumlar ve bahsetmeler', description: 'Yorumlar ve @bahsetmeler', icon: 'chatbubble-ellipses-outline' },
+  { key: 'follows', label: 'Yeni bağlantılar', description: 'Sana bağlantı kuranlar', icon: 'person-add-outline' },
   {
     key: 'messages',
     label: 'Mesajlar ve gruplar',
     description: 'Sohbet mesajları, grup davetleri',
+    icon: 'chatbubbles-outline',
   },
-  { key: 'orders', label: 'Siparişler', description: 'Pazaryeri sipariş ve ilan hareketleri' },
-  { key: 'support', label: 'Destek talepleri', description: 'Destek ekibinden yanıtlar' },
+  { key: 'orders', label: 'Siparişler', description: 'Pazaryeri sipariş ve ilan hareketleri', icon: 'bag-outline' },
+  { key: 'support', label: 'Destek talepleri', description: 'Destek ekibinden yanıtlar', icon: 'help-buoy-outline' },
 ];
 
 function legacyEnabled(value: NotificationPrefsInput, key: LegacyFlag): boolean {
@@ -230,6 +231,7 @@ function PrefsForm() {
 
       <Card style={styles.card}>
         <View style={styles.switchRow}>
+          <RowIcon name="notifications-outline" />
           <View style={styles.flex}>
             <AppText variant="bodyStrong">Anlık bildirimler</AppText>
             <AppText variant="caption" color="textSecondary">
@@ -246,13 +248,44 @@ function PrefsForm() {
         </View>
       </Card>
 
-      <View style={[styles.permission, { borderColor: theme.colors.border }]}>
+      <View
+        style={[
+          styles.permission,
+          {
+            borderColor: theme.colors.border,
+            backgroundColor:
+              permission === 'granted'
+                ? theme.colors.successSoft
+                : permission === 'denied'
+                  ? theme.colors.warningSoft
+                  : theme.colors.surfaceMuted,
+          },
+        ]}
+      >
         <Ionicons
-          name={permission === 'granted' ? 'checkmark-circle-outline' : 'alert-circle-outline'}
-          size={18}
-          color={permission === 'granted' ? theme.colors.success : theme.colors.warning}
+          name={permission === 'granted' ? 'checkmark-circle' : 'alert-circle'}
+          size={20}
+          color={
+            permission === 'granted'
+              ? theme.colors.success
+              : permission === 'denied'
+                ? theme.colors.warning
+                : theme.colors.textTertiary
+          }
         />
         <View style={styles.flex}>
+          <AppText
+            variant="label"
+            color={permission === 'granted' ? 'success' : permission === 'denied' ? 'warning' : 'textSecondary'}
+          >
+            {permission === 'granted'
+              ? 'Bildirim izni aktif'
+              : permission === 'denied'
+                ? 'Bildirim izni gerekli'
+                : permission === 'undetermined'
+                  ? 'Bildirim izni istenecek'
+                  : 'Anlık bildirim desteklenmiyor'}
+          </AppText>
           <AppText variant="caption" color="textSecondary">
             {PERMISSION_TEXT[permission]}
           </AppText>
@@ -283,6 +316,7 @@ function PrefsForm() {
               <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
             ) : null}
             <View style={styles.row}>
+              <RowIcon name={row.icon} />
               <View style={styles.flex}>
                 <AppText variant="body">{row.label}</AppText>
                 <AppText variant="caption" color="textTertiary">
@@ -304,6 +338,7 @@ function PrefsForm() {
         label="Tüm bildirim türlerini yönet"
         variant="outline"
         size="sm"
+        leftIcon={<Ionicons name="options-outline" size={15} color={theme.colors.text} />}
         onPress={() => router.push('/notification-settings' as never)}
       />
 
@@ -312,6 +347,7 @@ function PrefsForm() {
       </AppText>
       <Card padding={0}>
         <View style={styles.row}>
+          <RowIcon name="volume-high-outline" />
           <View style={styles.flex}>
             <AppText variant="body">Bildirim sesi</AppText>
             <AppText variant="caption" color="textTertiary">
@@ -327,6 +363,7 @@ function PrefsForm() {
         </View>
         <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
         <View style={styles.row}>
+          <RowIcon name="moon-outline" />
           <View style={styles.flex}>
             <AppText variant="body">Sessiz saatler</AppText>
             <AppText variant="caption" color="textTertiary">
@@ -345,15 +382,19 @@ function PrefsForm() {
           <View style={styles.hours}>
             <Button
               label={`Başlangıç ${HOURS[value.quiet_start_hour]}`}
-              variant="outline"
+              variant="secondary"
               size="sm"
+              leftIcon={<Ionicons name="moon-outline" size={14} color={theme.colors.primaryDeep} />}
               onPress={() => setHourPicker('start')}
+              fullWidth={false}
             />
             <Button
               label={`Bitiş ${HOURS[value.quiet_end_hour]}`}
-              variant="outline"
+              variant="secondary"
               size="sm"
+              leftIcon={<Ionicons name="sunny-outline" size={14} color={theme.colors.primaryDeep} />}
               onPress={() => setHourPicker('end')}
+              fullWidth={false}
             />
           </View>
         ) : null}
@@ -363,6 +404,7 @@ function PrefsForm() {
         label="Test bildirimi gönder"
         variant="outline"
         size="sm"
+        leftIcon={<Ionicons name="paper-plane-outline" size={15} color={theme.colors.text} />}
         loading={test.isPending}
         onPress={runTest}
       />
@@ -408,11 +450,28 @@ function PrefsForm() {
   );
 }
 
+/** Ayar satırlarının başındaki renkli simge rozeti. */
+function RowIcon({ name }: { name: React.ComponentProps<typeof Ionicons>['name'] }) {
+  const { theme } = useTheme();
+  return (
+    <View style={[styles.rowIcon, { backgroundColor: theme.colors.primarySoft }]}>
+      <Ionicons name={name} size={16} color={theme.colors.primaryDeep} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   center: { paddingVertical: 48, paddingHorizontal: 24, gap: 14, alignItems: 'center' },
   card: { marginTop: 4 },
   switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  rowIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   permission: {
     marginTop: 12,
     padding: 12,
@@ -431,7 +490,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     minHeight: 50,
   },
-  divider: { height: StyleSheet.hairlineWidth, marginLeft: 12 },
-  hours: { flexDirection: 'row', gap: 10, paddingHorizontal: 12, paddingBottom: 12 },
+  divider: { height: StyleSheet.hairlineWidth, marginLeft: 56 },
+  hours: { flexDirection: 'row', gap: 10, paddingHorizontal: 12, paddingBottom: 12, flexWrap: 'wrap' },
   note: { marginTop: 14, lineHeight: 17 },
 });

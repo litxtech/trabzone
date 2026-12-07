@@ -20,6 +20,8 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
+import { deepseekApiKey } from '../_shared/deepseek-key.ts';
+
 const ACTIONS = new Set(['polish', 'title', 'category', 'district']);
 
 const CATEGORIES = [
@@ -201,7 +203,7 @@ async function callDeepSeek(
   content: string;
   usage: { prompt_tokens?: number; completion_tokens?: number };
 }> {
-  const apiKey = env('DEEPSEEK_API_KEY');
+  const apiKey = await deepseekApiKey();
   if (!apiKey) throw new Error('deepseek_key_missing');
   const base = (env('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com').replace(/\/+$/, '');
 

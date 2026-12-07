@@ -2,6 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,8 +11,11 @@ import {
 } from 'react-native';
 
 import { AppImage, AppText } from '@/components/ui';
+import { CapsQuickPickSheet } from '@/features/caps/components/CapsQuickPickSheet';
+import type { CapsPost } from '@/features/caps/types';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { pickMedia, type PickedAsset } from '@/features/media/media-picker';
+import { publicMediaUrl } from '@/features/media/media-service';
 import { TagSuggest } from '@/features/tags/components/TagSuggest';
 import {
   cancelVideoPreparation,
@@ -65,7 +69,11 @@ export function CommentComposer({
   // Yönetici `social.comments` bayrağını kapatırsa yazma kutusu yerine
   // kısa bir not çizilir; mevcut yorumlar okunmaya devam eder.
   const commentsOn = useFeature('social.comments');
+  // Caps modülü kapalıysa komposer'daki caps düğmesi de gizlenir.
+  const capsOn = useFeature('module.caps');
   const [assets, setAssets] = useState<PickedAsset[]>([]);
+  const [capsOpen, setCapsOpen] = useState(false);
+  const [capsBusy, setCapsBusy] = useState(false);
   const [posters, setPosters] = useState<Record<string, string>>({});
   /** Video sıkıştırma oranı (uri → 0..1); 1 olunca rozet gizlenir. */
   const [preparing, setPreparing] = useState<Record<string, number>>({});
@@ -178,6 +186,67 @@ export function CommentComposer({
       startVideoWork(picked);
     },
     [assets.length, startVideoWork],
+  );
+
+  /**
+   * Kütüphane caps'i yorum eki olur: medya `caps` kovasından geçici dosyaya
+   * indirilip normal yükleme akışına girer — yorum medyası `posts` kovasında
+   * tutulduğu için depo adresi doğrudan taşınamaz, dosya kopyalanır.
+   */
+  const attachCaps = useCallback(
+    async (post: CapsPost) => {
+      if (assets.length >= MAX_ATTACHMENTS || capsBusy) {
+        return;
+      }
+      const isVideo = post.media_type === 'video';
+      const storagePath = isVideo ? post.video_path : post.image_path;
+      const url = publicMediaUrl('caps', storagePath);
+      if (!url) {
+        onError('Caps medyası bulunamadı.');
+        return;
+      }
+      setCapsBusy(true);
+      try {
+        const ext = isVideo ? 'mp4' : 'png';
+        let uri: string | null = null;
+        if (Platform.OS === 'web') {
+          const blob = await (await fetch(url)).blob();
+          uri = URL.createObjectURL(blob);
+        } else {
+          const FileSystem = await import('expo-file-system/legacy');
+          const directory = FileSystem.cacheDirectory;
+          if (directory) {
+            uri = (
+              await FileSystem.downloadAsync(url, `${directory}caps-comment-${Date.now()}.${ext}`)
+            ).uri;
+          }
+        }
+        if (!uri) {
+          onError('Caps indirilemedi. Bağlantını kontrol edip tekrar dene.');
+          return;
+        }
+        const asset: PickedAsset = {
+          uri,
+          mediaType: post.media_type,
+          mimeType: isVideo ? 'video/mp4' : 'image/png',
+          fileName: `caps.${ext}`,
+          width: null,
+          height: null,
+          durationMs: null,
+          fileSize: null,
+        };
+        haptics.selection();
+        setAssets((current) => [...current, asset].slice(0, MAX_ATTACHMENTS));
+        if (isVideo) {
+          startVideoWork([asset]);
+        }
+      } catch {
+        onError('Caps indirilemedi. Bağlantını kontrol edip tekrar dene.');
+      } finally {
+        setCapsBusy(false);
+      }
+    },
+    [assets.length, capsBusy, onError, startVideoWork],
   );
 
   const removeAsset = (uri: string) => {
@@ -380,6 +449,16 @@ export function CommentComposer({
             label="Kamera"
             onPress={() => void addAssets('camera', 'all')}
           />
+          {capsOn ? (
+            <PickerChip
+              icon="happy-outline"
+              label="Caps"
+              onPress={() => {
+                setPickerOpen(false);
+                setCapsOpen(true);
+              }}
+            />
+          ) : null}
         </View>
       ) : null}
 
@@ -473,6 +552,19 @@ export function CommentComposer({
         <AppText variant="caption" color="textTertiary" align="right" style={styles.counter}>
           {value.length}/{MAX_LENGTH}
         </AppText>
+      ) : null}
+
+      {capsOn ? (
+        <CapsQuickPickSheet
+          visible={capsOpen}
+          title="Yoruma caps ekle"
+          subtitle="Bir kapağa dokun — yoruma ek olarak eklenir"
+          onClose={() => setCapsOpen(false)}
+          onPick={(post) => {
+            setCapsOpen(false);
+            void attachCaps(post);
+          }}
+        />
       ) : null}
     </View>
   );

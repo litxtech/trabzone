@@ -52,7 +52,7 @@ const FLAG_SECTIONS: {
     key: 'modules',
     title: 'Menü ve modüller',
     subtitle: 'Hamburger menü girişleri ve açtıkları modül ekranları.',
-    prefixes: ['module.', 'map.'],
+    prefixes: ['module.', 'map.', 'prayer.'],
   },
   {
     key: 'social',

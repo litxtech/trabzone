@@ -213,12 +213,22 @@ export class KonseyAudio {
     await this.setAudioProfile('media');
 
     try {
-      await room.connect(serverUrl, token, { autoSubscribe: true });
+      // Sessiz katılımda (deafened) uzak ses izleri hiç abone edilmez:
+      // autoSubscribe=false ile WebRTC decode/oynatma ısınması başlamaz;
+      // kullanıcı "Sesi aç" dediğinde setSubscribed(true) izleri açar.
+      await room.connect(serverUrl, token, { autoSubscribe: !this.deafened });
     } catch {
       // Başarısız odada dinleyici kalmasın; motor zaten kapanıyor.
       room.removeAllListeners();
       await room.disconnect().catch(() => undefined);
       this.room = null;
+      // setAudioProfile('media') room.connect'ten ÖNCE iOS audio session'ı
+      // aktive eder; bağlantı düşerse session açık kalırsa AVAudioSession
+      // gereksiz aktif kalır (ısınma + mikrofon göstergesi). Temizle.
+      const native = loadNative();
+      if (native) {
+        await native.AudioSession.stopAudioSession().catch(() => undefined);
+      }
       return false;
     }
 
@@ -279,9 +289,11 @@ export class KonseyAudio {
           this.events.onMicLive?.(false);
           return false;
         }
+        if (!this.micWanted || room !== this.room) return false;
         // Konuşma profili mic açılmadan ÖNCE kurulur: WebRTC capture
         // yolu voice-communication işlemcisine (AEC/NS) bu modda geçer.
         await this.setAudioProfile('communication');
+        if (!this.micWanted || room !== this.room) return false;
       }
       await room.localParticipant.setMicrophoneEnabled(enabled);
       if (!enabled) {

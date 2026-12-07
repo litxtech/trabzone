@@ -4,7 +4,8 @@
 //   1) pg_cron → net.http_post, `x-ai-news-token` başlığı ile (15 dakikalık döngü).
 //   2) Admin paneli → kullanıcı JWT'si ile (elle çalıştırma, AI yardımı, tanılama).
 //
-// DeepSeek anahtarı yalnızca burada, `DEEPSEEK_API_KEY` ortam değişkeninden okunur.
+// DeepSeek anahtarı `app_settings['ai.deepseek_api_key']` kaydından (admin
+// paneli) okunur; kayıt yoksa `DEEPSEEK_API_KEY` ortam değişkenine düşer.
 // İstemciye asla dönmez, loglanmaz.
 //
 // Akış: arama → kayıt/tekrar eleme → sınıflandırma → kaynak doğrulama →
@@ -24,6 +25,7 @@ import {
   type DistrictImageCredit,
 } from './district-credits.ts';
 import { NEWS_STYLE_RULES, isPageChromeHeavy, polishNewsText, stripSourceCredits } from '../_shared/news-style.ts';
+import { deepseekApiKey, deepseekKeyConfigured } from '../_shared/deepseek-key.ts';
 
 // Varsayılan şehir bağlamı: Trabzon. Diğer şehirlerin ilçe listesi çalışma
 // başlangıcında `ai_news_run_begin` yanıtındaki `city.districts` ile gelir.
@@ -557,7 +559,7 @@ async function deepseek(
   payload: Json | null,
   method = 'POST',
 ): Promise<{ ok: boolean; status: number; data: Json; text: string }> {
-  const apiKey = env('DEEPSEEK_API_KEY');
+  const apiKey = await deepseekApiKey();
   if (!apiKey) throw new Error('deepseek_key_missing');
 
   const response = await fetch(`${deepseekBase()}${path}`, {
@@ -3357,9 +3359,7 @@ Deno.serve(async (req: Request) => {
             ? 'secret_keys_json'
             : 'missing',
       anon_key: anonKey().length > 0,
-      service_key_head: serviceKey().slice(0, 6),
-      anon_key_head: anonKey().slice(0, 6),
-      deepseek_key: env('DEEPSEEK_API_KEY').length > 0,
+      deepseek_key: await deepseekKeyConfigured(),
       supabase_url: supabaseUrl().length > 0,
     });
   }
@@ -3369,17 +3369,14 @@ Deno.serve(async (req: Request) => {
   const jwt = authorization.replace(/^Bearer\s+/i, '').trim();
 
   let workerAuthorized = false;
-  let workerAuthError: string | null = null;
   if (headerToken) {
     try {
-      const { data, error } = await svc<boolean>('ai_news_worker_token_ok', {
+      const { data } = await svc<boolean>('ai_news_worker_token_ok', {
         p_token: headerToken,
       });
       workerAuthorized = data === true;
-      workerAuthError = error;
-    } catch (error) {
+    } catch {
       workerAuthorized = false;
-      workerAuthError = preview(String(error), 200);
     }
   }
 
@@ -3390,12 +3387,7 @@ Deno.serve(async (req: Request) => {
   }
 
   if (!workerAuthorized && !adminAuthorized) {
-    return json(401, {
-      error: 'unauthorized',
-      token_present: headerToken.length > 0,
-      token_length: headerToken.length,
-      token_error: workerAuthError,
-    });
+    return json(401, { error: 'unauthorized' });
   }
 
   if (action === 'diagnostics') {

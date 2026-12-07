@@ -12,6 +12,7 @@ import {
   fetchActiveUpdateCampaign,
   postponeUpdateCampaign,
 } from './update-service';
+import { fetchReleaseNotesDraft, type ReleaseNotesDraftInput } from './release-notes-service';
 import type { UpdateCampaignInput } from './types';
 
 export const updateKeys = {
@@ -123,5 +124,15 @@ export function useAdminResetUpdateCampaignInteractions() {
       void queryClient.invalidateQueries({ queryKey: updateKeys.adminList });
       void queryClient.invalidateQueries({ queryKey: updateKeys.active });
     },
+  });
+}
+
+/**
+ * Sürüm kartı için AI yenilik notu taslağı üretir (release-notes edge
+ * function). Sonucu yazmaz; admin panelinde düzenlenip ayrıca kaydedilir.
+ */
+export function useReleaseNotesDraft() {
+  return useMutation({
+    mutationFn: (input: ReleaseNotesDraftInput) => unwrap(fetchReleaseNotesDraft(input)),
   });
 }

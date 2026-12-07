@@ -25,6 +25,7 @@ import { haptics } from '@/utils/haptics';
 import { useSession } from '@/stores/auth-store';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
 import { ProfileContentTabs } from './ProfileContentTabs';
+import { onProfilePreviewScroll } from '@/features/media/components/VideoGridPreview';
 
 type Props = {
   visible: boolean;
@@ -191,6 +192,8 @@ function ProfilePreviewSheet({
           </View>
         ) : (
           <ScrollView
+            onScroll={onProfilePreviewScroll}
+            scrollEventThrottle={160}
             style={styles.scroll}
             contentContainerStyle={styles.content}
             showsVerticalScrollIndicator={false}

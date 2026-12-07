@@ -3,7 +3,8 @@
 // Neden edge function: DeepSeek API anahtarı istemci paketine giremez. İstemci
 // yalnızca kendi Supabase JWT'siyle buraya gelir; function önce kullanıcının
 // yönetici olduğunu `admin_blog_ai_check` RPC'siyle doğrular, sonra anahtarı
-// yalnızca sunucuda bulunan `DEEPSEEK_API_KEY` ortam değişkeninden okur.
+// yalnızca sunucuda çözümlenir: önce `app_settings['ai.deepseek_api_key']`
+// (admin panelinden yönetilir), yoksa `DEEPSEEK_API_KEY` ortam değişkeni.
 //
 // Eylemler:
 //   full     -> yazı + tüm SEO alanları (tek çağrıda eksiksiz taslak)
@@ -24,6 +25,8 @@
 //   DEEPSEEK_API_KEY   (zorunlu)
 //   DEEPSEEK_BASE_URL  (opsiyonel, varsayılan https://api.deepseek.com)
 //   SUPABASE_URL, SUPABASE_ANON_KEY otomatik gelir.
+
+import { deepseekApiKey } from '../_shared/deepseek-key.ts';
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -336,7 +339,7 @@ type DeepSeekCall = {
 };
 
 async function callDeepSeek(call: DeepSeekCall): Promise<{ content: string; usage: Usage }> {
-  const apiKey = env('DEEPSEEK_API_KEY');
+  const apiKey = await deepseekApiKey();
   if (!apiKey) throw new Error('deepseek_key_missing');
   const base = (env('DEEPSEEK_BASE_URL') || 'https://api.deepseek.com').replace(/\/+$/, '');
   const model = call.model || 'deepseek-chat';

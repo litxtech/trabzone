@@ -65,6 +65,17 @@ function tabFromParam(value: string | string[] | undefined): TabKey | null {
   return MARKET_TABS.includes(key as TabKey) ? (key as TabKey) : null;
 }
 
+const REPORT_STATUS_LABELS: Record<string, string> = {
+  open: 'Açık',
+  new: 'Yeni',
+  received: 'Alındı',
+  under_review: 'İnceleniyor',
+  resolved: 'Çözüldü',
+  dismissed: 'Geçersiz',
+  action_taken: 'İşlem yapıldı',
+  closed: 'Kapandı',
+};
+
 const LISTING_STATUS_LABELS: Record<string, string> = {
   draft: 'Taslak',
   pending: 'İncelemede',
@@ -1468,7 +1479,7 @@ function ListingDetailBody({
                   </AppText>
                 ) : null}
               </View>
-              <Badge label={report.status} tone="neutral" />
+              <Badge label={REPORT_STATUS_LABELS[report.status] ?? report.status} tone="neutral" />
             </View>
           ))}
         </Card>

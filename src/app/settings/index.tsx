@@ -62,6 +62,7 @@ export default function SettingsScreen() {
   const liveNewsOn = useFeature('module.live_news');
   const callsOn = useFeature('module.calls');
   const supportOn = useFeature('module.support');
+  const prayerOn = useFeature('module.prayer');
 
   const fullName = profile ? `${profile.first_name} ${profile.last_name}`.trim() : 'Trabzone üyesi';
   const emailDisplay = accountEmailDisplay(session?.user.email);
@@ -158,6 +159,17 @@ export default function SettingsScreen() {
                 label="Arama geçmişi"
                 value="Geçmiş ve engeller"
                 onPress={() => router.push('/calls' as never)}
+              />
+              <Divider />
+            </>
+          ) : null}
+          {prayerOn ? (
+            <>
+              <SettingRow
+                icon="alarm-outline"
+                label="Ezan Vakitleri"
+                value="Konum · bildirim · ses"
+                onPress={() => router.push('/namaz-ayarlar' as never)}
               />
               <Divider />
             </>

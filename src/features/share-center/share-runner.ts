@@ -1,4 +1,5 @@
 import { linkPlaceContent } from '@/features/explore/services/explore-service';
+import { actOnAiEditorArticle } from '@/features/ai-editor/service';
 import { mapPinSet } from '@/features/map/services/map-data';
 import { setContentLocation } from '@/features/tags/services/tag-service';
 import { createCommunityPost } from '@/features/community/services/community-service';
@@ -240,6 +241,18 @@ async function runPostJob(id: string, payload: SharePostPayload, controller: Abo
   await publishPost(id, payload, media, controller);
 }
 
+/**
+ * AI editör taslağından gelen gönderi yayınlanınca makaleyi
+ * `published` olarak işaretler. En iyi çaba: yetki/RPC hatası
+ * paylaşım akışını etkilemez.
+ */
+function markAiArticlePublished(articleId: string | null | undefined, postId: string) {
+  if (!articleId) {
+    return;
+  }
+  void actOnAiEditorArticle(articleId, 'mark_published', null, postId);
+}
+
 async function publishPost(
   id: string,
   payload: SharePostPayload,
@@ -259,6 +272,7 @@ async function publishPost(
   if (wasReached) {
     const found = await findExistingPost(job.ownerUsername, media[0]?.path, payload.body);
     if (found) {
+      markAiArticlePublished(payload.aiArticleId, found);
       finishPublished(id, { postId: found });
       return;
     }
@@ -304,6 +318,7 @@ async function publishPost(
     // Yayın aşamasında da aynı içerik zaten varsa mükerrer oluşturmayız.
     const found = await findExistingPost(job.ownerUsername, media[0]?.path, payload.body);
     if (found) {
+      markAiArticlePublished(payload.aiArticleId, found);
       finishPublished(id, { postId: found });
       return;
     }
@@ -331,6 +346,7 @@ async function publishPost(
       label: payload.mapPin.label,
     }).catch(() => undefined);
   }
+  markAiArticlePublished(payload.aiArticleId, postId);
   finishPublished(id, { postId });
 }
 

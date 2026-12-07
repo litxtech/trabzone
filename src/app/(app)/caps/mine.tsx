@@ -13,7 +13,7 @@ import {
 } from '@/features/caps/hooks/use-caps';
 import { useVisibleIds } from '@/features/caps/hooks/use-visible-ids';
 import type { CapsPost } from '@/features/caps/types';
-import { openInAppShare } from '@/features/share/in-app/share-store';
+import { useMeasuredWidth } from '@/hooks/use-measured-width';
 import { useTheme } from '@/theme/ThemeProvider';
 import { toMessage } from '@/utils/error-message';
 import { haptics } from '@/utils/haptics';
@@ -60,7 +60,12 @@ export default function MyCapsScreen() {
     return [...placed, ...rest];
   }, [items, localOrder, tab]);
   const { visible, onViewableItemsChanged, viewabilityConfig } = useVisibleIds<CapsPost>();
-  const cardWidth = (width - 32 - GRID_GAP) / 2;
+  // Izgara genişliği `onLayout` ile ölçülür — pencere genişliği Screen +
+  // liste padding'lerini içermez, son sütun sağ kenarın altında kesiliyordu.
+  const grid = useMeasuredWidth(
+    Math.max(1, width - theme.layout.screenPadding * 2),
+  );
+  const cardWidth = (grid.width - 32 - GRID_GAP) / 2;
 
   const toggleManage = () => {
     haptics.selection();
@@ -166,6 +171,7 @@ export default function MyCapsScreen() {
       </View>
 
       <FlatList
+        onLayout={grid.onLayout}
         data={orderedItems}
         keyExtractor={(item: CapsPost) => item.id}
         numColumns={2}
@@ -179,9 +185,17 @@ export default function MyCapsScreen() {
               post={item}
               width={cardWidth}
               active={visible.has(item.id)}
-              onPress={manage ? () => undefined : (p) => openInAppShare({ kind: 'caps', caps: p })}
+              onPress={manage ? () => undefined : (p) => router.push(`/caps/${p.id}` as never)}
               onLongPress={manage ? undefined : () => setManage(true)}
             />
+            {tab === 'mine' && item.save_count > 0 ? (
+              <View pointerEvents="none" style={styles.savedChip}>
+                <Ionicons name="bookmark" size={9} color="#FFFFFF" />
+                <AppText variant="caption" color="#FFFFFF" style={styles.savedChipText}>
+                  {item.save_count}
+                </AppText>
+              </View>
+            ) : null}
             {manage ? (
               <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
                 <Pressable
@@ -292,6 +306,19 @@ const styles = StyleSheet.create({
   grid: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 24, gap: GRID_GAP },
   empty: { alignItems: 'center', gap: 14, paddingTop: 60, paddingHorizontal: 24 },
   createBtn: { borderRadius: 12, paddingHorizontal: 18, paddingVertical: 11 },
+  savedChip: {
+    position: 'absolute',
+    top: 7,
+    left: 7,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(4,8,18,0.72)',
+  },
+  savedChipText: { fontSize: 10, fontWeight: '700' },
   manageBadge: {
     position: 'absolute',
     top: 6,

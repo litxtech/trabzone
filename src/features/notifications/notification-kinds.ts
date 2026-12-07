@@ -35,6 +35,13 @@ export const NOTIFICATION_KIND_GROUPS: { title: string; rows: NotificationKindRo
         legacy: 'likes',
       },
       {
+        id: 'caps_saves',
+        label: 'Caps kayıtları',
+        description: 'Caps’lerini koleksiyonuna ekleyenler',
+        icon: 'bookmark-outline',
+        kinds: ['caps_saved'],
+      },
+      {
         id: 'comments',
         label: 'Yorumlar ve bahsetmeler',
         description: 'Yorumlar ve @bahsetmeler',
@@ -64,6 +71,18 @@ export const NOTIFICATION_KIND_GROUPS: { title: string; rows: NotificationKindRo
         icon: 'people-outline',
         kinds: ['group_invite'],
       },
+      {
+        id: 'checkin_joins',
+        label: 'Check-in katılımları',
+        description: 'Mekân check-in\'lerine katılım istekleri ve sonuçları',
+        icon: 'location-outline',
+        kinds: [
+          'activity_join_request',
+          'activity_join_accept',
+          'activity_join_decline',
+          'activity_join_cancel',
+        ],
+      },
     ],
   },
   {
@@ -89,6 +108,18 @@ export const NOTIFICATION_KIND_GROUPS: { title: string; rows: NotificationKindRo
         description: 'Yardım çağrıları, teklifler ve dayanışma duyuruları',
         icon: 'heart-half-outline',
         kinds: ['help'],
+      },
+    ],
+  },
+  {
+    title: 'EZAN',
+    rows: [
+      {
+        id: 'prayer',
+        label: 'Ezan vakitleri',
+        description: 'Namaz vakti bildirimleri; vakit bazlı ayarlar Ezan Vakitleri ekranında',
+        icon: 'alarm-outline',
+        kinds: ['prayer'],
       },
     ],
   },
@@ -237,5 +268,12 @@ export const NOTIFICATION_CHANNEL_LINKS: {
     description: 'Bağlantı kurulan kişiler, ilçe ve doğrulama',
     icon: 'options-outline',
     href: '/settings/live-news',
+  },
+  {
+    id: 'prayer_times',
+    label: 'Ezan vakitleri ve sesleri',
+    description: 'Konum, vakit bazlı bildirimler ve ezan sesi seçimi',
+    icon: 'alarm-outline',
+    href: '/namaz-ayarlar',
   },
 ];

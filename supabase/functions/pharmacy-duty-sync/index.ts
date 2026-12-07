@@ -236,7 +236,7 @@ Deno.serve(async (req: Request) => {
   const action = typeof body.action === 'string' ? body.action : 'sync';
 
   if (action === 'health') {
-    return json(200, { ok: true, source: SOURCE_URL, has_service_key: serviceHeaders().apikey.length > 0 });
+    return json(200, { ok: true });
   }
 
   const headerToken = req.headers.get('x-pharmacy-token') ?? '';

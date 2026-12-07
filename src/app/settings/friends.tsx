@@ -1,18 +1,21 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from '@/utils/router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText, Avatar, Card, Screen, ScreenHeader, Skeleton, QuickRefreshControl } from '@/components/ui';
 import {
   useCancelFriendRequest,
   useFriendRequests,
+  useMarkFriendRequestsSeen,
   useRemoveFriend,
   useRespondFriendRequest,
 } from '@/features/profile/hooks/use-friend-requests';
 import { useFriends } from '@/features/profile/hooks/use-profile-view';
 import { mediaPublicUrl } from '@/features/profile/services/media-service';
 import type { FriendItem, FriendRequestItem } from '@/features/profile/services/social-service';
+import { useFriendRequestsSeenStore } from '@/features/profile/store/friend-requests-seen-store';
+import { useSession } from '@/stores/auth-store';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
 import { VerifiedBadge } from '@/components/ui/VerifiedBadge';
@@ -28,8 +31,28 @@ export default function FriendsScreen() {
   const friends = useFriends(null);
   const [error, setError] = useState<string | null>(null);
 
+  const userId = useSession()?.user?.id ?? null;
+  const storedSeenAt = useFriendRequestsSeenStore((state) =>
+    userId ? state.seenAtByUser[userId] : undefined,
+  );
+  const markSeen = useMarkFriendRequestsSeen();
+  // Sayfa acilisindaki "gorulme" siniri: markSeen store'u guncelleyince
+  // satirlardaki "Yeni" isaretleri kaybolmasin diye eski deger ilk
+  // render'da saklanir.
+  const [baselineSeenAt] = useState<string | null>(() => storedSeenAt ?? null);
+
+  useEffect(() => {
+    markSeen();
+  }, [markSeen]);
+
   const incoming = (data ?? []).filter((item) => item.direction === 'in');
   const outgoing = (data ?? []).filter((item) => item.direction === 'out');
+
+  const isNewRequest = (item: FriendRequestItem) =>
+    item.direction === 'in' &&
+    (baselineSeenAt === null ||
+      new Date(item.created_at).getTime() > new Date(baselineSeenAt).getTime());
+  const newRequestCount = incoming.filter(isNewRequest).length;
 
   const onRespond = (item: FriendRequestItem, action: 'accepted' | 'rejected') => {
     setError(null);
@@ -130,6 +153,26 @@ export default function FriendsScreen() {
         </Card>
       ) : (
         <>
+          {newRequestCount > 0 ? (
+            <View
+              style={[
+                styles.newBanner,
+                { backgroundColor: theme.colors.primarySoft },
+              ]}
+            >
+              <Ionicons
+                name="person-add-outline"
+                size={15}
+                color={theme.colors.primaryDeep}
+              />
+              <AppText variant="label" color="primaryDeep" style={styles.flex}>
+                {newRequestCount === 1
+                  ? '1 yeni bağlantı isteği var'
+                  : `${newRequestCount} yeni bağlantı isteği var`}
+              </AppText>
+            </View>
+          ) : null}
+
           <View style={styles.section}>
             <View style={styles.sectionHead}>
               <AppText variant="h3">Gelen istekler</AppText>
@@ -153,6 +196,7 @@ export default function FriendsScreen() {
                     item={item}
                     last={index === incoming.length - 1}
                     busy={respond.isPending}
+                    isNew={isNewRequest(item)}
                     onOpen={() => router.push(`/profile/${item.username}` as never)}
                     primary={{ label: 'Kabul et', onPress: () => onRespond(item, 'accepted') }}
                     secondary={{ label: 'Reddet', onPress: () => onRespond(item, 'rejected') }}
@@ -277,6 +321,7 @@ function RequestRow({
   item,
   last,
   busy,
+  isNew = false,
   primary,
   secondary,
   onOpen,
@@ -284,6 +329,7 @@ function RequestRow({
   item: FriendRequestItem;
   last: boolean;
   busy: boolean;
+  isNew?: boolean;
   primary?: { label: string; onPress: () => void };
   secondary: { label: string; onPress: () => void };
   onOpen: () => void;
@@ -315,6 +361,13 @@ function RequestRow({
             </AppText>
             {item.is_verified ? (
               <VerifiedBadge name="checkmark-circle" size={14} color={theme.colors.primary} />
+            ) : null}
+            {isNew ? (
+              <View style={[styles.newChip, { backgroundColor: theme.colors.primarySoft }]}>
+                <AppText variant="caption" color="primaryDeep">
+                  Yeni
+                </AppText>
+              </View>
             ) : null}
           </View>
           <AppText variant="caption" color="textTertiary" numberOfLines={1}>
@@ -448,6 +501,20 @@ const styles = StyleSheet.create({
   stateCard: { alignItems: 'center', gap: 10, marginTop: 16 },
   retry: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 999 },
   section: { gap: 8, marginTop: 16 },
+  newBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    marginTop: 14,
+  },
+  newChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
   sectionHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   emptyCard: { alignItems: 'center', gap: 8, paddingVertical: 22, borderWidth: 0 },
   listCard: { overflow: 'hidden' },

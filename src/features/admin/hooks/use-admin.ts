@@ -472,6 +472,25 @@ export function useSettingSet() {
   });
 }
 
+export function useAiKeyStatus() {
+  return useQuery({
+    queryKey: adminKeys.aiKey,
+    queryFn: async () => unwrap(await admin.fetchAiKeyStatus()),
+    staleTime: 60_000,
+  });
+}
+
+export function useAiKeySet() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { key: string; reason: string }) =>
+      unwrap(await admin.setAiKey(input.key, input.reason)),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: adminKeys.aiKey });
+    },
+  });
+}
+
 export function useFeatureFlags() {
   return useQuery({
     queryKey: adminKeys.flags,
@@ -637,6 +656,82 @@ export function useSystemHealth() {
     queryFn: async () => unwrap(await admin.fetchSystemHealth()),
     staleTime: 30_000,
     refetchInterval: 60_000,
+  });
+}
+
+export function usePublicIdReport() {
+  return useQuery({
+    queryKey: ['admin', 'public-id-report'] as const,
+    queryFn: async () => unwrap(await admin.fetchPublicIdReport()),
+    staleTime: 60_000,
+  });
+}
+
+export function useUserPublicId(userId: string | null | undefined) {
+  return useQuery({
+    queryKey: ['admin', 'public-id', userId ?? 'none'] as const,
+    queryFn: async () => admin.fetchUserPublicId(userId as string),
+    enabled: Boolean(userId),
+    staleTime: 300_000,
+  });
+}
+
+export function useHealthOverview() {
+  return useQuery({
+    queryKey: adminKeys.health,
+    queryFn: async () => unwrap(await admin.fetchHealthOverview()),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useHealthModule(key: string | null) {
+  return useQuery({
+    queryKey: adminKeys.healthModule(key ?? 'none'),
+    queryFn: async () => unwrap(await admin.fetchHealthModule(key as string)),
+    enabled: Boolean(key),
+    staleTime: 15_000,
+  });
+}
+
+function useHealthInvalidate() {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: adminKeys.health });
+    void client.invalidateQueries({ queryKey: ['admin', 'health'] });
+  };
+}
+
+export function useHealthRunCheck() {
+  const invalidate = useHealthInvalidate();
+  return useMutation({
+    mutationFn: async (checkId: number) => unwrap(await admin.runHealthCheck(checkId)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useHealthRunModule() {
+  const invalidate = useHealthInvalidate();
+  return useMutation({
+    mutationFn: async (key: string) => unwrap(await admin.runHealthModule(key)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useHealthRunAll() {
+  const invalidate = useHealthInvalidate();
+  return useMutation({
+    mutationFn: async () => unwrap(await admin.runHealthAll()),
+    onSuccess: invalidate,
+  });
+}
+
+export function useHealthAlertAction() {
+  const invalidate = useHealthInvalidate();
+  return useMutation({
+    mutationFn: async (input: { id: string; action: 'ack' | 'resolve' | 'reopen' }) =>
+      unwrap(await admin.healthAlertAction(input.id, input.action)),
+    onSuccess: invalidate,
   });
 }
 
@@ -808,5 +903,151 @@ export function useSetTagState() {
       void client.invalidateQueries({ queryKey: ['admin', 'tags'] });
       void client.invalidateQueries({ queryKey: ['tags'] });
     },
+  });
+}
+
+// -----------------------------------------------------------------------------
+// Duyurular (0462)
+// -----------------------------------------------------------------------------
+
+export function useRichAnnouncements(params: {
+  status?: string | null;
+  type?: string | null;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}) {
+  return useQuery({
+    queryKey: adminKeys.richAnnouncements(params),
+    queryFn: async () => unwrap(await admin.fetchRichAnnouncements(params)),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useRichAnnouncement(id: string | null | undefined) {
+  return useQuery({
+    queryKey: adminKeys.richAnnouncement(id ?? 'none'),
+    queryFn: async () => unwrap(await admin.fetchRichAnnouncement(id as string)),
+    enabled: Boolean(id),
+  });
+}
+
+function useInvalidateRichAnnouncements() {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: ['admin', 'rich-announcement'] });
+    void client.invalidateQueries({ queryKey: ['admin', 'rich-announcements'] });
+  };
+}
+
+export function useSaveRichAnnouncement() {
+  const invalidate = useInvalidateRichAnnouncements();
+  return useMutation({
+    mutationFn: async (input: Parameters<typeof admin.saveRichAnnouncement>[0]) =>
+      unwrap(await admin.saveRichAnnouncement(input)),
+    onSettled: invalidate,
+  });
+}
+
+export function usePublishRichAnnouncement() {
+  const invalidate = useInvalidateRichAnnouncements();
+  return useMutation({
+    mutationFn: async (input: { id: string; at?: string | null; reason?: string | null }) =>
+      unwrap(await admin.publishRichAnnouncement(input.id, input.at ?? null, input.reason ?? null)),
+    onSettled: invalidate,
+  });
+}
+
+export function usePauseRichAnnouncement() {
+  const invalidate = useInvalidateRichAnnouncements();
+  return useMutation({
+    mutationFn: async (input: { id: string; reason?: string | null }) =>
+      unwrap(await admin.pauseRichAnnouncement(input.id, input.reason ?? null)),
+    onSettled: invalidate,
+  });
+}
+
+export function useResumeRichAnnouncement() {
+  const invalidate = useInvalidateRichAnnouncements();
+  return useMutation({
+    mutationFn: async (input: { id: string; reason?: string | null }) =>
+      unwrap(await admin.resumeRichAnnouncement(input.id, input.reason ?? null)),
+    onSettled: invalidate,
+  });
+}
+
+export function useArchiveRichAnnouncement() {
+  const invalidate = useInvalidateRichAnnouncements();
+  return useMutation({
+    mutationFn: async (input: { id: string; reason: string }) =>
+      unwrap(await admin.archiveRichAnnouncement(input.id, input.reason)),
+    onSettled: invalidate,
+  });
+}
+
+export function usePinRichAnnouncement() {
+  const invalidate = useInvalidateRichAnnouncements();
+  return useMutation({
+    mutationFn: async (input: { id: string; pinned: boolean; reason?: string | null }) =>
+      unwrap(await admin.pinRichAnnouncement(input.id, input.pinned, input.reason ?? null)),
+    onSettled: invalidate,
+  });
+}
+
+export function useDeleteRichAnnouncement() {
+  const invalidate = useInvalidateRichAnnouncements();
+  return useMutation({
+    mutationFn: async (input: { id: string; reason?: string | null }) =>
+      unwrap(await admin.deleteRichAnnouncement(input.id, input.reason ?? null)),
+    onSettled: invalidate,
+  });
+}
+
+export function useRepushRichAnnouncement() {
+  const invalidate = useInvalidateRichAnnouncements();
+  return useMutation({
+    mutationFn: async (input: { id: string; reason: string }) =>
+      unwrap(await admin.repushRichAnnouncement(input.id, input.reason)),
+    onSettled: invalidate,
+  });
+}
+
+export function useRichAudiencePreview(audience: { type: string; value?: string } | null) {
+  return useQuery({
+    queryKey: adminKeys.audience(audience),
+    queryFn: async () => unwrap(await admin.previewRichAudience(audience as never)),
+    enabled: Boolean(audience?.type),
+    staleTime: 30_000,
+  });
+}
+
+export function useRichAnnouncementRecipients(params: {
+  id: string | undefined;
+  filter?: string;
+  query?: string;
+  limit?: number;
+  offset?: number;
+}) {
+  return useQuery({
+    queryKey: ['admin', 'rich-announcement-recipients', params],
+    queryFn: async () => unwrap(await admin.fetchRichAnnouncementRecipients(params as never)),
+    enabled: Boolean(params.id),
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useRichAnnouncementLinkStats(id: string | undefined) {
+  return useQuery({
+    queryKey: ['admin', 'rich-announcement-links', id],
+    queryFn: async () => unwrap(await admin.fetchRichAnnouncementLinkStats(id as string)),
+    enabled: Boolean(id),
+  });
+}
+
+export function useRichAnnouncementRevision(id: string | undefined, version: number | null) {
+  return useQuery({
+    queryKey: ['admin', 'rich-announcement-revision', id, version],
+    queryFn: async () => unwrap(await admin.fetchRichAnnouncementRevision(id as string, version as number)),
+    enabled: Boolean(id && version),
   });
 }

@@ -141,6 +141,15 @@ export const ADMIN_NAV: AdminNavGroup[] = [
           'DeepSeek araştırması, doğrulama, lisanslı görsel, otomatik yayın ve maliyet kontrolü',
       },
       {
+        key: 'ai-news-editor',
+        label: 'AI Haber Editörü',
+        href: '/admin/ai-editor',
+        icon: 'create-outline',
+        permissions: ['news.manage'],
+        description:
+          'DeepSeek araştırma/dogrulama editörü: ayarlar, editör yetkileri, haber kaynakları ve maliyet',
+      },
+      {
         key: 'live-news',
         label: 'Anlık Haber Yönetimi',
         href: '/admin/live-news',
@@ -269,6 +278,15 @@ export const ADMIN_NAV: AdminNavGroup[] = [
           'AFAD/USGS kaynak sağlığı, senkron kayıtları, bölge ayarları, deprem bildirimleri ve olay incelemesi',
       },
       {
+        key: 'prayer',
+        label: 'Ezan Sesleri',
+        href: '/admin/ezan-sesleri',
+        icon: 'musical-notes-outline',
+        permissions: ['prayer.view'],
+        description:
+          'Ezan sesi kütüphanesi, video→ses çıkarımı, varsayılan ses, kullanım hakları ve AlAdhan API sağlığı',
+      },
+      {
         key: 'reports',
         label: 'Şikâyet ve Moderasyon',
         href: '/admin/reports',
@@ -309,6 +327,14 @@ export const ADMIN_NAV: AdminNavGroup[] = [
         icon: 'notifications-outline',
         permissions: ['notify.view'],
         description: 'Hedef kitleli bildirim kampanyaları',
+      },
+      {
+        key: 'announcements',
+        label: 'Duyuru Yönetimi',
+        href: '/admin/announcements',
+        icon: 'megaphone-outline',
+        permissions: ['announce.view'],
+        description: 'Zengin içerikli duyurular, hedef kitle, okuma takibi ve push',
       },
       {
         key: 'cms',
@@ -478,12 +504,12 @@ export const ADMIN_NAV: AdminNavGroup[] = [
       },
       {
         key: 'system-health',
-        label: 'Sistem ve Entegrasyonlar',
+        label: 'Trabzone Health',
         href: '/admin/system',
         icon: 'pulse-outline',
         permissions: ['system.view'],
         badge: 'errors',
-        description: 'Veritabanı, storage, hata ve entegrasyon durumu',
+        description: 'Sistem sağlığı, modül kontrolleri, uyarılar ve entegrasyonlar',
       },
       {
         key: 'audit',

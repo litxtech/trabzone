@@ -324,7 +324,7 @@ function ModuleRow({ module }: { module: MapAdminOverview['modules'][number] }) 
         <AppText variant="bodyStrong">{module.label}</AppText>
         <AppText variant="caption" color="textTertiary">
           {module.state === 'ready'
-            ? 'Veritabanı, RPC ve istemci akışı bağlı.'
+            ? 'Veritabanı ve uygulama bağlantısı kurulu.'
             : module.state === 'partial'
               ? 'Çekirdek akış var; bazı alt özellikler henüz bağlı değil.'
               : 'Veri kaynağı veya servis bağlı değil; tamamlanmış olarak işaretlenmez.'}

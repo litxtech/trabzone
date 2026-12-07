@@ -37,10 +37,6 @@ import {
   type RealEstateFilters,
 } from '@/features/real-estate/components/RealEstateFilterSheet';
 import { ExploreTile } from '@/features/real-estate/components/ExploreTile';
-import {
-  SHOW_SAMPLE_LISTINGS,
-  sampleRealEstateListings,
-} from '@/features/real-estate/data/sample-listings';
 import { perf } from '@/perf';
 import { useTheme } from '@/theme/ThemeProvider';
 import { haptics } from '@/utils/haptics';
@@ -137,14 +133,10 @@ export default function RealEstateHomeScreen() {
   // Keşfet ızgarası: sayfanın tamamı tek bir sonsuz liste; filtreler
   // aynı parametre nesnesiyle RPC'ye taşınır.
   const results = useRealEstateExplore(listParams);
-  const resultItems = useMemo(() => {
-    const items = results.data?.pages.flatMap((page) => page.items) ?? [];
-    // TEST: örnek ilanlar yalnızca filtre/arama yokken ızgaraya karışır;
-    // arama sonucunda sahte kayıtlar "bulunamadı" detayına düşmesin diye.
-    return SHOW_SAMPLE_LISTINGS && !isFiltering
-      ? [...items, ...sampleRealEstateListings()]
-      : items;
-  }, [results.data?.pages, isFiltering]);
+  const resultItems = useMemo(
+    () => results.data?.pages.flatMap((page) => page.items) ?? [],
+    [results.data?.pages],
+  );
   const total = results.data?.pages[0]?.total ?? null;
 
   const pageWidth = Math.min(width, CONTENT_MAX_WIDTH);

@@ -19,8 +19,15 @@ import {
   type UsernameChangeStatus,
 } from '../services/profile-service';
 import { deleteProfileMedia, uploadProfileMedia, type MediaKind } from '../services/media-service';
-import { blockUser, fetchBlockedUsers, unblockUser } from '../services/social-service';
-import type { BlockedUser } from '../services/social-service';
+import {
+  blockUser,
+  fetchBlockedUsers,
+  fetchRestrictedUsers,
+  restrictUser,
+  unblockUser,
+  unrestrictUser,
+} from '../services/social-service';
+import type { BlockedUser, RestrictedUser } from '../services/social-service';
 import { profileQueryKeys } from './use-my-profile';
 
 export function useMyPrivacySettings() {
@@ -298,5 +305,56 @@ export function useUnblockUser() {
       invalidateAfterBlockChange(queryClient);
       void queryClient.invalidateQueries({ queryKey: profileQueryKeys.me });
     },
+  });
+}
+
+// -----------------------------------------------------------------------------
+// Restrict (kısıtlama)
+// -----------------------------------------------------------------------------
+
+export function useRestrictedUsers() {
+  return useQuery<RestrictedUser[]>({
+    queryKey: ['restricted-users'],
+    queryFn: async () => {
+      const result = await fetchRestrictedUsers();
+      if (!result.ok) {
+        throw result.error;
+      }
+      return result.data;
+    },
+    staleTime: 30_000,
+  });
+}
+
+function invalidateAfterRestrictChange(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: ['restricted-users'] });
+  void queryClient.invalidateQueries({ queryKey: ['friends'] });
+  void queryClient.invalidateQueries({ queryKey: ['profile-connections'] });
+  void queryClient.invalidateQueries({ queryKey: ['profile-view'] });
+}
+
+export function useRestrictUser() {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: async (userId) => {
+      const result = await restrictUser(userId);
+      if (!result.ok) {
+        throw new Error(result.error.message);
+      }
+    },
+    onSuccess: () => invalidateAfterRestrictChange(queryClient),
+  });
+}
+
+export function useUnrestrictUser() {
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, string>({
+    mutationFn: async (userId) => {
+      const result = await unrestrictUser(userId);
+      if (!result.ok) {
+        throw new Error(result.error.message);
+      }
+    },
+    onSuccess: () => invalidateAfterRestrictChange(queryClient),
   });
 }

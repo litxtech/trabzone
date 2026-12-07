@@ -11,9 +11,9 @@ import { deleteFromR2, isR2Path, R2_ENABLED } from '@/features/media/r2-service'
  * Hesap silme akisi (Apple App Store 5.1.1(v) / Google Play uyumlu).
  *
  * Sunucu tarafi adimlari:
- *  1. `account_deletion_preflight()`: sifre/onay/son-yonetici kontrolleri ve
- *     silinecek medya envanteri. Hicbir veri silinmez; yanlis sifre girildiginde
- *     medya kaybi olmaz.
+ *  1. `account_deletion_preflight()`: onay/son-yonetici kontrolleri ve
+ *     silinecek medya envanteri. Hicbir veri silinmez; kullanici adi onayi
+ *     hataliysa medya kaybi olmaz.
  *  2. `apple-token` edge function: Apple ile giris yapildiysa Apple tarafindaki
  *     uygulama yetkisi geri alinir (Sign in with Apple kurali). Bu adim en iyi
  *     cabadir; basarisiz olsa da silme durdurulmaz, sonuc denetim kaydina yazilir.
@@ -141,8 +141,8 @@ export async function fetchMediaInventory(): Promise<Result<DeletionMediaInvento
 }
 
 /**
- * Silme isteğini veri silmeden doğrular. Şifre/onay hatalıysa medya dahil
- * hiçbir şey kaldırılmaz.
+ * Silme isteğini veri silmeden doğrular. Kullanıcı adı onayı hatalıysa medya
+ * dahil hiçbir şey kaldırılmaz.
  */
 export async function preflightDeletion(input: {
   confirm: string;
@@ -335,6 +335,8 @@ export async function requestAccountDeletion(input: {
  * Hesabı eksiksiz siler: doğrula → Apple jetonunu geri al → medyayı (R2 +
  * Storage) temizle → hesabı kalıcı olarak kaldır. Doğrulama veya medya adımı
  * başarısız olursa hesap silinmez.
+ * (`password` parametresi geriye dönük uyumluluk için duruyor; sunucu artık
+ * şifre doğrulaması yapmıyor.)
  */
 export async function deleteAccountCompletely(
   input: {

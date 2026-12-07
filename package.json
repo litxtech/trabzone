@@ -45,7 +45,8 @@
     "r2:dev": "node scripts/r2-enable-dev.mjs",
     "apple:secret": "node scripts/apple-client-secret.mjs",
     "email:worker": "node scripts/email-worker.mjs",
-    "eas-build-post-install": "node scripts/check-entitlements.mjs"
+    "eas-build-post-install": "node scripts/check-entitlements.mjs",
+    "release:notes": "node scripts/release-notes.mjs"
   },
   "expo": {
     "autolinking": {

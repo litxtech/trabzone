@@ -8,6 +8,7 @@ import { fail, ok, type Result } from '@/utils/result';
 import type {
   AdminMe,
   AdminOnlineUser,
+  AiKeyStatus,
   AdminOrderDetail,
   AdminOrderRow,
   AdminSession,
@@ -17,7 +18,13 @@ import type {
   AdminFeatureBan,
   AdminOverview,
   Announcement,
+  AnnouncementAudience,
+  AnnouncementDetail,
+  AnnouncementLinkStat,
   AnnouncementList,
+  AnnouncementListResponse,
+  AnnouncementRecipientsPage,
+  AnnouncementRevision,
   AppSetting,
   AuditResponse,
   Campaign,
@@ -52,6 +59,9 @@ import type {
   StoriesResponse,
   SupportTemplate,
   SystemHealth,
+  HealthAlertItem,
+  HealthModuleDetail,
+  HealthOverview,
   UserAction,
   UserFilters,
 } from '../types';
@@ -82,17 +92,22 @@ export const adminKeys = {
   messageReports: (queue: string) => ['admin', 'message-reports', queue] as const,
   messageReport: (id: string) => ['admin', 'message-report', id] as const,
   campaigns: (params: unknown) => ['admin', 'campaigns', params] as const,
+  richAnnouncements: (params: unknown) => ['admin', 'rich-announcements', params] as const,
+  richAnnouncement: (id: string) => ['admin', 'rich-announcement', id] as const,
   audience: (audience: unknown) => ['admin', 'audience', audience] as const,
   cmsPages: (params: unknown) => ['admin', 'cms', params] as const,
   cmsPage: (slug: string) => ['admin', 'cms-page', slug] as const,
   announcements: ['admin', 'announcements'] as const,
   settings: ['admin', 'settings'] as const,
+  aiKey: ['admin', 'ai-key'] as const,
   flags: ['admin', 'flags'] as const,
   roles: ['admin', 'roles'] as const,
   staff: ['admin', 'staff'] as const,
   security: ['admin', 'security'] as const,
   sessions: ['admin', 'sessions'] as const,
   system: ['admin', 'system'] as const,
+  health: ['admin', 'health'] as const,
+  healthModule: (key: string) => ['admin', 'health', 'module', key] as const,
   audit: (params: unknown) => ['admin', 'audit', params] as const,
   reportCatalog: ['admin', 'report-catalog'] as const,
   reportPreview: (params: unknown) => ['admin', 'report-preview', params] as const,
@@ -569,6 +584,17 @@ export const setSetting = (key: string, value: unknown, reason: string) =>
     p_reason: reason,
   });
 
+// DeepSeek anahtarı secret olarak yönetilir: okuma maskeli, yazma
+// admin_ai_key_set üzerinden (audit'e yalnızca maske yazılır).
+export const fetchAiKeyStatus = () =>
+  rpc<AiKeyStatus>('admin_ai_key_status');
+
+export const setAiKey = (key: string, reason: string) =>
+  rpc<{ ok: boolean; masked: string | null }>('admin_ai_key_set', {
+    p_key: key,
+    p_reason: reason,
+  });
+
 export const fetchFeatureFlags = () =>
   rpc<FeatureFlagsResponse>('admin_feature_flags_list');
 
@@ -645,6 +671,52 @@ export const revokeSession = (sessionId: string, reason: string) =>
   });
 
 export const fetchSystemHealth = () => rpc<SystemHealth>('admin_system_health');
+
+export type PublicIdReport = {
+  total_users: number;
+  assigned: number;
+  missing: number;
+  duplicates: number;
+  next_number: number;
+  last_assigned: string | null;
+};
+
+export const fetchPublicIdReport = () => rpc<PublicIdReport>('admin_public_id_report');
+
+export const fetchUserPublicId = async (userId: string) => {
+  const { data } = await supabase
+    .from('profiles')
+    .select('public_id')
+    .eq('id', userId)
+    .maybeSingle();
+  return ((data as { public_id?: string | null } | null)?.public_id ?? null) as string | null;
+};
+
+// ---------------------------------------------------------------------------
+// Trabzone Health (0455)
+// ---------------------------------------------------------------------------
+
+export const fetchHealthOverview = () => rpc<HealthOverview>('admin_health_overview');
+
+export const fetchHealthModule = (key: string) =>
+  rpc<HealthModuleDetail>('admin_health_module', { p_key: key });
+
+export const runHealthCheck = (checkId: number) =>
+  rpc<{ ok: boolean; check?: string; duration_ms?: number }>('admin_health_run_check', {
+    p_check_id: checkId,
+  });
+
+export const runHealthModule = (key: string) =>
+  rpc<{ ran: number; failed: number }>('admin_health_run_module', { p_key: key });
+
+export const runHealthAll = () =>
+  rpc<{ ran: number; failed: number }>('admin_health_run_all');
+
+export const healthAlertAction = (id: string, action: 'ack' | 'resolve' | 'reopen') =>
+  rpc<{ ok: boolean; alert?: { id: string; status: HealthAlertItem['status']; count: number } }>(
+    'admin_health_alert_action',
+    { p_id: id, p_action: action },
+  );
 
 // ---------------------------------------------------------------------------
 // Audit + analytics reports
@@ -804,3 +876,121 @@ export const setTagState = (
     p_is_hidden: patch.is_hidden ?? null,
     p_reason: patch.reason ?? null,
   });
+
+// -----------------------------------------------------------------------------
+// Duyurular (0462)
+// -----------------------------------------------------------------------------
+
+export const fetchRichAnnouncements = (params: {
+  status?: string | null;
+  type?: string | null;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}) =>
+  rpc<AnnouncementListResponse>('admin_rich_announcements_list', {
+    p_status: params.status ?? null,
+    p_type: params.type ?? null,
+    p_search: params.search || null,
+    p_limit: params.limit ?? 25,
+    p_offset: params.offset ?? 0,
+  });
+
+export const fetchRichAnnouncement = (id: string) =>
+  rpc<AnnouncementDetail>('admin_announcement_get', { p_id: id });
+
+export const saveRichAnnouncement = (input: {
+  id?: string | null;
+  title: string;
+  subtitle?: string | null;
+  type: string;
+  content: unknown[];
+  coverImage?: string | null;
+  coverAlt?: string | null;
+  audience: AnnouncementAudience;
+  publishAt?: string | null;
+  expiresAt?: string | null;
+  pinned?: boolean;
+  pushEnabled?: boolean;
+  pushTitle?: string | null;
+  pushBody?: string | null;
+  reason?: string | null;
+}) =>
+  rpc<AnnouncementDetail>('admin_announcement_save', {
+    p_id: input.id ?? null,
+    p_title: input.title,
+    p_subtitle: input.subtitle ?? null,
+    p_type: input.type,
+    p_content: input.content,
+    p_cover_image: input.coverImage ?? null,
+    p_cover_alt: input.coverAlt ?? null,
+    p_audience: input.audience,
+    p_publish_at: input.publishAt ?? null,
+    p_expires_at: input.expiresAt ?? null,
+    p_pinned: input.pinned ?? false,
+    p_push_enabled: input.pushEnabled ?? true,
+    p_push_title: input.pushTitle ?? null,
+    p_push_body: input.pushBody ?? null,
+    p_reason: input.reason ?? null,
+  });
+
+export const publishRichAnnouncement = (id: string, at: string | null, reason?: string | null) =>
+  rpc<AnnouncementDetail>('admin_announcement_publish', {
+    p_id: id,
+    p_at: at,
+    p_reason: reason ?? null,
+  });
+
+export const pauseRichAnnouncement = (id: string, reason?: string | null) =>
+  rpc<AnnouncementDetail>('admin_announcement_pause', { p_id: id, p_reason: reason ?? null });
+
+export const resumeRichAnnouncement = (id: string, reason?: string | null) =>
+  rpc<AnnouncementDetail>('admin_announcement_resume', { p_id: id, p_reason: reason ?? null });
+
+export const archiveRichAnnouncement = (id: string, reason: string) =>
+  rpc<AnnouncementDetail>('admin_announcement_archive', { p_id: id, p_reason: reason });
+
+export const pinRichAnnouncement = (id: string, pinned: boolean, reason?: string | null) =>
+  rpc<AnnouncementDetail>('admin_announcement_pin', {
+    p_id: id,
+    p_pinned: pinned,
+    p_reason: reason ?? null,
+  });
+
+export const deleteRichAnnouncement = (id: string, reason?: string | null) =>
+  rpc<{ id: string; deleted: boolean }>('admin_announcement_delete', {
+    p_id: id,
+    p_reason: reason ?? null,
+  });
+
+export const repushRichAnnouncement = (id: string, reason: string) =>
+  rpc<{ id: string; notifications: number }>('admin_announcement_repush', {
+    p_id: id,
+    p_reason: reason,
+  });
+
+export const previewRichAudience = (audience: AnnouncementAudience) =>
+  rpc<{ count: number; capped: boolean }>('admin_announcement_audience_preview', {
+    p_audience: audience,
+  });
+
+export const fetchRichAnnouncementRecipients = (params: {
+  id: string;
+  filter?: string;
+  query?: string;
+  limit?: number;
+  offset?: number;
+}) =>
+  rpc<AnnouncementRecipientsPage>('admin_announcement_recipients', {
+    p_id: params.id,
+    p_filter: params.filter ?? 'all',
+    p_query: params.query || null,
+    p_limit: params.limit ?? 50,
+    p_offset: params.offset ?? 0,
+  });
+
+export const fetchRichAnnouncementLinkStats = (id: string) =>
+  rpc<{ items: AnnouncementLinkStat[] }>('admin_announcement_link_stats', { p_id: id });
+
+export const fetchRichAnnouncementRevision = (id: string, version: number) =>
+  rpc<AnnouncementRevision>('admin_announcement_revision_get', { p_id: id, p_version: version });

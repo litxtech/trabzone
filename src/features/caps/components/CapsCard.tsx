@@ -39,7 +39,7 @@ export const CapsCard = memo(function CapsCard({
   active = false,
 }: {
   post: CapsPost;
-  width: number;
+  width: number | '100%';
   onPress: (post: CapsPost) => void;
   onLongPress?: (post: CapsPost) => void;
   /** 4'lü ızgarada meta satırı ve sayaçlar kaldırılır — yalnızca görsel. */
@@ -53,7 +53,7 @@ export const CapsCard = memo(function CapsCard({
   const { theme } = useTheme();
   const uri = publicMediaUrl('caps', post.thumb_path || post.image_path);
   const aspect =
-    post.width && post.height ? Math.min(1.4, Math.max(0.72, post.width / post.height)) : 1;
+    post.width && post.height ? Math.min(4, Math.max(0.25, post.width / post.height)) : 1;
   const authorName =
     `${post.author_first_name ?? ''} ${post.author_last_name ?? ''}`.trim() ||
     `@${post.author_username}`;
@@ -145,7 +145,7 @@ export const CapsCard = memo(function CapsCard({
 });
 
 const styles = StyleSheet.create({
-  card: { overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
+  card: { alignSelf: 'flex-start', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
   imageWrap: { position: 'relative', width: '100%' },
   image: { width: '100%', height: '100%' },
   badgeRow: {

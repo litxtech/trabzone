@@ -24,10 +24,14 @@ export function CapsQuickPickSheet({
   visible,
   onClose,
   onPick,
+  title = 'Caps gönder',
+  subtitle = 'Bir kapağa dokun — anında gönderilir',
 }: {
   visible: boolean;
   onClose: () => void;
   onPick: (post: CapsPost) => void;
+  title?: string;
+  subtitle?: string;
 }) {
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
@@ -67,8 +71,8 @@ export function CapsQuickPickSheet({
     <GlassSheet
       visible={visible}
       onClose={onClose}
-      title="Caps gönder"
-      subtitle="Bir kapağa dokun — anında gönderilir"
+      title={title}
+      subtitle={subtitle}
       animationType="none"
     >
       <View

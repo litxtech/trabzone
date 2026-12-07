@@ -4,9 +4,10 @@ import type { Profile } from '@/features/profile/services/profile-service';
 
 import { fetchPendingAcceptances } from '@/features/legal/services/legal-service';
 import { completeRegistration, fetchMyProfile } from '@/features/profile/services/profile-service';
+import { finishSocialSignUp } from '@/features/auth/social-signup';
 import { getSignUpMetadata } from '@/services/supabase/auth';
 
-export type SignUpDestination = '/feed' | '/legal/consent' | '/complete-profile';
+export type SignUpDestination = '/feed' | '/legal/consent';
 
 /** Giriş akışında zaten çekilmiş veriler; ikinci kez ağa çıkılmasını önler. */
 export type SignUpPrefetch = {
@@ -19,9 +20,9 @@ export type SignUpPrefetch = {
  * doğrulamasından sonra aynı bilgiler tekrar sorulmaz: profil, kayıt sırasında
  * verilen bilgilerle sunucuda tamamlanır ve kullanıcı doğrudan akışa girer.
  *
- * Bilgiler eksikse (örneğin sosyal girişte kullanıcı adı yoksa) ya da seçilen
- * kullanıcı adı bu arada başkası tarafından alınmışsa `/complete-profile`
- * ekranına düşülür; o ekran bilinen alanları önceden doldurur.
+ * Bilgiler eksikse ya da seçilen kullanıcı adı bu arada başkası tarafından
+ * alınmışsa kayıt otomatik tamamlamaya düşer: eldeki bilgilerle sunucuda
+ * tamamlanır, kalan isteğe bağlı alanlar sonradan profilden doldurulur.
  *
  * Giriş sonrası akışta profil ve bekleyen onaylar çağıran tarafından paralel
  * olarak çekilir; bu fonksiyon onları `prefetch` ile alıp tekrar sormaz.
@@ -39,9 +40,15 @@ export async function finishSignUpFromMetadata(
     return '/feed';
   }
 
+  const autoComplete = () =>
+    finishSocialSignUp({
+      prefetch: { profile: profileResult, pending: pendingResult },
+      recordConsents: false,
+    });
+
   const { username, firstName, lastName } = await getSignUpMetadata();
   if (!username || !firstName || !lastName) {
-    return '/complete-profile';
+    return autoComplete();
   }
 
   // Profil zaten bu kullanıcı adını taşıyorsa (ör. doğrulama ekranı yeniden
@@ -53,7 +60,7 @@ export async function finishSignUpFromMetadata(
     // gidiş-dönüş tasarrufu sağlıyor.
     const completed = await completeRegistration({ username, firstName, lastName });
     if (!completed.ok) {
-      return '/complete-profile';
+      return autoComplete();
     }
   }
 
