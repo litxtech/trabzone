@@ -5,6 +5,7 @@ import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
 
 import { AppText, Screen, ScreenHeader, Skeleton } from '@/components/ui';
 import { PostCard } from '@/features/feed/components/PostCard';
+import { useClearPostBodyExpansionsOnBlur } from '@/features/feed/post-body-expansion';
 import { FeatureDisabled } from '@/features/flags/components/FeatureDisabled';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { useCategoryFeed, useCategoryPage } from '@/features/tags/hooks/use-tags';
@@ -24,6 +25,9 @@ const TONE_ICON: Record<TagCategory['tone'], keyof ThemeColors> = {
 /** Merkezi konu kategorisi keşif sayfası (/category/gundem gibi). */
 export default function CategoryScreen() {
   const { theme } = useTheme();
+  // PostCard gövde genişletmeleri blur'da kapanır (eskiden kart başına
+  // `useIsFocused` effect'iydi; artık ekran tek abonesi).
+  useClearPostBodyExpansionsOnBlur();
   const params = useLocalSearchParams<{ slug?: string }>();
   const slug = typeof params.slug === 'string' ? params.slug : '';
 

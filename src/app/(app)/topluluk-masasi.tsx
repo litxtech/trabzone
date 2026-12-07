@@ -7,6 +7,7 @@ import { useRouter } from '@/utils/router';
 
 import { AppText, Screen, ScreenHeader, Skeleton, QuickRefreshControl } from '@/components/ui';
 import { PostCard } from '@/features/feed/components/PostCard';
+import { useClearPostBodyExpansionsOnBlur } from '@/features/feed/post-body-expansion';
 import { CommunityComposer } from '@/features/community/components/CommunityComposer';
 import { CommunityIntroCard } from '@/features/community/components/CommunityIntroCard';
 import {
@@ -32,6 +33,7 @@ import { haptics } from '@/utils/haptics';
 export default function CommunityScreen() {
   const { theme } = useTheme();
   const router = useRouter();
+  useClearPostBodyExpansionsOnBlur();
   const communityOn = useFeature('module.community');
   const communityName = useCommunityName();
 

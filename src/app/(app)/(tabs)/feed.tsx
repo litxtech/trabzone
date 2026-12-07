@@ -4,7 +4,7 @@ import { FlashList, type FlashListRef, type ViewToken } from '@shopify/flash-lis
 import { useRouter } from '@/utils/router';
 import { useScreenActive } from '@/hooks/use-screen-active';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Profiler, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, View } from 'react-native';
 
 import { FeedHeader } from '@/components/navigation/FeedHeader';
@@ -33,6 +33,7 @@ import {
   setFeedVideoStates,
   type FeedVideoState,
 } from '@/features/feed/video/feed-video-store';
+import { clearPostBodyExpansions } from '@/features/feed/post-body-expansion';
 import { perf } from '@/perf';
 import { FeatureGate } from '@/features/flags/components/FeatureDisabled';
 import {
@@ -261,6 +262,10 @@ function FeedScreenInner() {
     feedActive.current = isFocused;
     if (!isFocused) {
       setFeedVideoStates([]);
+      // "Tümünü göster" gövde genişletmeleri blur'da kapanır — eskiden her
+      // PostCard kendi `useIsFocused` effect'iyle yapıyordu; artık ekran
+      // tek noktadan temizler, yalnızca açık kartlar render olur.
+      clearPostBodyExpansions();
       return;
     }
     if (videoStatesRef.current.length > 0) {
@@ -590,6 +595,16 @@ function FeedScreenInner() {
             ))}
           </View>
         ) : (
+          // Dev-yalnız: commit sürelerini ölçer (odak geçişi kaça mal
+          // oluyor?). 8ms üstü commit'ler logcat/Metro'ya basılır.
+          <Profiler
+            id="feed-list"
+            onRender={(_id, _phase, actualDuration) => {
+              if (__DEV__ && actualDuration > 8) {
+                console.log(`[feed-commit] ${Math.round(actualDuration)}ms`);
+              }
+            }}
+          >
           <FlashList
             ref={listRef}
             keyboardShouldPersistTaps="handled"
@@ -637,6 +652,7 @@ function FeedScreenInner() {
               ) : null
             }
           />
+          </Profiler>
         )}
       </View>
 

@@ -26,6 +26,7 @@ import { JoinRequestsSheet } from '@/features/activity/components/ActivitySectio
 import { CommentsSheet } from '@/features/feed/components/CommentsSheet';
 import { prefetchComments } from '@/features/comments/prefetch';
 import { PostCard } from '@/features/feed/components/PostCard';
+import { useClearPostBodyExpansionsOnBlur } from '@/features/feed/post-body-expansion';
 import { togglePostLike } from '@/features/feed/services/feed-service';
 import type { FeedPost } from '@/features/feed/services/feed-service';
 import { MapCanvas } from '@/features/map/components/MapCanvas';
@@ -76,6 +77,7 @@ type HeroItem = { id: string; uri: string };
 
 export default function VenueSocialScreen() {
   const params = useLocalSearchParams<{ id?: string; tab?: string }>();
+  useClearPostBodyExpansionsOnBlur();
   const placeId = typeof params.id === 'string' ? params.id : null;
   const router = useRouter();
   const queryClient = useQueryClient();

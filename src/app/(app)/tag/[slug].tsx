@@ -12,6 +12,7 @@ import {
 
 import { AppText, Screen, ScreenHeader, Skeleton } from '@/components/ui';
 import { PostCard } from '@/features/feed/components/PostCard';
+import { useClearPostBodyExpansionsOnBlur } from '@/features/feed/post-body-expansion';
 import { FeatureDisabled } from '@/features/flags/components/FeatureDisabled';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import {
@@ -36,6 +37,7 @@ const TABS: { key: TagFeedTab; label: string; icon: string }[] = [
 export default function TagScreen() {
   const { theme } = useTheme();
   const router = useRouter();
+  useClearPostBodyExpansionsOnBlur();
   const params = useLocalSearchParams<{ slug?: string }>();
   const slug = tagSlug(typeof params.slug === 'string' ? params.slug : '') ?? '';
 

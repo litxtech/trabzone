@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 
 import { perf } from '@/perf';
+import { trackRender } from '@/perf/render-tracker';
 import { VideoThumbnail } from '@/features/media/components/VideoThumbnail';
 import { haptics } from '@/utils/haptics';
 
@@ -105,6 +106,8 @@ export const FeedVideoSurface = memo(function FeedVideoSurface({
   alwaysActive = false,
   style,
 }: Props) {
+  // Dev-yalnız render sayacı (bkz. PostCard'taki aynı işaretleme).
+  trackRender(`FeedVideoSurface:${postId}`);
   const feedState = useFeedVideoState(postId);
   const state: FeedVideoState = alwaysActive ? 'active' : feedState;
   // Oynatıcı bir kez kurulduktan sonra kart görünür kaldığı sürece yeniden

@@ -5,6 +5,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-
 
 import { AppImage, AppText, Screen, ScreenHeader, Skeleton } from '@/components/ui';
 import { PostCard } from '@/features/feed/components/PostCard';
+import { useClearPostBodyExpansionsOnBlur } from '@/features/feed/post-body-expansion';
 import { FeatureDisabled } from '@/features/flags/components/FeatureDisabled';
 import { useFeature } from '@/features/flags/hooks/use-feature-flags';
 import { reelUrl, type Reel } from '@/features/reels/services/reels-service';
@@ -29,6 +30,7 @@ const KIND_LABEL: Record<LocationKind, string> = {
 export default function LocationScreen() {
   const { theme } = useTheme();
   const router = useRouter();
+  useClearPostBodyExpansionsOnBlur();
   const params = useLocalSearchParams<{ kind?: string; id?: string }>();
   const kind = (params.kind ?? '') as LocationKind;
   const id = typeof params.id === 'string' ? params.id : '';

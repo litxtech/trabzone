@@ -1,5 +1,4 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useIsFocused } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Clipboard from 'expo-clipboard';
@@ -47,7 +46,12 @@ import { prefetchProfileView } from '@/features/profile/hooks/use-profile-view';
 import { ViewCount } from '@/features/views/components/ViewCount';
 import { prefetchComments } from '@/features/comments/prefetch';
 import { ContentStatsSheet } from '@/features/views/components/ContentStatsSheet';
+import { trackRender } from '@/perf/render-tracker';
 import { usePauseOnBlur } from '@/hooks/use-pause-on-blur';
+import {
+  togglePostBodyExpanded,
+  usePostBodyExpanded,
+} from '@/features/feed/post-body-expansion';
 import { liveNewsShareLink, postShareLink, shareSnippet } from '@/features/share/links';
 import { didShare, shareContent } from '@/features/share/share-action';
 import { openInAppShare } from '@/features/share/in-app/share-store';
@@ -714,6 +718,9 @@ export const PostCard = memo(function PostCard({
    */
   detail?: boolean;
 }) {
+  // Dev-yalnız: odak geçişlerindeki render sayısını ölçmek için.
+  // Üretimde no-op; `src/perf/render-tracker.ts` 10 sn'de bir özet basar.
+  trackRender(`PostCard:${post.id}`);
   const { theme } = useTheme();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -913,19 +920,13 @@ export const PostCard = memo(function PostCard({
     [post.body, source?.url],
   );
 
-  // Uzun gövdeler akışta katlanır; "Tümünü göster" durumu sayfa odağı
-  // kaybolunca (başka sayfaya geçiş) sıfırlanır, kalıcı değildir.
-  const screenFocused = useIsFocused();
-  const [bodyExpanded, setBodyExpanded] = useState(false);
-  useEffect(() => {
-    if (screenFocused) {
-      return;
-    }
-    // Sayfa odağı kaybolunca (detay/başka sekme) katlama sıfırlanır;
-    // efekt gövdesinde senkron setState yerine bir sonraki tikte kapatılır.
-    const id = setTimeout(() => setBodyExpanded(false), 0);
-    return () => clearTimeout(id);
-  }, [screenFocused]);
+  // Uzun gövdeler akışta katlanır; "Tümünü göster" durumu kart kimliğiyle
+  // dış depoda tutulur (`post-body-expansion`). Eskiden her kart
+  // `useIsFocused` abonesiydi: odak değişiminde context `memo`'yu delip
+  // tüm kartları aynı anda render ediyordu. Şimdi blur'da ekran tek
+  // seferde `clearPostBodyExpansions()` çağırır; yalnızca açık kartlar
+  // snapshot değişimiyle render olur.
+  const bodyExpanded = usePostBodyExpanded(post.id);
   const bodyCollapsible = !detail && (bodyText?.length ?? 0) > BODY_COLLAPSE_AT;
   const displayBody = useMemo(() => {
     if (!bodyText || detail || bodyExpanded || !bodyCollapsible) {
@@ -1507,7 +1508,7 @@ export const PostCard = memo(function PostCard({
               accessibilityLabel={bodyExpanded ? 'Metni daralt' : 'Metnin tamamını göster'}
               onPress={() => {
                 haptics.tap();
-                setBodyExpanded((value) => !value);
+                togglePostBodyExpanded(post.id);
               }}
               style={({ pressed }) => [
                 styles.readMoreRow,
